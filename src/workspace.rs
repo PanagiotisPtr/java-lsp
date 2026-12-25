@@ -22,11 +22,15 @@ pub struct Root {
     pub classpath: Vec<PathBuf>,
     pub release: Option<u8>,
     pub jdk: Option<PathBuf>,
+    excluded: Vec<PathBuf>,
 }
 
 impl Root {
     pub fn new(path: PathBuf, options: &Value) -> Option<Self> {
-        if !path.is_absolute() || path.parent().is_none() {
+        if !path.is_absolute()
+            || path.parent().is_none()
+            || path.canonicalize().is_ok_and(|p| p.parent().is_none())
+        {
             return None;
         }
         let uri = Url::from_directory_path(&path).ok()?.to_string();
@@ -61,7 +65,41 @@ impl Root {
             classpath,
             release,
             jdk,
+            excluded: vec![],
         })
+    }
+
+    // A folder that the client opened separately owns its build execution.
+    // Keep that boundary after removal so closing it cannot grant trust.
+    pub fn separate(roots: &mut [Self]) {
+        if roots.len() < 2 {
+            return;
+        }
+        let paths = roots
+            .iter()
+            .map(|r| r.path.canonicalize().unwrap_or_else(|_| r.path.clone()))
+            .collect::<Vec<_>>();
+        for (root, base) in roots.iter_mut().zip(&paths) {
+            for other in &paths {
+                if let Ok(rel) = other.strip_prefix(base)
+                    && !rel.as_os_str().is_empty()
+                {
+                    let child = root.path.join(rel);
+                    if !root.excluded.contains(&child) {
+                        root.excluded.push(child);
+                    }
+                }
+            }
+        }
+    }
+
+    fn excludes(&self, uri: &str) -> bool {
+        !self.excluded.is_empty()
+            && uri.starts_with(&self.uri)
+            && Url::parse(uri)
+                .ok()
+                .and_then(|u| u.to_file_path().ok())
+                .is_some_and(|p| self.excluded.iter().any(|d| p.starts_with(d)))
     }
 }
 
@@ -162,7 +200,7 @@ impl Snapshot {
         let mut view = Self::default();
         let mut work = vec![];
         for root in roots {
-            let project = Project::discover(&root.path);
+            let project = Project::discover_in(&root.path, &root.excluded);
             let plans = if root.classpath.is_empty() {
                 import::plans(&project)
             } else {
@@ -200,7 +238,7 @@ impl Snapshot {
                 }
             }
             if !folder.targets.is_empty() {
-                let extra = Project::generated(&root.path, &folder.targets);
+                let extra = Project::generated(&root.path, &folder.targets, &root.excluded);
                 view.files.extend(extra.files);
                 folder.incomplete |= extra.incomplete;
             }
@@ -249,7 +287,8 @@ impl Snapshot {
                 }
             }
             if updated {
-                let extra = Project::generated(&folder.root.path, &folder.targets);
+                let extra =
+                    Project::generated(&folder.root.path, &folder.targets, &folder.root.excluded);
                 folder.incomplete |= extra.incomplete;
                 self.files.extend(extra.files);
             }
@@ -261,8 +300,17 @@ impl Snapshot {
 pub fn folder<'a>(folders: &'a [Folder], uri: &str) -> Option<&'a Folder> {
     folders
         .iter()
-        .filter(|s| uri.starts_with(&s.root.uri))
+        .filter(|s| uri.starts_with(&s.root.uri) && !s.root.excludes(uri))
         .max_by_key(|s| s.root.uri.len())
+}
+
+pub fn share_workspace(folders: &[Folder], a: &str, b: &str) -> bool {
+    match folders {
+        [] => true,
+        // A scratch buffer outside the checkout can use a single workspace.
+        [s] => !s.root.excludes(a) && !s.root.excludes(b),
+        _ => folder(folders, a).map(|w| &w.root.uri) == folder(folders, b).map(|w| &w.root.uri),
+    }
 }
 
 pub fn watch(path: &Path) -> bool {

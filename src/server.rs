@@ -187,6 +187,9 @@ pub fn serve(conn: &Connection) -> Result<()> {
     {
         roots.push(root)
     }
+    let mut seen = HashSet::new();
+    roots.retain(|r| seen.insert(r.path.clone()));
+    Root::separate(&mut roots);
     let caps = &init["capabilities"];
     let edit = &caps["workspace"]["workspaceEdit"];
     let supports = |kind: &str| {
@@ -476,7 +479,8 @@ impl Server<'_> {
                 }
                 Some("javaLsp.trust") => {
                     let path = args[0].as_str().and_then(file_path);
-                    let single = self.roots.len() == 1;
+                    let single = self.roots.len() == 1
+                        && (args.is_null() || args.as_array().is_some_and(Vec::is_empty));
                     let Some(root) = self
                         .roots
                         .iter_mut()
@@ -756,6 +760,7 @@ impl Server<'_> {
                         self.roots.push(root)
                     }
                 }
+                Root::separate(&mut self.roots);
                 if !self.dynamic {
                     self.watch()?
                 }

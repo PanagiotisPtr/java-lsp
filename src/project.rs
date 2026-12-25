@@ -46,17 +46,23 @@ pub fn classpath_dir(dir: &Path) -> Vec<PathBuf> {
 }
 impl Project {
     pub fn discover(root: &Path) -> Self {
+        Self::discover_in(root, &[])
+    }
+    pub fn discover_in(root: &Path, excluded: &[PathBuf]) -> Self {
         let mut p = Self::default();
         if root.parent().is_some() && root.is_dir() {
             let real = root.canonicalize().unwrap_or_else(|_| root.to_owned());
-            p.scan(&real, root, 0);
+            if real.parent().is_none() {
+                return p;
+            }
+            p.scan(&real, root, 0, excluded);
             p.load_sources(&real);
             let mut seen = std::collections::HashSet::new();
             p.jars.retain(|p| seen.insert(p.clone()));
         }
         p
     }
-    pub fn generated(root: &Path, targets: &[crate::import::Target]) -> Self {
+    pub fn generated(root: &Path, targets: &[crate::import::Target], excluded: &[PathBuf]) -> Self {
         let mut p = Self::default();
         let dirs: std::collections::BTreeSet<_> = targets
             .iter()
@@ -78,7 +84,7 @@ impl Project {
                 .canonicalize()
                 .is_ok_and(|p| root.canonicalize().is_ok_and(|r| p.starts_with(r)))
             {
-                p.scan(root, path, 0);
+                p.scan(root, path, 0, excluded);
             }
         }
         p.paths.sort();
@@ -88,7 +94,10 @@ impl Project {
         }
         p
     }
-    fn scan(&mut self, root: &Path, dir: &Path, depth: u32) {
+    fn scan(&mut self, root: &Path, dir: &Path, depth: u32, excluded: &[PathBuf]) {
+        if excluded.iter().any(|d| dir.starts_with(d)) {
+            return;
+        }
         if depth > 40 || self.paths.len() >= 80000 || self.bytes > 224 * 1024 * 1024 {
             self.incomplete = true;
             return;
@@ -124,7 +133,7 @@ impl Project {
                         "target" | "build" | "out" | "node_modules" | "vendor" | "dist"
                     )
                 {
-                    self.scan(root, &path, depth + 1)
+                    self.scan(root, &path, depth + 1, excluded)
                 }
             } else if matches!(
                 name,

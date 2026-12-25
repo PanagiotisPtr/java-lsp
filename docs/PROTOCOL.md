@@ -32,7 +32,7 @@ All keys go in `initializationOptions`. Omit settings for automatic discovery.
 
 Local analysis and `--inspect` check `.java-version`, `.sdkmanrc`, `.tool-versions`, `.mise.toml` and `mise.toml` in the project root, in that order. A recognized Java major version selects the API level. Version-manager commands and paths in these files are ignored. The server looks for a matching installed JDK or uses a newer JDK’s `ct.sym`. A version pin also supplies a default for imported targets that specify neither a toolchain nor a release.
 
-When trust is unspecified, handle `window/showMessageRequest` for each unfamiliar build root. Only the explicit **Trust and import** response allows execution. A build may run arbitrary project code even in offline mode. Keep credentials and proxy settings in the existing build environment.
+When trust is unspecified, handle `window/showMessageRequest` for each unfamiliar build root. Only the explicit **Trust and import** response allows execution. A separately opened nested workspace folder has its own trust decision. Automatic discovery in its parent skips it, even after the client removes it during the session. A trusted build may still run arbitrary project code, including scripts explicitly referenced in other directories, even in offline mode. Keep credentials and proxy settings in the existing build environment.
 
 Through `workspace/executeCommand`, send `javaLsp.trust` with the root URI as its first argument, `javaLsp.reload` with no arguments, or `javaLsp.offline` with a boolean. Trust is session-local. Reload forces a scan and reimport of trusted builds. Quitting the server clears in-memory trust. `javaLsp.showCause` and `javaLsp.ignoreSizeType` are also used by returned code actions.
 

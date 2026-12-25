@@ -292,9 +292,7 @@ impl World {
         if crate::sources::is_library(uri) {
             return false;
         }
-        if self.folders.len() > 1
-            && self.folder(&from.uri).map(|w| &w.root.uri) != self.folder(uri).map(|w| &w.root.uri)
-        {
+        if !crate::workspace::share_workspace(&self.folders, &from.uri, uri) {
             return false;
         }
         if let Some(module) = self.module(uri)

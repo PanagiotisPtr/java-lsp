@@ -415,6 +415,16 @@ fn build_execution_needs_trust() {
                     c.notes.push(n)
                 }
             }
+        } else {
+            for arg in [json!("untitled:other"), json!("bad"), Value::Null] {
+                let r = c.response(
+                    "workspace/executeCommand",
+                    json!({
+                        "command":"javaLsp.trust","arguments":[arg]
+                    }),
+                );
+                assert_eq!(r.error.unwrap().code, -32602);
+            }
         }
         assert_eq!(path.join("executed").exists(), trust);
         c.shutdown();
@@ -1159,4 +1169,69 @@ fn version_manager_release_changes_preserve_unsaved_java() {
     c.ready();
     assert_eq!(c.call("javaLsp/projectModel", req)["release"], 17);
     c.shutdown();
+}
+
+#[test]
+fn nested_workspace_folder_has_its_own_trust_and_model() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let outer = dir.path();
+    let nested = outer.join("other");
+    for (root, name) in [(outer, "Outer"), (nested.as_path(), "Other")] {
+        let source = root.join("src/main/java");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            source.join(format!("{name}.java")),
+            format!("class {name} {{}}"),
+        )
+        .unwrap();
+        fs::write(root.join("settings.gradle"), "").unwrap();
+        let data = json!([{"scope":"main","dir":root,"roots":[source],"release":17}]);
+        fs::write(
+            root.join("gradlew"),
+            format!(
+                r#"#!/bin/sh
+echo imported >> count
+for arg in "$@"; do case "$arg" in
+ -DjavaLsp.model=*) echo '{data}' > "${{arg#*=}}";;
+esac; done
+"#
+            ),
+        )
+        .unwrap();
+    }
+    let child = json!({"uri":uri(&nested),"name":"child"});
+    let info = json!({"textDocument":{"uri":uri(&nested.join("src/main/java/Other.java"))}});
+    let mut c = Client::init(json!({
+        "workspaceFolders":[{"uri":uri(outer),"name":"root"},child,child],"capabilities":{},
+        "initializationOptions":{"trustedRoots":[uri(outer)],"watchFiles":false}
+    }));
+    c.wait_log("Imported ");
+    assert_eq!(
+        fs::read_to_string(outer.join("count")).unwrap(),
+        "imported\n"
+    );
+    let runs = nested.join("count");
+    assert!(!runs.exists(), "nested wrapper ran without its own trust");
+    assert!(c.call("javaLsp/projectModel", info.clone())["stale"] == true);
+    c.notes.clear();
+    c.call(
+        "workspace/executeCommand",
+        json!({"command":"javaLsp.trust","arguments":[uri(&nested)]}),
+    );
+    c.wait_log("Imported ");
+    assert_eq!(fs::read_to_string(&runs).unwrap(), "imported\n");
+    assert_eq!(c.call("javaLsp/projectModel", info)["release"], 17);
+    c.notes.clear();
+    c.notify(
+        "workspace/didChangeWorkspaceFolders",
+        json!({"event":{"removed":[child],"added":[]}}),
+    );
+    c.wait_log("Imported ");
+    assert_eq!(fs::read_to_string(runs).unwrap(), "imported\n");
+    assert_eq!(
+        c.call("workspace/symbol", json!({"query":"Other"})),
+        json!([])
+    );
+    c.shutdown()
 }
