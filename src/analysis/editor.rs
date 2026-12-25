@@ -120,7 +120,13 @@ impl File {
             if c.flags.intersects(Flags::FACADE | Flags::BUILDER) {
                 continue;
             }
-            let info = self.symbol(c.token, &c.span, simple(&c.name), c.kind(), &c.name);
+            let info = self.symbol(
+                c.token,
+                &c.span,
+                simple(&c.name),
+                c.kind(),
+                &scala::unscoped(&c.name),
+            );
             rows.push((c.token, c.span.clone(), self.pkg.clone(), info))
         }
         for m in &self.methods {
@@ -140,7 +146,7 @@ impl File {
         if !tree {
             for (_, _, owner, info) in rows {
                 result.push(
-                    json!({"name":info["name"],"kind":info["kind"],"containerName":owner,
+                    json!({"name":info["name"],"kind":info["kind"],"containerName":scala::unscoped(&owner),
                     "location":{"uri":self.uri,"range":info["selectionRange"]}}),
                 )
             }

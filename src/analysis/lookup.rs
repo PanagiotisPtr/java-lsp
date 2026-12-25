@@ -764,6 +764,28 @@ impl World {
             }
         })
     }
+    // Resolve the proposed spelling in the caller, including member
+    // types inherited from source and binary parents. Keep compiler
+    // queries out of class_at, which also builds the compiler inputs.
+    pub(super) fn visible_type(&self, f: &File, at: usize, name: &str) -> Option<String> {
+        if let Some(local) = f.local_class(at, name) {
+            return Some(local.name.clone());
+        }
+        if f.text.lang == Lang::Java
+            && let Some(owner) = f.classes.iter().rev().find(|c| c.body.contains(&at))
+            && f.classes
+                .iter()
+                .any(|c| !c.parents.is_empty() && c.body.contains(&at))
+        {
+            let key = format!("^{}#{name}", owner.token);
+            return self.cached_class(f, &key, || {
+                self.java(f)
+                    .and_then(|v| v.resolve_type(f, at, &[name]))
+                    .or_else(|| self.class_at(f, at, name))
+            });
+        }
+        self.class_at(f, at, name)
+    }
     pub(super) fn class_at(&self, f: &File, at: usize, name: &str) -> Option<String> {
         // Preserve unresolved type parameters such as T#Element. Only a
         // concrete projection can name a nested JVM class.
@@ -911,26 +933,30 @@ impl World {
     fn imported_class(&self, f: &File, at: usize, name: &str) -> Option<String> {
         // Local and nested declarations depend on the enclosing template,
         // including names in the headers of bases. Resolve before caching.
-        if f.text.lang == Lang::Scala && !name.contains('.') {
-            if let Some((index, _)) = f.scala.local_classes.iter().rev().find(|(index, scope)| {
-                scope.contains(&at) && simple(&f.classes[*index].name) == name
-            }) {
-                return Some(f.classes[*index].name.clone());
-            }
-            if f.classes.len() > 1
-                && at < f.text.tokens.len()
-                && let Some(c) = f.classes.iter().rev().find(|c| {
-                    simple(&c.name) == name
-                        && !c.flags.contains(Flags::LOCAL)
-                        && c.name.rsplit_once('.').is_some_and(|(path, _)| {
-                            path != f.package_at(at)
-                                && f.classes
-                                    .iter()
-                                    .any(|outer| outer.name == path && outer.body.contains(&at))
-                        })
+        if let Some(local) = f.local_class(at, name) {
+            return Some(local.name.clone());
+        }
+        if f.text.lang != Lang::Kotlin && f.classes.len() > 1 && at < f.text.tokens.len() {
+            let (head, rest) = name.split_once('.').unwrap_or((name, ""));
+            // The first segment of Nested.Inner depends on the caller too.
+            // A sibling top-level class can import an unrelated Nested.
+            if let Some(c) = f
+                .classes
+                .iter()
+                .rev()
+                .filter(|c| c.body.contains(&at))
+                .find_map(|owner| {
+                    f.classes.iter().find(|c| {
+                        !c.flags.contains(Flags::LOCAL)
+                            && c.name.rsplit_once('.') == Some((&owner.name, head))
+                    })
                 })
             {
-                return Some(c.name.clone());
+                return if rest.is_empty() {
+                    Some(c.name.clone())
+                } else {
+                    self.absolute(f, &qualified(&c.name, rest))
+                };
             }
         }
         if name.len() > 512 {
@@ -1065,7 +1091,7 @@ impl World {
         if let Some(c) = f.classes.iter().find(|c| {
             simple(&c.name) == name
                 && !c.flags.contains(Flags::LOCAL)
-                && (f.text.lang != Lang::Scala
+                && (f.text.lang == Lang::Kotlin
                     || c.name
                         .rsplit_once('.')
                         .is_none_or(|(prefix, _)| prefix == f.package_at(at)))

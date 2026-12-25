@@ -293,17 +293,13 @@ impl World {
             let word = t.word(i);
             if !word.starts_with(char::is_uppercase)
                 || t.word(i.wrapping_sub(1)) == "."
-                || !seen.insert(word)
                 || f.binding(i).is_some()
                 || f.imports
                     .iter()
                     .any(|imp| imp.span.contains(&i) || f.import_name(imp) == word)
-                || f.classes
-                    .iter()
-                    .flat_map(|x| &x.types)
-                    .chain(f.methods.iter().flat_map(|m| &m.types))
-                    .any(|x| x.name == word)
-                || self.class_name(f, word).is_some()
+                || f.type_variable(i, word).is_some()
+                || self.visible_type(f, i, word).is_some()
+                || !seen.insert(word)
             {
                 continue;
             }
@@ -314,7 +310,7 @@ impl World {
             let mut candidates = vec![];
             for (name, flags, _) in choices {
                 let name = name.replace('$', ".");
-                let item = f.type_item(self, &name, flags);
+                let item = f.type_item(self, i, &name, flags);
                 let Some(edit) = item.get("additionalTextEdits").and_then(|a| a.get(0)) else {
                     continue;
                 };
@@ -328,17 +324,32 @@ impl World {
                         continue;
                     };
                     patch.repair(f, problem);
-                    let Ok(edit) = patch.finish(search) else {
+                    if let Ok(edit) = patch.finish(search) {
+                        edit
+                    } else if let Some(path) = f.nested_path(self, i, &name) {
+                        // Members of unnamed-package classes and private
+                        // nestmates can be accessible but not importable.
+                        let mut patch = refactor::Patch::default();
+                        patch.repair(f, problem);
+                        patch.edit(f, span.clone(), path)?;
+                        let Ok(edit) = patch.finish(search) else {
+                            continue;
+                        };
+                        candidates.push((format!("Qualify as {path}"), edit, None));
                         continue;
-                    };
-                    edit
+                    } else {
+                        continue;
+                    }
                 } else {
                     self.edit_for(f, vec![edit.clone()])
                 };
-                candidates.push((name, checked));
+                candidates.push((format!("Import {name}"), checked, Some(name)));
             }
-            if all && candidates.len() == 1 && d.is_some() {
-                missing.insert(candidates[0].0.clone());
+            if all
+                && d.is_some()
+                && let [(_, _, Some(name))] = candidates.as_slice()
+            {
+                missing.insert(name.clone());
             }
             if focused {
                 if candidates.is_empty()
@@ -348,8 +359,8 @@ impl World {
                     fixes += search.compiler_fixes(f, d, &diagnostics, &mut actions, false)?;
                 }
                 let preferred = candidates.len() == 1;
-                for (name, edit) in candidates {
-                    let mut action = json!({"title":format!("Import {name}"),"kind":"quickfix","isPreferred":preferred,"edit":edit});
+                for (title, edit, _) in candidates {
+                    let mut action = json!({"title":title,"kind":"quickfix","isPreferred":preferred,"edit":edit});
                     if let Some(d) = d {
                         action["diagnostics"] = json!([d]);
                     }

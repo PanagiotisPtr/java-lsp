@@ -62,7 +62,7 @@ def run_ide(idea, work, fixture=None, table=None, source=SAMPLE, classpath=()):
     print(f"Confirmed {len(observations)} observations with {len(plugins)} bundled plugins")
 
 
-def accept(server, code, name, args=""):
+def accept(server, code, name, args="", detail=None):
     uri = "file:///probe/Example.java"
     end = code.index("/*caret*/")
     start = end - len(re.search(r"\w+$", code[:end]).group())
@@ -70,13 +70,48 @@ def accept(server, code, name, args=""):
     server.open(uri, code)
     items = server.call("textDocument/completion", at(uri, code, end))["items"]
     server.close(uri)
-    [row] = [item for item in items if item["label"] == name]
+    [row] = [item for item in items if item["label"] == name and (detail is None or item["detail"] == detail)]
     edit = row.get("textEdit", {"range": {"start": position(code, start), "end": position(code, end)},
                                 "newText": row.get("insertText", name)})
     insert = edit["newText"]
     assert ("$1" in insert) == bool(args), (code, row)
     edit["newText"] = insert.replace("$1", args).replace("$0", "")
     return apply_edits(code, [*row.get("additionalTextEdits", []), edit])
+
+
+def nested_insertions(server, work):
+    code = """package probe;
+class Kit { static class Piece {} }
+class Child extends Kit { Object make(){ return new Pie/*0*/; } }
+class Other { static class Piece {} Object make(){return new Pie/*1*/;} }
+class Hidden { static class Kit {} Object make(){return new Pie/*2*/;} }
+class Nested {
+    static class Piece {}
+    static <Kit> Object typed(){return new Pie/*3*/;}
+    static void verify() {
+        assert new Child().make().getClass() == Kit.Piece.class;
+        assert new Other().make().getClass() == Other.Piece.class;
+        assert new Hidden().make().getClass() == Kit.Piece.class;
+        assert typed().getClass() == Kit.Piece.class;
+        assert new Pie/*4*/.getClass() == Kit.Piece.class;
+        { class Piece {} assert new Pie/*5*/.getClass() == Piece.class; }
+        assert new Pie/*6*/.getClass() == Other.Piece.class;
+        assert new Pie/*7*/.getClass() == Nested.Piece.class;
+    }
+}
+"""
+    picks = [("Kit", "Piece"), ("Other", "Piece"), ("Kit", "probe.Kit.Piece"),
+             ("Kit", "probe.Kit.Piece"), ("Kit", "Kit.Piece"), (None, "Piece"),
+             ("Other", "Other.Piece"), ("Nested", "Piece")]
+    for i, (owner, spelling) in enumerate(picks):
+        mark = f"Pie/*{i}*/"
+        inserted = accept(server, code.replace(mark, "Pie/*caret*/"), "Piece",
+                          detail=f"probe.{owner}.Piece" if owner else "probe.Nested.Piece (local)")
+        assert inserted == code.replace(mark, spelling + "()"), (i, inserted)
+        code = inserted
+    path = Path(work) / "Nested.java"
+    path.write_text(code)
+    return path, len(picks)
 
 
 def insertion_probes(server):
@@ -130,9 +165,10 @@ class Lift {
 """
         lifted = Path(work) / "Lift.java"
         lifted.write_text(accept(server, code, "branchValue"))
-        paths.append(lifted)
+        nested, count = nested_insertions(server, work)
+        paths.extend([lifted, nested])
         java = Path(work) / "Verify.java"
-        calls = "Lift.verify();" + "".join(f"Example{i}.verify();" for i in range(len(samples)))
+        calls = "Lift.verify();Nested.verify();" + "".join(f"Example{i}.verify();" for i in range(len(samples)))
         java.write_text("package probe; class Verify { public static void main(String[] args) {" + calls + "}}")
         sp.run(["javac", "-proc:none", "--release", "21", "-d", work, java, *paths], check=True)
         sp.run(["java", "-ea", "-cp", work, "probe.Verify"], check=True)
@@ -149,7 +185,7 @@ class Verify {
 }""")
         r = sp.run(["javac", "--release", "21", "-proc:none", "-XDrawDiagnostics", java], capture_output=True, text=True)
         assert r.returncode == 1 and "compiler.misc.invalid.mref" in r.stderr and "copyOf" in r.stderr, r
-    print(f"Compiled and ran {len(samples)+1} accepted completions and verified exclusions for finalize and copyOf")
+    print(f"Compiled and ran {len(samples)+1+count} accepted completions and verified exclusions for finalize and copyOf")
 
 
 def equivalent(idea):

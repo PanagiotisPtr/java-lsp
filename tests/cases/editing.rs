@@ -924,6 +924,154 @@ class Demo extends Parent {
 
 #[test]
 #[ignore = "uses the installed JDK"]
+fn local_classes_do_not_escape_or_capture_members() {
+    let source = r#"package demo;
+class Demo {
+    static class User {}
+    void first() {
+        User before = new User();
+        class User { User(int x) {} }
+        User local = new User(1);
+    }
+    void second() { class User {} User second = new User(); }
+    User after = new User();
+}"#;
+    let mut c = Client::start(Value::Null, Value::Null);
+    c.ready();
+    c.open(J, source);
+    for (mark, lines) in [
+        ("User before", &[2, 4, 9][..]),
+        ("User local", &[5, 6]),
+        ("User second", &[8]),
+    ] {
+        let mut p = at(J, source, mark);
+        p["newName"] = json!("Renamed");
+        let rename = c.call("textDocument/rename", p);
+        let actual = apply(source, &rename["documentChanges"][0]["edits"]);
+        let expected = source
+            .lines()
+            .enumerate()
+            .map(|(i, l)| {
+                if lines.contains(&i) {
+                    l.replace("User", "Renamed")
+                } else {
+                    l.into()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(actual, expected);
+    }
+    let items = complete(&mut c, J, source, "r(1)");
+    let names = items
+        .iter()
+        .filter(|v| v["label"] == "User")
+        .collect::<Vec<_>>();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(names[0]["textEdit"]["newText"], "User");
+    assert_eq!(names[1]["textEdit"]["newText"], "Demo.User");
+    assert!(!format!("{items:?}").contains("$local"));
+    for (i, code) in [
+        "class Demo { void x() { class User {} } Demo.User wrong; }",
+        "class Top { private class User {} } class Demo { Top.User wrong; }",
+        "class Top { static class User {} } class Demo<Top> { Top.User wrong; }",
+    ]
+    .iter()
+    .enumerate()
+    {
+        c.change(J, i as i32 + 2, json!([{"text":code}]));
+        assert!(c.diag(J).iter().any(|d| d["severity"] == 1));
+        assert!(
+            c.call("textDocument/definition", at(J, code, "User wrong"))
+                .is_null(),
+            "{code}"
+        );
+    }
+    c.shutdown()
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn nested_types_recheck_the_callers_scope_and_imports() {
+    let source = r#"package demo;
+class Outer {
+    static class User {}
+    User member;
+}
+class Child extends Outer { User inherited; }
+class TypeParameter<User> { User parameter; }
+class Demo {
+    void run() { class User {} User local = new User(); }
+    User missing;
+}"#;
+    let mut c = Client::start(Value::Null, Value::Null);
+    c.ready();
+    c.open(J, source);
+    let definition = |c: &mut Client, code: &str, mark: &str| {
+        c.call("textDocument/definition", at(J, code, mark))
+    };
+    for label in [
+        "User inherited",
+        "User member",
+        "User parameter",
+        "User local",
+        "User()",
+    ] {
+        assert!(
+            actions(&mut c, J, source, label, "quickfix").is_empty(),
+            "{label}"
+        );
+        let d = definition(&mut c, source, label);
+        let line = match label {
+            "User parameter" => 6,
+            "User local" | "User()" => 8,
+            _ => 2,
+        };
+        assert_eq!(d["range"]["start"]["line"], line, "{label}: {d}");
+    }
+    assert!(definition(&mut c, source, "User missing").is_null());
+    let fixes = actions(&mut c, J, source, "User missing", "quickfix");
+    assert_eq!(fixes.len(), 1, "{fixes:?}");
+    assert_eq!(fixes[0]["title"], "Import demo.Outer.User");
+    let edit = &fixes[0]["edit"]["documentChanges"][0];
+    let updated = apply(source, &edit["edits"]);
+    let all = actions(&mut c, J, source, "Demo", "source.addMissingImports");
+    assert_eq!(&all[0]["edit"]["documentChanges"][0], edit);
+    c.change(J, 2, json!([{"text":updated}]));
+    assert!(c.diag(J).iter().all(|d| d["severity"] != 1));
+    let target = definition(&mut c, &updated, "User missing");
+    assert_eq!(target["range"]["start"], pos(&updated, "User {}"));
+    assert_eq!(target, definition(&mut c, &updated, "User inherited"));
+    assert_ne!(target, definition(&mut c, &updated, "User local"));
+
+    for (v, input, path) in [
+        (
+            3,
+            "class Outside { static class User {} } class App { User value; }",
+            "Outside.User",
+        ),
+        (
+            4,
+            "package p; class App { class Nest {private class User {}} User value; }",
+            "App.Nest.User",
+        ),
+    ] {
+        c.change(J, v, json!([{"text":input}]));
+        let choices = actions(&mut c, J, input, "User value", "quickfix");
+        assert_eq!(choices.len(), 1, "{choices:?}");
+        assert_eq!(choices[0]["title"], format!("Qualify as {path}"));
+        let doc = &choices[0]["edit"]["documentChanges"][0];
+        assert_eq!(doc["textDocument"]["version"], v);
+        assert_eq!(
+            apply(input, &doc["edits"]),
+            input.replace("User value", &format!("{path} value"))
+        );
+    }
+    c.shutdown();
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
 fn nested_types_follow_nests_inheritance_and_enclosing_instances() {
     let source = r#"package demo;
 class Outside {

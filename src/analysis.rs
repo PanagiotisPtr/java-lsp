@@ -97,13 +97,14 @@ fn display(m: &Method) -> String {
 fn display_from(m: &Method, skip: usize) -> String {
     let (args, ret) = m.signature();
     let args = args.get(skip..).unwrap_or_default();
+    let owner = scala::unscoped(&m.owner);
     if m.field() {
-        return format!("{} {}.{}", ret, m.owner, m.name);
+        return format!("{} {}.{}", ret, owner, m.name);
     }
     let mut label = if m.flags.contains(Flags::CTOR) {
-        format!("{}({})", m.owner, args.join(", "))
+        format!("{}({})", owner, args.join(", "))
     } else {
-        format!("{} {}.{}({})", ret, m.owner, m.name, args.join(", "))
+        format!("{} {}.{}({})", ret, owner, m.name, args.join(", "))
     };
     if !m.throws.is_empty() {
         label.push_str(" throws ");
@@ -554,8 +555,10 @@ impl World {
                 if !name.to_lowercase().contains(&needle) {
                     continue;
                 }
-                results.push(json!({"name":name,"kind":kind,"containerName":container,
-                    "location":{"uri":uri,"range":f.text.range(token)}}));
+                results.push(
+                    json!({"name":name,"kind":kind,"containerName":scala::unscoped(container),
+                    "location":{"uri":uri,"range":f.text.range(token)}}),
+                );
                 if results.len() == 256 {
                     return Value::Array(results);
                 }

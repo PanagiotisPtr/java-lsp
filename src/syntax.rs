@@ -275,6 +275,7 @@ pub struct File {
     pub pkg: String,
     pub imports: Vec<Import>,
     pub classes: Vec<Class>,
+    local_classes: Vec<(usize, Range<usize>)>,
     pub methods: Vec<Method>,
     pub vars: Vec<Binding>,
     pub(crate) type_tokens: Vec<u32>,
@@ -361,6 +362,7 @@ impl File {
             pkg: String::new(),
             imports: vec![],
             classes: vec![],
+            local_classes: vec![],
             methods: vec![],
             vars: vec![],
             type_tokens: vec![],
@@ -520,6 +522,12 @@ impl File {
     pub fn kotlin_common(&self) -> bool {
         self.text.lang == Lang::Kotlin
             && (self.uri.contains("/commonMain/") || self.uri.contains("/commonTest/"))
+    }
+    pub fn local_class(&self, at: usize, name: &str) -> Option<&Class> {
+        self.local_classes.iter().rev().find_map(|(id, scope)| {
+            let c = &self.classes[*id];
+            (scope.contains(&at) && simple(&c.name) == name).then_some(c)
+        })
     }
     pub fn owner(&self, i: usize) -> Option<&Class> {
         self.classes.iter().rev().find(|c| c.span.contains(&i))

@@ -13,7 +13,6 @@ pub struct Syntax {
     pub patterns: BTreeMap<usize, Pattern>,
     pub packages: Vec<(Range<usize>, String)>,
     pub local_aliases: Vec<(usize, Range<usize>)>,
-    pub local_classes: Vec<(usize, Range<usize>)>,
     self_types: Vec<(usize, Vec<String>)>,
 }
 #[derive(Clone, Serialize, Deserialize)]

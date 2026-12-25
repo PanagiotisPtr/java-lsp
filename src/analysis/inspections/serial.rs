@@ -92,7 +92,7 @@ pub(in crate::analysis) fn patch(w: &World, f: &File, token: usize) -> Option<re
     let m = f.declared_method(token)?;
     let at = t.tokens.get(m.span.start)?.start();
     let mut patch = refactor::Patch::default();
-    let name = match w.class_at(f, token, "Serial").as_deref() {
+    let name = match w.visible_type(f, token, "Serial").as_deref() {
         Some(SERIAL) => "Serial",
         Some(_) => SERIAL,
         None => {

@@ -175,7 +175,9 @@ impl World {
             _ => None,
         };
         if let Some((owner, _)) = parent
-            && !flags.intersects(Flags::INTERFACE | Flags::STATIC | Flags::RECORD | Flags::ENUM)
+            && !flags.intersects(
+                Flags::INTERFACE | Flags::STATIC | Flags::RECORD | Flags::ENUM | Flags::LOCAL,
+            )
             && !f
                 .enclosing_sites(at)
                 .any(|(caller, static_)| !static_ && self.supertype(f, caller, owner).is_some())

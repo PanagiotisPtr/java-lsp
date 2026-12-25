@@ -259,6 +259,11 @@ impl<'a> Resolver<'a> {
                 .then(|| types::boxed(mapped).to_owned())
         })?;
         let decl = self.w.source(self.f, &name).map(|(_, f, i)| (f, i));
+        if self.f.text.lang == Lang::Java
+            && decl.is_some_and(|(src, _)| src.text.lang == Lang::Java)
+        {
+            self.w.class_flags_at(self.f, i, &name)?;
+        }
         let site = if self.f.text.lang == Lang::Scala && name.ends_with('$') {
             Site::instance(name)
         } else {
@@ -2640,6 +2645,13 @@ impl<'a> Resolver<'a> {
         }
         if let Some(e) = self.import_symbol(i).or_else(|| self.named_argument(i)) {
             return Some(e);
+        }
+        if t.lang == Lang::Java
+            && f.type_token(i)
+            && t.word(i.wrapping_sub(1)) == "."
+            && f.type_variable(i, t.word(f.name_start(i))).is_some()
+        {
+            return None;
         }
         // The parentheses of @Name(...) contain annotation arguments, not
         // a constructor invocation. Preserve the type for navigation.

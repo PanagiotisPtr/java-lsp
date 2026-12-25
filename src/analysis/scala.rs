@@ -26,10 +26,10 @@ pub(super) fn unscoped(name: &str) -> Cow<'_, str> {
 }
 
 pub(super) fn label(lang: Lang, text: &str) -> Cow<'_, str> {
-    if lang != Lang::Scala || !text.contains('$') {
-        return text.into();
-    }
     let text = unscoped(text);
+    if lang != Lang::Scala || !text.contains('$') {
+        return text;
+    }
     crate::syntax::scala::decode(&text)
         .map(Cow::Owned)
         .unwrap_or(text)

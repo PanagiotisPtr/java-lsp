@@ -106,7 +106,7 @@ impl View {
                 .iter()
                 .any(|b| b.scope.contains(&end) && f.text.word(b.token) == short)
                 || f.type_parameters(end).any(|(_, p)| p.name == short)
-                || w.class_at(f, end, short)
+                || w.visible_type(f, end, short)
                     .is_some_and(|resolved| resolved != name)
                 || table
                     .lookup_field_accessible(&ClassType::simple(&caller), short, &caller)
@@ -114,7 +114,7 @@ impl View {
             {
                 json!({"insertText":name})
             } else {
-                f.type_item(w, name, Flags::PUBLIC)
+                f.type_item(w, end, name, Flags::PUBLIC)
             }
         };
         let ty = self

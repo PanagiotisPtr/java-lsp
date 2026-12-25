@@ -78,19 +78,32 @@ impl File {
             })
     }
 
-    fn completion_type(&self, w: &World, at: usize, name: &str, flags: Flags) -> Value {
-        let canonical = name.replace('$', ".");
-        let mut item = self.type_item(w, &canonical, flags);
-        if self.text.lang == Lang::Java
-            && let Some(local) = self.classes.iter().find(|c| c.name == name)
-            && let Some(outer) = self.owner(local.span.start.saturating_sub(1))
-            && outer.body.contains(&local.token)
-            && !outer.body.contains(&at)
+    // Prefer Outer.Inner for another class in this file. A type
+    // parameter or an unrelated member can hide Outer at the use site.
+    pub(super) fn nested_path<'n>(&self, w: &World, at: usize, name: &'n str) -> Option<&'n str> {
+        if self.text.lang != Lang::Java || !self.classes.iter().any(|c| c.name == name) {
+            return None;
+        }
+        let path = name.strip_prefix(&self.pkg)?.trim_start_matches('.');
+        let (outer, _) = path.split_once('.')?;
+        if self.type_variable(at, outer).is_some()
+            || w.visible_type(self, at, outer).as_deref() != Some(&qualified(&self.pkg, outer))
         {
-            let path = name
-                .strip_prefix(&self.pkg)
-                .unwrap_or(name)
-                .trim_start_matches('.');
+            return (!self.pkg.is_empty()).then_some(name);
+        }
+        Some(path)
+    }
+
+    fn completion_type(&self, w: &World, at: usize, name: &str, flags: Flags) -> Value {
+        if flags.contains(Flags::LOCAL) {
+            return json!({"label":simple(name),"kind":class_kind(flags),"detail":format!("{} (local)",scala::unscoped(name))});
+        }
+        let canonical = name.replace('$', ".");
+        let mut item = self.type_item(w, at, &canonical, flags);
+        if (item.get("insertText").is_some() || item.get("additionalTextEdits").is_some())
+            && let Some(path) = self.nested_path(w, at, name)
+        {
+            item.as_object_mut().unwrap().remove("additionalTextEdits");
             item["insertText"] = json!(path);
         }
         item
@@ -179,10 +192,20 @@ impl File {
         }
         at(start, format!("{import}{nl}{nl}"))
     }
-    pub(super) fn type_item(&self, w: &World, name: &str, flags: Flags) -> Value {
+    pub(super) fn type_item(&self, w: &World, at: usize, name: &str, flags: Flags) -> Value {
         let short = simple(name);
         let mut item = json!({"label":short,"kind":class_kind(flags),"detail":name});
-        if let Some(alias) = self
+        if self.text.lang == Lang::Java {
+            if self.type_variable(at, short).is_some() {
+                item["insertText"] = json!(name);
+            } else if let Some(bound) = w.visible_type(self, at, short) {
+                if bound != name && bound.replace('$', ".") != name {
+                    item["insertText"] = json!(name);
+                }
+            } else if let Some(edit) = self.import_edits(&[name]) {
+                item["additionalTextEdits"] = json!([edit]);
+            }
+        } else if let Some(alias) = self
             .imports
             .iter()
             .find(|imp| imp.path == name && imp.alias.is_some())
@@ -220,11 +243,17 @@ impl World {
     pub(super) fn class_flags(&self, f: &File, name: &str) -> Option<Flags> {
         self.class_flags_at(f, usize::MAX, name)
     }
-    fn class_flags_at(&self, f: &File, at: usize, name: &str) -> Option<Flags> {
+    pub(super) fn class_flags_at(&self, f: &File, at: usize, name: &str) -> Option<Flags> {
         if let Some((_, src, _)) = self.source(f, name) {
             let class = src.classes.iter().find(|c| c.name == name)?;
             let flags = class.flags;
             if f.text.lang == Lang::Java && src.text.lang == Lang::Java {
+                if flags.contains(Flags::LOCAL) && src.uri == f.uri {
+                    return f
+                        .local_class(at, simple(name))
+                        .filter(|local| local.name == name)
+                        .map(|local| local.flags);
+                }
                 let nest = src.classes.iter().find(|c| c.span.contains(&class.token))?;
                 for c in src.classes.iter().filter(|c| c.span.contains(&class.token)) {
                     if c.flags.contains(Flags::LOCAL)
@@ -599,9 +628,14 @@ impl Items<'_> {
                     .as_str()
                     .is_some_and(|s| s.trim_start_matches("stream().").contains("()"))
         };
+        let qualified = |row: &Value| {
+            matches!(row["kind"].as_u64(), Some(7 | 8 | 13))
+                && row["insertText"].as_str().is_some_and(|s| s.contains('.'))
+        };
         self.rows.sort_by(|(a, x), (b, y)| {
             a.cmp(b)
                 .then_with(|| x["label"].as_str().cmp(&y["label"].as_str()))
+                .then_with(|| qualified(x).cmp(&qualified(y)))
                 // A label shared by overloads needs no placeholder if an
                 // equally suitable overload can be called without arguments.
                 .then_with(|| nullary(y).cmp(&nullary(x)))

@@ -453,13 +453,16 @@ impl File {
             }
         }
         let owner = parent.map_or_else(|| self.package_at(token), |c| c.name.as_str());
-        // A class and its companion share a name only in the same scope.
-        // Include the block even for the first declaration, which may
-        // shadow a nonlocal class declared later in the file.
-        let full = if self.text.lang == Lang::Scala && flags.contains(Flags::LOCAL) && !anon {
-            let scope = self.span(*ancestors.last()?);
+        // Local classes are not members. Keep a distinct key for each
+        // block, shared by a Scala class and its companion. A Java name
+        // becomes visible only from its own declaration onward.
+        let full = if self.text.lang != Lang::Kotlin && flags.contains(Flags::LOCAL) && !anon {
+            let mut scope = self.span(*ancestors.last()?);
             let name = qualified(owner, &format!("$local{}.{local}", scope.start));
-            self.scala.local_classes.push((self.classes.len(), scope));
+            if self.text.lang == Lang::Java {
+                scope.start = span.start;
+            }
+            self.local_classes.push((self.classes.len(), scope));
             name
         } else {
             qualified(owner, &local)

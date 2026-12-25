@@ -218,6 +218,10 @@ impl View {
         self.display(ty)
     }
     pub fn type_name(&self, f: &File, start: usize, i: usize) -> Option<String> {
+        let path: Vec<_> = (start..=i).step_by(2).map(|p| f.text.word(p)).collect();
+        self.resolve_type(f, i, &path)
+    }
+    pub fn resolve_type(&self, f: &File, i: usize, path: &[&str]) -> Option<String> {
         use ristretto_compiler::sema::enter::{TypeNameResolution, resolve_type_name_checked};
         let at = self.byte(f.text.tokens.get(i)?.start());
         let table = self.db.symbols().for_file(self.id);
@@ -236,9 +240,8 @@ impl View {
         let caller = local
             .or_else(|| self.db.enclosing_class_at(self.id, at))
             .unwrap_or_default();
-        let path: Vec<_> = (start..=i).step_by(2).map(|p| f.text.word(p)).collect();
         let TypeNameResolution::Found(name) =
-            resolve_type_name_checked(&path, &caller, self.id, table)
+            resolve_type_name_checked(path, &caller, self.id, table)
         else {
             return None;
         };
