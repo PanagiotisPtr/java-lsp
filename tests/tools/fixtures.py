@@ -74,4 +74,5 @@ if __name__ == "__main__":
         prepare("lombok", ("org.projectlombok", "lombok", "1.18.48"))
     if "spring" in opts.suites:
         prepare("spring", ("org.springframework", "spring-context", "6.2.3"),
-                ("jakarta.inject", "jakarta.inject-api", "2.0.1"))
+                ("jakarta.inject", "jakarta.inject-api", "2.0.1"),
+                ("jakarta.annotation", "jakarta.annotation-api", "2.1.1"))

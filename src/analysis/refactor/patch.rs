@@ -55,6 +55,7 @@ pub(in crate::analysis) struct Patch {
     pub narrow_throws: bool,
     created: Option<Arc<File>>,
     pub watch: BTreeSet<String>,
+    pub bean_names: BTreeSet<String>,
     pub lexical: bool,
     external_move: bool,
 }
@@ -175,7 +176,12 @@ impl Patch {
         let j = next.text.index(offset);
         (next.text.tokens.get(j)?.start() == offset).then_some(j)
     }
-    fn remap(&self, before: &World, after: &World, key: Symbol) -> Option<Symbol> {
+    pub(in crate::analysis) fn remap(
+        &self,
+        before: &World,
+        after: &World,
+        key: Symbol,
+    ) -> Option<Symbol> {
         let Some((src, i)) = key.source(before) else {
             return Some(key);
         };
@@ -336,6 +342,7 @@ impl Patch {
                 return Err("The new type has compiler errors");
             }
         }
+        search.verify_beans(&self, &after)?;
         self.verify(search, &after)?;
         check(&after)?;
         let mut documents = vec![];
