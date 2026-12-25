@@ -63,6 +63,7 @@ pub struct World {
     pub document_changes: bool,
     pub resource_rename: bool,
     pub resource_create: bool,
+    pub preview_workspace_edits: bool,
     pub hierarchy: bool,
     pub snippets: bool,
     pub markdown: bool,

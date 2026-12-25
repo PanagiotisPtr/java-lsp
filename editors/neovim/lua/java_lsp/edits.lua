@@ -1,11 +1,11 @@
--- Previews never write a file. Applying one updates buffers and, for moves,
--- changes the path of the original file without saving unsaved contents.
+-- Previews never write a file. Existing file contents stay in buffers.
+-- Publishing a new file uses a no-overwrite link, as does a move.
 local M, undo = {}, {}
 local api, uv = vim.api, vim.uv
 local function lines(buf) return api.nvim_buf_get_lines(buf, 0, -1, false) end
 local function stamp(path)
   local s = uv.fs_lstat(path)
-  if s then return { s.type, s.dev, s.ino, s.mtime, s.size } end
+  if s then return { s.type, s.dev, s.ino, s.mtime, s.ctime, s.size } end
 end
 
 local function capture(doc)
@@ -136,17 +136,88 @@ local function commit(client, docs, reverse)
     doc.from, doc.to = doc.to, doc.from
     capture(doc)
   end
-  if reverse then undo[client] = nil else undo[client] = docs end
+  if not reverse then undo[client] = function() commit(client, docs, true) end end
+end
+
+-- Neovim releases differ in CreateFile behavior, including the handling of
+-- overwrite=false. Only publish an entire new, same-directory Java source.
+local function create(client, ops, origin)
+  local path = vim.uri_to_fname(ops[1].uri)
+  local change = ops[2]
+  assert(#ops == 2 and change.textDocument.uri == ops[1].uri and #change.edits == 1
+    and path:match("%.java$") and vim.fs.dirname(path) == vim.fs.dirname(vim.uri_to_fname(origin.uri)),
+    "Unsupported file creation")
+  local source = change.edits[1].newText
+  local function available()
+    assert(not uv.fs_lstat(path), "Destination already exists")
+    for _, b in ipairs(api.nvim_list_bufs()) do
+      assert(api.nvim_buf_get_name(b) ~= path, "Destination buffer exists")
+    end
+  end
+  available()
+  local function publish()
+    available()
+    local fd, tmp = uv.fs_mkstemp(vim.fs.dirname(path) .. "/.java-lsp-XXXXXX")
+    assert(fd, tmp)
+    local bytes, reason = uv.fs_write(fd, source, 0)
+    local saved = uv.fs_fstat(fd)
+    uv.fs_close(fd)
+    local ok, err
+    if bytes == #source and saved then ok, err = uv.fs_link(tmp, path) end
+    uv.fs_unlink(tmp)
+    assert(ok, err or reason or "Could not write complete source")
+    local disk = stamp(path)
+    assert(disk and disk[2] == saved.dev and disk[3] == saved.ino, "Destination changed")
+    local buf = vim.fn.bufadd(path)
+    vim.fn.bufload(buf)
+    vim.bo[buf].buflisted = true
+    if vim.bo[buf].filetype == "" then vim.bo[buf].filetype = "java" end
+    local tick = api.nvim_buf_get_changedtick(buf)
+    undo[client] = function()
+      assert(api.nvim_buf_is_loaded(buf) and api.nvim_buf_get_name(buf) == path
+        and not vim.bo[buf].modified and api.nvim_buf_get_changedtick(buf) == tick
+        and vim.deep_equal(disk, stamp(path)), "Created file changed, cannot undo")
+      assert(uv.fs_unlink(path))
+      -- In 0.10 a pending semantic-token reply can outlive a wiped buffer.
+      if vim.fn.has("nvim-0.11") == 0 then vim.lsp.semantic_tokens.stop(buf, client) end
+      api.nvim_buf_delete(buf, {})
+    end
+    return buf
+  end
+  local output = { "Create file [a]   Cancel [q]   Undo [:JavaLspUndo]", "", "--- /dev/null",
+    "+++ " .. vim.fn.fnamemodify(path, ":~:.") }
+  for _, line in ipairs(vim.split(source:gsub("\r\n", "\n"):gsub("\n$", ""), "\n", { plain = true })) do
+    table.insert(output, "+" .. line)
+  end
+  return publish, output
 end
 
 function M.undo(client)
-  commit(client, assert(undo[client], "No refactoring to undo"), true)
+  local revert = assert(undo[client], "No refactoring to undo")
+  revert()
+  undo[client] = nil
 end
 
 function M.clear(client) undo[client] = nil end
 
-function M.preview(client, edit)
-  local docs, output = plan(edit)
+function M.preview(client, edit, origin)
+  local function current()
+    assert(vim.lsp.get_client_by_id(client), "Language server stopped")
+    if origin then
+      local buf = vim.uri_to_bufnr(origin.uri)
+      assert(vim.lsp.buf_is_attached(buf, client) and vim.lsp.util.buf_versions[buf] == origin.version,
+        "Document changed, request a new preview")
+    end
+  end
+  current()
+  local ops = edit.documentChanges
+  local apply, output
+  if ops and ops[1] and ops[1].kind == "create" then
+    apply, output = create(client, ops, origin)
+  else
+    local docs, diff = plan(edit)
+    apply, output = function() commit(client, docs) end, diff
+  end
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].filetype = "diff"
@@ -157,8 +228,14 @@ function M.preview(client, edit)
   local function close() api.nvim_buf_delete(buf, { force = true }) end
   vim.keymap.set("n", "q", close, { buffer = buf, desc = "Cancel refactoring" })
   vim.keymap.set("n", "a", function()
-    local ok, err = pcall(commit, client, docs)
-    if ok then close() else vim.notify(tostring(err), vim.log.levels.ERROR) end
+    local ok, result = pcall(function() current() return apply() end)
+    if not ok then
+      vim.notify(tostring(result), vim.log.levels.ERROR)
+    elseif result then
+      api.nvim_win_set_buf(0, result)
+    else
+      close()
+    end
   end, { buffer = buf, desc = "Apply refactoring" })
   return buf
 end

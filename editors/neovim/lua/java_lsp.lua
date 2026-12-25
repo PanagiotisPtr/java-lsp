@@ -134,7 +134,8 @@ function M.start(buf, opts)
   if type(root) == "function" then root = root(buf) end
   if not root then return end
   local caps = vim.lsp.protocol.make_client_capabilities()
-  caps.workspace.workspaceEdit = { documentChanges = true, resourceOperations = { "rename" }, failureHandling = "undo" }
+  caps.workspace.workspaceEdit = { documentChanges = true, resourceOperations = { "rename", "create" }, failureHandling = "undo" }
+  caps.experimental = { javaLsp = { previewWorkspaceEdits = true } }
   return vim.lsp.start({
     name = "java-lsp",
     cmd = { opts.executable or "java-lsp", "--stdio" },
@@ -144,6 +145,12 @@ function M.start(buf, opts)
     flags = { debounce_text_changes = 0 },
     capabilities = caps,
     on_attach = attach,
+    commands = {
+      ["javaLsp.previewWorkspaceEdit"] = function(cmd, ctx)
+        local ok, err = pcall(edits.preview, ctx.client_id, cmd.arguments[1], cmd.arguments[2])
+        if not ok then report(err) end
+      end,
+    },
     on_exit = function(_, _, id)
       state[id], active[id] = nil, nil
       edits.clear(id)

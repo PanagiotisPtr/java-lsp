@@ -394,6 +394,22 @@ impl World {
                 actions.push(json!({"title":"Add unambiguous imports","kind":"source.addMissingImports","edit":edit}))
             }
         }
+        // A client that owns its own transactional preview must receive
+        // the command alone, otherwise it will apply the edit before asking.
+        if self.preview_workspace_edits
+            && let Some(version) = f.ver
+        {
+            for action in &mut actions {
+                if action["edit"]["documentChanges"]
+                    .as_array()
+                    .is_some_and(|docs| docs.iter().any(|d| d["textDocument"]["uri"] != f.uri))
+                {
+                    let edit = action.as_object_mut().unwrap().remove("edit").unwrap();
+                    action["command"] = json!({"command":"javaLsp.previewWorkspaceEdit","title":action["title"],
+                        "arguments":[edit,{"uri":f.uri,"version":version}]});
+                }
+            }
+        }
         Ok(Value::Array(actions))
     }
 }

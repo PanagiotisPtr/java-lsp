@@ -210,6 +210,7 @@ pub fn serve(conn: &Connection) -> Result<()> {
         show_document: caps["window"]["showDocument"]["support"] == true,
         resource_rename: supports("rename"),
         resource_create: supports("create"),
+        preview_workspace_edits: caps["experimental"]["javaLsp"]["previewWorkspaceEdits"] == true,
         markdown: caps["textDocument"]["hover"]["contentFormat"][0] == "markdown",
         snippets: caps["textDocument"]["completion"]["completionItem"]["snippetSupport"] == true,
         hierarchy: caps["textDocument"]["documentSymbol"]["hierarchicalDocumentSymbolSupport"]

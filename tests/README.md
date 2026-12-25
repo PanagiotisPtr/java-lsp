@@ -23,6 +23,8 @@ Versions are pinned in `tests/tools/fixtures.py`. It writes compiler paths under
 
 ## Build and editor integration
 
+The headless Neovim test also selects type and parameter creation through `vim.lsp.buf.code_action`. It checks cancellation, document changes, a destination created during preview, navigation to the new class, grouped undo and refusal to delete a modified file.
+
 Run individual optional tests with `cargo test --release NAME -- --ignored`. For example, `gradle_` tests generated sources and source-set classpaths. `reactor_links_sources` exercises a clean Maven reactor. `clean_bsp_without_descriptor` runs sbt discovery. `automatic_maven_source_download` checks source lookup from a fresh repository.
 
 With the fixtures prepared, run the full suite without setting project paths.

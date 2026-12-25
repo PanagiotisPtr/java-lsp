@@ -14,6 +14,7 @@ With a plugin manager that already loads this subdirectory and an installed bina
 - Choose local analysis when opening untrusted code. `:JavaLspTrust` allows imports and downloads for the current root. `:JavaLspOffline on`, `:JavaLspOffline off` and `:JavaLspReload` request a new import. A build script can still make its own network requests.
 - Use `:JavaLspStatus` for current status. `require("java_lsp").status()` returns a status line string for the current buffer. Standard `LspProgress` events are also available.
 - Press `gd` to open a definition. The adapter provides a buffer-local mapping when `gd` is free and preserves existing mappings. You can also call `vim.lsp.buf.definition()`. The first jump waits for source lookup, including one trust prompt when needed. Original `.java`, `.kt` and `.scala` files open read-only with their own filetype. When sources are unavailable, a read-only Java declaration view opens instead. Neither starts another server. Enable completion through your preferred Neovim LSP completion provider.
+- Use `:lua vim.lsp.buf.code_action()` at an error to see quick fixes. Actions affecting other files open a diff. For a new Java type, `a` creates the sibling file and opens it, `q` cancels, and `:JavaLspUndo` removes it only while the file and buffer are unchanged. Creation requires hard-link support and refuses an occupied path.
 - The optional `init_options` field accepts server initialization options, for example `{ offline = true, trusted = false }`. Avoid setting `trusted = true` globally.
 
 ## Refactorings
