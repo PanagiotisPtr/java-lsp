@@ -125,7 +125,11 @@ fn targets(root: &Path, kind: Build, mut sets: Model) -> Result<Vec<Target>> {
     }
     let mut targets = vec![];
     let mut homes = HashMap::new();
+    let hint = project::release_hint(root);
     for mut set in sets {
+        if set.release.is_none() && set.jdk.is_none() {
+            set.release = hint;
+        }
         let home = set
             .jdk
             .take()

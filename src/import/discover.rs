@@ -9,31 +9,31 @@ pub fn input(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
-    matches!(
-        name,
-        "pom.xml"
-            | "settings.xml"
-            | "gradlew"
-            | "mvnw"
-            | "maven.config"
-            | "jvm.config"
-            | "extensions.xml"
-            | ".classpath"
-            | ".project"
-            | ".java-version"
-            | ".sdkmanrc"
-            | "gradle.properties"
-            | "build.properties"
-            | "gradle-wrapper.properties"
-            | "gradle-wrapper.jar"
-            | "verification-metadata.xml"
-            | "maven-wrapper.properties"
-            | "maven-wrapper.jar"
-            | "sbt.json"
-            | "plugins.sbt"
-            | "build.sbt"
-            | "release"
-    ) || name.ends_with(".gradle")
+    project::VERSION_FILES.contains(&name)
+        || matches!(
+            name,
+            "pom.xml"
+                | "settings.xml"
+                | "gradlew"
+                | "mvnw"
+                | "maven.config"
+                | "jvm.config"
+                | "extensions.xml"
+                | ".classpath"
+                | ".project"
+                | "gradle.properties"
+                | "build.properties"
+                | "gradle-wrapper.properties"
+                | "gradle-wrapper.jar"
+                | "verification-metadata.xml"
+                | "maven-wrapper.properties"
+                | "maven-wrapper.jar"
+                | "sbt.json"
+                | "plugins.sbt"
+                | "build.sbt"
+                | "release"
+        )
+        || name.ends_with(".gradle")
         || name.ends_with(".gradle.kts")
         || name.ends_with(".lockfile")
         || name.ends_with(".versions.toml")

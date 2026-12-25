@@ -65,7 +65,7 @@ For an installed executable on `PATH`, point the runtime path at the extracted `
 
 Build roots can be nested. When several tools describe the same directory, discovery favors Gradle, then Maven, then sbt. Online imports prefer local wrappers. Existing repository, proxy and credential settings stay with the build tool. On the first go-to-definition, the server looks for matching source archives. Trusted online projects can fetch sources automatically, including for unmanaged JARs. See [dependency navigation](docs/PROTOCOL.md#dependency-navigation) for cache locations, trust and fallback behavior.
 
-Most projects need no configuration file. See [client options and requests](docs/PROTOCOL.md) for explicit classpaths, language versions, trust and offline behavior. Offline mode requests local dependency resolution. It cannot stop build scripts from using the network.
+Most projects need no configuration file. Local analysis recognizes Java pins from jenv, SDKMAN, asdf and mise. The server looks in configured JDK homes, on `PATH` and in standard system and version-manager directories. See [client options and requests](docs/PROTOCOL.md) for explicit classpaths, language versions, trust and offline behavior. Offline mode requests local dependency resolution. It cannot stop build scripts from using the network.
 
 ## Daily editing
 

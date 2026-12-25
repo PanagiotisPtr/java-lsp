@@ -23,12 +23,14 @@ All keys go in `initializationOptions`. Omit settings for automatic discovery.
 | `offline` | Request offline imports, skip wrapper bootstrap and skip source downloads. The server uses installed tools. Cached artifacts and plugins must already be available. |
 | `downloadSources` | Set to `false` to keep definition requests local. |
 | `classpath` | Nonempty ordered array of JAR paths or directories of JARs. Replaces automatic imports, retaining the Java platform. Relative paths resolve against each workspace root. |
-| `release`, `javaHome` | Java API release as a number from 8 to 25 and an absolute JDK directory for local analysis. Imported targets use their own settings. |
+| `release`, `javaHome` | Java API release as a number from 8 to 25 and an absolute JDK directory for local analysis. An explicit `release` overrides a local version pin. Imported compiler settings take precedence for build targets. |
 | `preview` | Boolean for preview API access in unmanaged files. Build targets use their preview flag. Enabling this does not add unsupported preview syntax. |
 | `kotlinVersion`, `scalaVersion` | Optional strings for language versions. Explicit settings precede target, source directive and library inference. |
 | `kotlinModule`, `kotlinFlags` | Module name for JVM name mangling and an array of Kotlin feature flags. |
 | `watchFiles` | Set to `false` to disable fallback filesystem watching. A client with dynamic registration supplies watched-file events. |
 | `disabledInspections`, `ignoredSizeTypes` | Lists of inspection identifiers and fully qualified types to ignore for the collection size inspection. |
+
+Local analysis and `--inspect` check `.java-version`, `.sdkmanrc`, `.tool-versions`, `.mise.toml` and `mise.toml` in the project root, in that order. A recognized Java major version selects the API level. Version-manager commands and paths in these files are ignored. The server looks for a matching installed JDK or uses a newer JDK’s `ct.sym`. A version pin also supplies a default for imported targets that specify neither a toolchain nor a release.
 
 When trust is unspecified, handle `window/showMessageRequest` for each unfamiliar build root. Only the explicit **Trust and import** response allows execution. A build may run arbitrary project code even in offline mode. Keep credentials and proxy settings in the existing build environment.
 

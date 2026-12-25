@@ -95,6 +95,7 @@ fn main() -> Result<()> {
                     extra.push(PathBuf::from(a))
                 }
             }
+            let release = release.or_else(|| project::release_hint(&root));
             let home = jdk.or_else(|| project::select_home(release));
             let libs = project.libraries_for(&extra, home.clone(), release);
             let mut methods = serde_json::Map::new();

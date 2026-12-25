@@ -1112,3 +1112,46 @@ mod inspections;
 
 #[path = "cases/frameworks.rs"]
 mod frameworks;
+
+#[test]
+#[ignore = "uses the installed JDK 21 or newer"]
+fn version_manager_release_changes_preserve_unsaved_java() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pin = root.join(".java-version");
+    let doc = uri(&root.join("App.java"));
+    let req = json!({"textDocument":{"uri":doc},"className":"java.lang.String"});
+    let code = "class App { String first(java.util.List<String> a) { return a.getFirst(); } }";
+    std::fs::write(&pin, "openjdk64-17.0.11").unwrap();
+    let mut c = Client::start(
+        json!(uri(root)),
+        json!({"trusted":false,"watchFiles":false}),
+    );
+    c.ready();
+    c.open(&doc, code);
+    for release in [17, 21, 11] {
+        if release != 17 {
+            c.notes.clear();
+            std::fs::write(&pin, release.to_string()).unwrap();
+            c.notify(
+                "workspace/didChangeWatchedFiles",
+                json!({"changes":[{"uri":uri(&pin),"type":2}]}),
+            );
+            c.ready();
+        }
+        let m = c.call("javaLsp/projectModel", req.clone());
+        assert_eq!(m["release"], release);
+        assert_eq!(m["origin"], "jdk");
+        let d = c.call("textDocument/diagnostic", req.clone());
+        assert_eq!(
+            d["items"].to_string().contains("getFirst"),
+            release < 21,
+            "{d}"
+        );
+    }
+    c.shutdown();
+    let mut c = Client::start(json!(uri(root)), json!({"release":17}));
+    c.ready();
+    assert_eq!(c.call("javaLsp/projectModel", req)["release"], 17);
+    c.shutdown();
+}

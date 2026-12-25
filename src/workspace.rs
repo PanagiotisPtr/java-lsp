@@ -147,11 +147,14 @@ fn platform(root: Option<&Root>, project: &Project, options: &Value) -> Arc<Libr
             .or_else(|| crate::project::select_home(release));
         return Arc::new(project.libraries_for(&cp, home, release));
     };
+    let release = root
+        .release
+        .or_else(|| crate::project::release_hint(&root.path));
     let home = root
         .jdk
         .clone()
-        .or_else(|| crate::project::select_home(root.release));
-    Arc::new(project.libraries_for(&root.classpath, home, root.release))
+        .or_else(|| crate::project::select_home(release));
+    Arc::new(project.libraries_for(&root.classpath, home, release))
 }
 
 impl Snapshot {

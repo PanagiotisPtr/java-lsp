@@ -1,14 +1,16 @@
 //! Local discovery is read-only. Never execute commands from workspace files here.
+mod jdk;
 use crate::{
     binary::Libraries,
     cache,
     syntax::File,
     text::{Lang, Text},
 };
+pub use jdk::{VERSION_FILES, jdk_version, platform, release_hint, select_home, version};
 use rayon::prelude::*;
 use std::{
     collections::BTreeMap,
-    env, fs,
+    fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -35,100 +37,6 @@ fn entries(dir: &Path) -> Vec<PathBuf> {
     }
     paths.sort();
     paths
-}
-pub fn version(value: &str) -> Option<u8> {
-    let s = value.trim_matches(['"', ' ']);
-    let v = s
-        .strip_prefix("1.")
-        .unwrap_or(s)
-        .split(['.', '-', '_'])
-        .next()?
-        .parse()
-        .ok()?;
-    (6..=35).contains(&v).then_some(v)
-}
-pub fn jdk_version(home: &Path) -> Option<u8> {
-    if home.join("jre/lib/rt.jar").is_file() {
-        return Some(8);
-    }
-    let metadata = fs::read_to_string(home.join("release")).ok()?;
-    metadata
-        .lines()
-        .find_map(|s| version(s.strip_prefix("JAVA_VERSION=")?))
-}
-
-pub fn select_home(target: Option<u8>) -> Option<PathBuf> {
-    let mut homes = vec![];
-    if let Some(v) = target {
-        for key in [
-            format!("JAVA_HOME_{v}"),
-            format!("JAVA{v}_HOME"),
-            format!("JDK{v}_HOME"),
-        ] {
-            homes.extend(env::var_os(key).map(PathBuf::from));
-        }
-    }
-    for key in ["JAVA_HOME", "JDK_HOME"] {
-        homes.extend(env::var_os(key).map(PathBuf::from));
-    }
-    let mut others = vec![];
-    if let Some(path) = env::var_os("PATH") {
-        for dir in env::split_paths(&path).filter(|dir| dir.is_absolute()) {
-            if let Ok(java) = fs::canonicalize(dir.join("java"))
-                && let Some(home) = java.parent().and_then(Path::parent)
-            {
-                others.push(home.to_owned())
-            }
-        }
-    }
-    let mut dirs = vec![
-        PathBuf::from("/Library/Java/JavaVirtualMachines"),
-        PathBuf::from("/usr/lib/jvm"),
-        PathBuf::from("/opt/java"),
-    ];
-    if let Some(home) = env::var_os("HOME") {
-        for dir in [
-            "Library/Java/JavaVirtualMachines",
-            ".sdkman/candidates/java",
-            ".gradle/jdks",
-            ".asdf/installs/java",
-            ".jenv/versions",
-        ] {
-            dirs.push(Path::new(&home).join(dir))
-        }
-    }
-    for dir in dirs {
-        for path in entries(&dir) {
-            let mac = path.join("Contents/Home");
-            others.push(if mac.is_dir() { mac } else { path })
-        }
-    }
-    others.sort_by_cached_key(|home| std::cmp::Reverse(jdk_version(home)));
-    homes.extend(others);
-    let valid = |p: &Path| p.join("jmods").is_dir() || p.join("jre/lib/rt.jar").is_file();
-    if let Some(v) = target
-        && let Some(home) = homes.iter().find(|h| valid(h) && jdk_version(h) == Some(v))
-    {
-        return Some(home.clone());
-    }
-    homes.into_iter().find(|h| {
-        valid(h) && target.is_none_or(|v| jdk_version(h).is_some_and(|actual| actual >= v))
-    })
-}
-
-pub fn platform(home: &Path, release: u8) -> Vec<PathBuf> {
-    match jdk_version(home) {
-        Some(v) if v > release => vec![home.join("lib/ct.sym")],
-        Some(v) if v < release => vec![],
-        Some(8) => ["rt.jar", "jce.jar", "jsse.jar", "charsets.jar"]
-            .iter()
-            .map(|name| home.join("jre/lib").join(name))
-            .collect(),
-        _ => entries(&home.join("jmods"))
-            .into_iter()
-            .filter(|p| p.extension().is_some_and(|e| e == "jmod"))
-            .collect(),
-    }
 }
 pub fn classpath_dir(dir: &Path) -> Vec<PathBuf> {
     entries(dir)
@@ -235,8 +143,6 @@ impl Project {
                     ".mvn/wrapper/maven-wrapper.jar",
                     ".mvn/extensions.xml",
                     ".bsp/sbt.json",
-                    ".java-version",
-                    ".sdkmanrc",
                 ] {
                     let file = dir.join(extra);
                     if file.is_file() && !file.is_symlink() {
