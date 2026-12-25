@@ -116,6 +116,12 @@ fn hints_pull_diagnostics_and_dependent_results() {
     );
     assert_ne!(next["resultId"], diags["resultId"]);
     assert!(!next["items"].as_array().unwrap().is_empty());
+    c.notify("textDocument/didClose", json!({"textDocument":{"uri":J}}));
+    let retry = json!({"textDocument":{"uri":J}, "previousResultId":next["resultId"]});
+    assert_eq!(
+        c.call("textDocument/diagnostic", retry),
+        json!({"kind":"full","items":[]})
+    );
     c.shutdown()
 }
 
@@ -221,6 +227,66 @@ fn quick_fixes_and_imports_are_versioned_and_conservative() {
     let commented = s.replace("other.Alpha;", "other.Alpha; // keep");
     c.change(J, 3, json!([{"text":commented}]));
     assert!(actions(&mut c, J, &commented, "App", "source.organizeImports").is_empty());
+    c.shutdown()
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn optimize_imports_preserves_ambiguous_calls_and_doc_links() {
+    let mut c = Client::start(Value::Null, Value::Null);
+    c.ready();
+    for name in ["Alpha", "Beta"] {
+        c.open(
+            &format!("file:///api/{name}.java"),
+            &format!("package api; public class {name} {{ public static int pick(String s) {{ return 1; }} }}"),
+        );
+    }
+    let kind = "source.organizeImports";
+    let s = "// 😀\r\npackage demo;\r\n\r\nimport java.util.Set;\r\nimport java.util.*;\r\nimport java.io.*;\r\n\r\n/** {@link Map.Entry} and prose List */\r\nclass App {}";
+    c.open(J, s);
+    let list = actions(&mut c, J, s, "App", kind);
+    let edit = &list[0]["edit"]["documentChanges"][0];
+    assert_eq!(edit["textDocument"]["version"], 1);
+    let next = apply(s, &edit["edits"]);
+    assert_eq!(
+        next,
+        s.replace(
+            "java.util.Set;\r\nimport java.util.*;\r\nimport java.io.*;",
+            "java.util.Map;"
+        )
+    );
+    c.change(J, 2, json!([{"text":next}]));
+    assert!(actions(&mut c, J, &next, "App", kind).is_empty());
+    for (version, wildcard) in [(3, "pick"), (4, "*")] {
+        let s = format!(
+            "import static api.Beta.{wildcard};\nimport static api.Alpha.{wildcard};\nclass App {{ int n = pick(null); }}"
+        );
+        c.change(J, version, json!([{"text":s}]));
+        let choices = actions(&mut c, J, &s, "App", kind);
+        if let Some(action) = choices.first() {
+            let code = apply(&s, &action["edit"]["documentChanges"][0]["edits"]);
+            assert!(
+                code.contains("api.Alpha.") && code.contains("api.Beta."),
+                "{code}"
+            );
+        }
+    }
+    let switches = "import java.time.DayOfWeek;\nimport static java.time.DayOfWeek.*;\nclass App { int f(DayOfWeek d) {return switch(d) {case MONDAY,TUESDAY -> 1; default -> 0;};}}";
+    c.change(J, 5, json!([{"text":switches}]));
+    let list = actions(&mut c, J, switches, "App", kind);
+    assert_eq!(
+        apply(switches, &list[0]["edit"]["documentChanges"][0]["edits"]),
+        switches.replace("import static java.time.DayOfWeek.*;\n", "")
+    );
+    let annotation = "import java.lang.annotation.Target; @Target(java.lang.annotation.ElementType.TYPE) @interface App {}";
+    c.change(J, 6, json!([{"text":annotation}]));
+    let loc = c.call("textDocument/definition", at(J, annotation, "Target("));
+    assert!(
+        loc["uri"]
+            .as_str()
+            .is_some_and(|uri| uri.ends_with("Target.java")),
+        "{loc}"
+    );
     c.shutdown()
 }
 

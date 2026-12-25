@@ -8,6 +8,7 @@ mod documentation;
 mod editor;
 mod hierarchy;
 pub mod highlight;
+mod imports;
 mod inspections;
 mod java;
 mod lookup;
@@ -594,7 +595,15 @@ impl World {
             }
             return Ok(model);
         }
-        let f = self.files.get(uri).ok_or("Unknown document")?;
+        let Some(f) = self.files.get(uri) else {
+            // Clients may retry a cancelled diagnostic pull after didClose
+            // removed the last copy of an unsaved or renamed document.
+            return if method == "textDocument/diagnostic" {
+                Ok(json!({"kind":"full","items":[]}))
+            } else {
+                Err("Unknown document")
+            };
+        };
         let t = &f.text;
         match method {
             "javaLsp/generate" => return search.generate(f, p),

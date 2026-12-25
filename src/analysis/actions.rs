@@ -120,61 +120,6 @@ impl File {
             t.edit(declaration.start_byte()..token.start(), ""),
         ])
     }
-
-    fn organize_imports(&self) -> Option<Value> {
-        let t = &self.text;
-        if !t.errors.is_empty() {
-            return None;
-        }
-        let first = &self.imports.first()?.span;
-        let last = &self.imports.last()?.span;
-        let span = first.start..last.end;
-        let bytes = t.token_bytes(&span)?;
-        if t.comments
-            .iter()
-            .any(|c| t.row(c.start()) <= t.row(bytes.end) && t.row(c.end()) >= t.row(bytes.start))
-        {
-            return None;
-        }
-        let used: HashSet<_> = (0..t.tokens.len())
-            .filter(|i| !span.contains(i))
-            .map(|i| t.word(i))
-            .collect();
-        let mut entries = BTreeSet::new();
-        let mut end = first.start;
-        for imp in &self.imports {
-            if end < imp.span.start || t.word(imp.span.start) != "import" {
-                return None;
-            }
-            end = imp.span.end;
-            let name = self.import_name(imp);
-            if t.lang == Lang::Java
-                && name != "*"
-                && !used.contains(name)
-                && !t
-                    .comments
-                    .iter()
-                    .any(|c| t.source[c.bytes()].contains(name))
-            {
-                continue;
-            }
-            entries.insert((imp.static_, t.code(&imp.span)));
-        }
-        let nl = t.line_ending();
-        let mut block = String::new();
-        let mut is_static = false;
-        for (next, s) in entries {
-            if !block.is_empty() {
-                block.push_str(nl);
-                if is_static != next {
-                    block.push_str(nl)
-                }
-            }
-            is_static = next;
-            block.push_str(s);
-        }
-        (t.source[bytes.clone()] != block).then(|| t.edit(bytes, &block))
-    }
 }
 impl World {
     pub(super) fn edit_for(&self, f: &File, edits: Vec<Value>) -> Value {
@@ -197,9 +142,11 @@ impl World {
             return Ok(json!([]));
         }
         if requested(p, "source.organizeImports")
-            && let Some(edit) = f.organize_imports()
+            && let Some(edit) = search.organize_imports(f)
         {
-            actions.push(json!({"title":"Organize imports","kind":"source.organizeImports","edit":self.edit_for(f,vec![edit])}));
+            actions.push(
+                json!({"title":"Organize imports","kind":"source.organizeImports","edit":edit}),
+            );
         }
         if f.text.lang == Lang::Java && requested(p, "refactor.extract") {
             if !region.is_empty() {
@@ -402,7 +349,7 @@ impl World {
             }
         }
         let missing = missing.iter().map(String::as_str).collect::<Vec<_>>();
-        if let Some(edit) = f.import_edits(&missing) {
+        if let Some(edit) = f.missing_imports(&missing) {
             let checked = if t.lang == Lang::Java && self.ready && t.errors.is_empty() {
                 import_patch(f, &edit, missing.iter().map(|n| simple(n)))
                     .and_then(|patch| patch.finish(search).ok())

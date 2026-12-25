@@ -1,0 +1,80 @@
+Ordinary.java	import java.util.List;|import java.util.Map;
+SamePackage.java	import sample.Local.Inner;||import java.lang.Thread.State;
+Qualified.java	-
+Comments.java	-
+Clash.java	-
+OwnClass.java	-
+PartialName.java	import java.util.Map;
+InnerType.java	import java.util.Map.Entry;
+NestedOnDemand.java	import java.util.Map.Entry;
+StaticNested.java	import static java.util.Map.Entry;
+Implicit.java	import static java.lang.Math.abs;
+ImplicitPackage.java	import java.util.List;
+MixedGroups.java	import util.Api;|import util.One;||import javax.swing.*;|import java.io.File;|import java.util.List;||import static java.util.Collections.singletonList;
+StarSingle.java	import java.util.List;
+StarZero.java	-
+StarNested.java	import java.util.Map.Entry;|import java.util.Set;
+Four.java	import java.util.ArrayList;|import java.util.List;|import java.util.Map;|import java.util.Set;
+Five.java	import java.util.*;
+SixWithNested.java	import java.util.*;|import java.util.Map.Entry;
+StarDate.java	import java.sql.Time;|import java.util.Date;
+Competing.java	import java.sql.*;|import java.util.*;|import java.util.Date;
+CompetingExplicit.java	import java.sql.*;|import java.util.*;|import java.util.Date;
+StaticSingle.java	import static java.lang.Math.abs;
+StaticTwo.java	import static java.lang.Math.abs;|import static java.lang.Math.min;
+StaticThree.java	import static java.lang.Math.*;
+StaticFour.java	import static java.lang.Math.*;
+QualifiedStatic.java	-
+HiddenStatic.java	-
+StaticOverload.java	import static util.One.pick;
+BothOverloads.java	import static util.One.pick;|import static util.Other.pick;
+StaticInherited.java	import static util.Two.MAGIC;|import static util.Two.Nested;
+StaticUsed.java	import static java.lang.Math.abs;|import static util.One.MAGIC;
+EnumCase.java	import java.time.DayOfWeek;
+Annotated.java	import util.Api;||import java.util.List;
+Documentation.java	import java.util.List;|import java.util.Map;
+DocOnlyStar.java	import java.util.ArrayList;
+DocQualified.java	-
+DocParameter.java	import java.util.List;
+TypeParameter.java	import java.util.List;|import java.util.function.Function;
+NestedExpressions.java	import java.util.HashSet;|import java.util.Set;|import java.util.function.Supplier;|import java.util.stream.Collectors;|import java.util.stream.Stream;
+Awt.java	import java.awt.*;|import java.util.List;
+SingleSwing.java	import javax.swing.*;
+OtherSwing.java	import javax.swing.event.ChangeListener;|import java.awt.event.ActionEvent;
+MixedStatic.java	import static java.lang.Integer.max;|import static java.util.Collections.singletonList;|import static util.One.pick;
+Utility.java	import java.nio.file.Path;|import java.time.LocalDate;|import java.util.List;|import java.util.Map;|import java.util.stream.Stream;
+StaticFactory.java	import java.util.Optional;||import static java.util.Optional.of;
+StaticEnum.java	import static java.time.DayOfWeek.*;
+ClassLiteral.java	import java.util.List;
+ArrayType.java	import java.util.Date;|import java.util.List;|import java.util.Optional;
+NestedClassLiteral.java	import java.util.Map;
+QualifiedCall.java	-
+Lambdas.java	import java.util.List;|import java.util.function.Function;
+MethodRef.java	import java.time.LocalDate;|import java.util.function.Supplier;
+TypeBound.java	import java.io.Serializable;
+Thrown.java	import java.io.IOException;
+DocThrows.java	import java.io.UncheckedIOException;
+DocValue.java	import util.One;
+FirstCollision.java	import java.awt.*;|import java.util.*;|import java.util.List;
+StaticConstant.java	import static java.lang.Integer.*;
+OverriddenStatic.java	-
+DuplicateStar.java	import java.util.ArrayList;|import java.util.List;
+OuterShadow.java	import java.util.List;|import java.util.Map;
+LambdaShadow.java	import java.util.function.IntUnaryOperator;
+DefaultClash.java	import conflict.*;||import java.lang.String;
+LocalClash.java	import conflict.*;|import conflict.Local;
+ImplicitNew.java	import util.One;
+ImplicitNewStar.java	import util.One;
+ParamAnnotation.java	import java.lang.annotation.*;
+NamedArgument.java	import util.Api;|import util.One;
+FieldDocs.java	import java.util.Map;
+ConflictingStars.java	import static java.lang.Math.abs;|import static java.lang.Math.max;|import static java.lang.Math.min;|import static java.lang.StrictMath.cos;|import static java.lang.StrictMath.sin;|import static java.lang.StrictMath.tan;
+CompetingStatic.java	import static java.lang.Math.*;|import static java.lang.StrictMath.max;
+InheritedType.java	import util.One.Nested;
+EnumDefault.java	import static java.time.DayOfWeek.MONDAY;
+InScope.java	import java.util.Collections;
+OwnStatic.java	import static java.lang.Math.abs;|import static util.Two.MAGIC;
+ExplicitClass.java	import java.io.File;|import java.util.Date;|import java.util.List;
+StaticInheritedType.java	import static util.Two.MAGIC;|import static util.Two.Nested;
+DocOnlyNested.java	import java.util.Map.Entry;
+DocAndCode.java	import java.util.List;|import java.util.stream.Stream;

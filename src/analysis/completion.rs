@@ -115,6 +115,12 @@ impl File {
             return None;
         }
         let t = &self.text;
+        if t.lang == Lang::Java
+            && let [name] = names
+            && let Some(edit) = self.insert_java_import(name)
+        {
+            return Some(edit);
+        }
         let nl = t.line_ending();
         let semi = if t.lang == Lang::Java { ";" } else { "" };
         let import = names

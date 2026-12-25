@@ -234,7 +234,43 @@ impl Link {
     }
 }
 
+impl File {
+    fn java_docs(&self) -> impl Iterator<Item = (usize, Range<usize>)> {
+        let mut skip = 0;
+        self.text.comments.iter().filter_map(move |comment| {
+            let start = comment.start();
+            let raw = &self.text.source[comment.bytes()];
+            if start < skip || !(raw.starts_with("///") || raw.starts_with("/**")) {
+                return None;
+            }
+            let at = self.documented_at(start)?;
+            let doc = self.doc_comment(at).filter(|d| d.start == start)?;
+            skip = doc.end;
+            Some((at, doc))
+        })
+    }
+}
+
 impl<'a> Resolver<'a> {
+    // Only the leading component of a type can depend on an import.
+    // Labels and prose never participate in Java name resolution.
+    pub(in crate::analysis) fn doc_types(
+        &self,
+        mut visit: impl FnMut(usize, Range<usize>, Option<Entity<'a>>),
+    ) {
+        let f = self.f;
+        for (at, doc) in f.java_docs() {
+            for link in Link::collect(f, at, doc) {
+                for part in link.parts(&f.text.source) {
+                    if part.prefix == Some(part.range.start) {
+                        let target = link.resolve(self, &part).and_then(|mut items| items.pop());
+                        visit(at, part.range, target);
+                    }
+                }
+            }
+        }
+    }
+
     pub(in crate::analysis) fn doc_link(
         &self,
         at: usize,
@@ -312,23 +348,7 @@ impl<'a> Search<'a> {
                 continue;
             }
             let r = Resolver::outline(self.w, f);
-            let mut skip = 0;
-            for comment in &t.comments {
-                let start = comment.start();
-                if start < skip {
-                    continue;
-                }
-                let raw = &t.source[comment.bytes()];
-                if !raw.starts_with("///") && !raw.starts_with("/**") {
-                    continue;
-                }
-                let Some(at) = f.documented_at(start) else {
-                    continue;
-                };
-                let Some(doc) = f.doc_comment(at).filter(|d| d.start == start) else {
-                    continue;
-                };
-                skip = doc.end;
+            for (at, doc) in f.java_docs() {
                 if !names.iter().any(|n| t.source[doc.clone()].contains(n)) {
                     continue;
                 }

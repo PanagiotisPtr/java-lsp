@@ -10,7 +10,7 @@ import subprocess as sp
 import tempfile
 import zipfile
 
-from idea import BASE, BUILD, setup
+from idea import BASE, BUILD, SAMPLE, setup
 from lsp import Lsp, at, apply_edits, position
 
 EDITOR = BASE / "editor"
@@ -18,13 +18,16 @@ EXPECTED = sorted(line for name in ("expected.tsv", "repairs.tsv", "templates.ts
                   for line in (EDITOR/name).read_text().splitlines())
 
 
-def run_ide(idea, work, modules=None):
+def run_ide(idea, work, fixture=None, table=None, source=SAMPLE, classpath=()):
     data = json.loads((idea / "product-info.json").read_text())
     assert data["buildNumber"] == BUILD and data["productCode"] == "IC"
     jdk = Path(os.environ["JAVA_HOME"]).resolve()
-    root = setup(work, jdk)
-    if modules:
-        modules(root)
+    root = setup(work, jdk, source, classpath)
+    if source != SAMPLE:
+        files = sorted(p.relative_to(root).as_posix() for p in (root / "src").rglob("*.java"))
+        (root / "import-checks.txt").write_text("\n".join(files))
+    elif fixture:
+        fixture(root)
     else:
         for name in ("Completion.java", "Repairs.java", "Templates.java", "Functions.java"):
             shutil.copy(EDITOR / name, root / "src/sample")
@@ -49,7 +52,11 @@ def run_ide(idea, work, modules=None):
     plugins = (work / "log/idea.log").read_text().rsplit("Loaded bundled plugins: ", 1)[1].splitlines()[0]
     plugins = plugins.replace("), ", ")\n").splitlines()
     assert sorted(plugins) == sorted((EDITOR / "plugins.txt").read_text().splitlines()), "Bundled plugins changed"
-    expected = sorted((EDITOR / "modules.tsv").read_text().splitlines()) if modules else EXPECTED
+    if source != SAMPLE:
+        assert len(observations) == len(files)
+        print(f"Recorded {len(files)} IntelliJ import lists with {len(plugins)} bundled plugins in {records}")
+        return
+    expected = sorted((EDITOR / table).read_text().splitlines()) if table else EXPECTED
     assert observations == expected, {"missing": sorted(set(expected)-set(observations)),
                                       "extra": sorted(set(observations)-set(expected))}
     print(f"Confirmed {len(observations)} observations with {len(plugins)} bundled plugins")

@@ -25,6 +25,8 @@ Place the cursor on a declaration or use. Review the diff, then press `a` to app
 
 | Command | Effect |
 | --- | --- |
+| `:JavaLspAddMissingImports` | Preview imports for unambiguous missing classes. Use a quick fix at the name to choose between multiple candidates. |
+| `:JavaLspOrganizeImports` | Preview sorted imports. In Java, remove unused imports and check code and documentation references. |
 | `:JavaLspRename getDisplayName` | Rename a symbol, including linked property accesses. Neovim's standard rename also opens a preview. |
 | `:JavaLspMove example.services` | Move the current source file within its source root and update affected references. |
 | `:JavaLspExtractInterface Reader` | Extract the method under the cursor. On a type declaration, extract all declared public instance methods. |

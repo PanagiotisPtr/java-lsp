@@ -203,6 +203,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         base = (args.work or Path(tmp)).resolve()
         if args.idea:
-            run_ide(args.idea.resolve(), base, create)
+            run_ide(args.idea.resolve(), base, create, "modules.tsv")
         else:
             verify(base / "modules", base / "cache", args.run)

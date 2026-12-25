@@ -73,6 +73,7 @@ python3 tests/tools/bindings.py --home "$JDK25" --releases 8-25 --full
 python3 tests/tools/archives.py
 python3 tests/tools/transform.py 8 11 17 21
 python3 tests/tools/functions.py 8 11 17 21
+python3 tests/tools/imports.py 8 11 17 21
 python3 tests/tools/doc_links.py
 python3 tests/tools/doc_links.py --commons
 python3 tests/tools/javadoc.py --home "$JDK25" 11 17 21 23 25
@@ -86,6 +87,8 @@ python3 tests/tools/spring.py
 `doc_links.py` uses JDK 21 `DocTrees` to compare declaration positions for source links and binary owners, names and erased signatures for library links. Use `--commons` with the pinned Commons Lang checkout. When the Javadoc omits an overloaded method's parameters, the server must offer the compiler's choice and withhold automatic rename. `archives.py` also compiles three overloads with the same type variable name and checks signature help and navigation in live source and from a JAR.
 
 `javadoc.py` follows parameter tags back to declarations and checks hover, references and signature help after live renames and reordering. It also starts a rename and a signature change from a second file, moves and drops linked descriptions and retains the label on a renamed link. Both revisions must compile and pass `javadoc -Xdoclint:all -Werror`. From Java 23 it repeats the checks with Markdown comments.
+
+`imports.py` compares 80 Java files with the IntelliJ results in `imports.tsv`. It checks repeatability, compiles the original and changed sources without debug offsets, compares every class file, runs the methods and checks documentation links with `javadoc`. With JDK 25 on `PATH` and in `JAVA_HOME` add `25` to the release list. Reproduce the observations with `--idea "$IDEA_HOME"` in the isolated IDE environment described below.
 
 `functions.py` compares Java lambda and method reference rewrites with the two IntelliJ inspections recorded in `functions.tsv`. It compiles each accepted edit in isolation, the original program and a combined edit, runs assertions on each, and checks the unsaved changes and undo. `spark.py --run` applies both directions to a mixed-language job and executes the original and revised RDD operations in one Spark session.
 
@@ -118,6 +121,16 @@ python3 tests/tools/idea.py --spring-core
 ```
 
 The scripts verify source digests, apply preferred edits in temporary copies, recheck changed buffers and compile the whole source set with annotation processing disabled. The original source files are untouched. The default comparison checks all expected differences. Add `--strict` to fail on any discrepancy. To verify the stored reference against an independent IDE run, add `--idea /path/to/idea` to any `idea.py` command.
+
+Use the same pinned projects, JDK 21 and IntelliJ installation for production import comparisons. The IDE command records the import lists in a fresh working directory. The server command compares each result, checks a second pass and recompiles both versions for the original Java target. Omit `--release 21` and `--compare` to check with the original target API as well.
+
+```sh
+for project in commons spring-core; do
+    work="$(mktemp -d)"
+    python3 tests/tools/imports.py --idea "$IDEA_HOME" --work "$work" "--$project"
+    python3 tests/tools/imports.py "--$project" --release 21 --compare "$work/observed.tsv"
+done
+```
 
 ## Mixed-language checks
 

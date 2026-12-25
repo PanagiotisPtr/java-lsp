@@ -2641,6 +2641,14 @@ impl<'a> Resolver<'a> {
         if let Some(e) = self.import_symbol(i).or_else(|| self.named_argument(i)) {
             return Some(e);
         }
+        // The parentheses of @Name(...) contain annotation arguments, not
+        // a constructor invocation. Preserve the type for navigation.
+        if t.lang == Lang::Java
+            && t.word(f.name_start(i).wrapping_sub(1)) == "@"
+            && let Some(annotation) = self.qualified(i).or_else(|| self.class(i, name))
+        {
+            return Some(annotation);
+        }
         if let Some(e) = self.compiled(i) {
             return Some(e);
         }

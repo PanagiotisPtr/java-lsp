@@ -165,7 +165,7 @@ impl Patch {
         self.signature = Some(Symbol::Source(f.uri.clone(), i));
         self.watch.insert(f.text.name(i).into());
     }
-    pub(super) fn check_link(&mut self, f: &File, offset: usize, key: Symbol) {
+    pub(in crate::analysis) fn check_link(&mut self, f: &File, offset: usize, key: Symbol) {
         self.docs
             .entry(f.uri.clone())
             .or_default()

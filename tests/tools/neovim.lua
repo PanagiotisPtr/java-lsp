@@ -256,6 +256,48 @@ class Pipeline {
     assert(content(pipeline)==rewrites and not errors[1], errors[1] or content(pipeline))
   end
   print("Callable conversion preview, cancellation, apply and undo passed")
+  local raw = [[// café 😀
+package demo;
+
+import java.util.Set;
+import java.util.Optional;
+import java.util.List;
+import java.util.Map;
+import java.util.Date;
+import java.time.Instant;
+
+class Imports {
+    Map<String,List<Optional<Date>>> m;
+    Set<Integer> values;
+}]]
+  local file = open("demo/Imports.java", "java", raw)
+  ready(file)
+  vim.bo[file].fileformat = "dos"
+  local function check_imports(command, before, expected)
+    cursor(file, "class Imports")
+    local diff = preview(command)
+    assert(diff:find("+import ", 1, true), diff)
+    press("q")
+    assert(content(file) == before)
+    cursor(file, "class Imports")
+    preview(command)
+    press("a")
+    assert(content(file) == expected, content(file))
+    assert(vim.bo[file].fileformat == "dos")
+    api.nvim_set_current_buf(file)
+    vim.cmd("JavaLspUndo")
+    assert(content(file) == before and not errors[1], errors[1] or content(file))
+  end
+  check_imports("JavaLspOrganizeImports", raw, raw:gsub("import .-Instant;", "import java.util.*;"))
+  local missing = [[package demo;
+
+import java.io.File;
+import java.util.Set;
+
+class Imports { Set<File> files; ArrayList<File> values; }]]
+  api.nvim_buf_set_lines(file, 0, -1, false, vim.split(missing, "\n", { plain = true }))
+  check_imports("JavaLspAddMissingImports", missing, missing:gsub("import java.util.Set;", "import java.util.ArrayList;\nimport java.util.Set;"))
+  print("Java imports preview, cancellation, apply and undo passed")
   local original = [[package demo;
 class Wrapper {
     private final java.util.List<String> values = new java.util.ArrayList<>();

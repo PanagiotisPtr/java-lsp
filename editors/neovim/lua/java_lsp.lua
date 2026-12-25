@@ -168,6 +168,24 @@ local function attach(c, buf)
     if arg.args ~= "" then params.className = arg.args end
     request(buf, "javaLsp/projectModel", params, explain)
   end, "?")
+  for name, kind in pairs({
+    OrganizeImports = "source.organizeImports",
+    AddMissingImports = "source.addMissingImports",
+  }) do
+    cmd(name, function()
+      local params = current_position()
+      request(buf, "textDocument/codeAction", {
+        textDocument = params.textDocument,
+        range = { start = params.position, ["end"] = params.position },
+        context = { only = { kind }, diagnostics = {} },
+      }, function(err, actions, ctx)
+        if err then return report(err) end
+        local action = actions and actions[1]
+        if not action then return vim.notify("No import changes available") end
+        preview(nil, action.edit, ctx)
+      end)
+    end)
+  end
   cmd("Inline", function() request(buf, "javaLsp/inline", current_position()) end)
   cmd("Generate", function(arg)
     local args = arg.fargs
