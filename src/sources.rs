@@ -131,11 +131,17 @@ pub fn lookup(
     member: Option<&Method>,
 ) -> Option<(Arc<File>, usize)> {
     let archive = archive(libs, owner)?;
+    // Re-check explicit attachments after indexing. An editor or build can
+    // replace a previously authorized file or parent with a symbolic link.
+    let attachment = libs
+        .sources
+        .get(archive)
+        .filter(|p| p.canonicalize().is_ok_and(|real| real == **p));
     let paths = if archive.is_dir() {
-        vec![libs.sources.get(archive)?.clone()]
+        vec![attachment?.clone()]
     } else if archive.extension()? == "jar" && archive.file_name()? != "rt.jar" {
         let mut paths = Vec::new();
-        if let Some(attachment) = libs.sources.get(archive) {
+        if let Some(attachment) = attachment {
             paths.push(attachment.clone())
         }
         if libs.embedded_sources(owner) {
@@ -254,7 +260,7 @@ fn document(
     if path.is_symlink() || fs::read_to_string(&path).ok()? != code {
         return None;
     }
-    let uri = url::Url::from_file_path(path).ok()?.to_string();
+    let uri = crate::file_uri(&path)?;
     let file = Arc::new(File::parse(&uri, Text::new(code, lang), None));
     if file.text.source.len() <= 1024 * 1024 {
         FILES.lock().ok()?.put(key, file.clone());

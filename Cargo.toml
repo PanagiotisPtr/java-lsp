@@ -34,3 +34,6 @@ url = "2"
 crc32fast = "1"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+globset = "0.4"
+json-strip-comments = "3"
+percent-encoding = "2"

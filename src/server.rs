@@ -283,6 +283,7 @@ impl Server<'_> {
     fn watch(&mut self) -> Result<()> {
         if self.dynamic {
             let watchers = json!([
+              {"globPattern":"**/.vscode/settings.json"},
               {"globPattern":"**/*.{java,kt,scala,jar,sbt,groovy,gradle,gradle.kts,lockfile,toml}"},
               {"globPattern":"**/{pom.xml,settings.xml,gradle.properties,gradle-wrapper.properties,maven-wrapper.properties,build.properties,maven.config,jvm.config,extensions.xml,gradlew,mvnw,verification-metadata.xml,.classpath,.project,.java-version,.sdkmanrc,.tool-versions,sbt.json}"}
             ]);
@@ -1047,9 +1048,15 @@ impl Server<'_> {
                 recv(wake)->_=>(),
                 recv(self.conn.receiver)->msg=>match msg?{
                     Message::Request(r) if r.method=="shutdown"=>return self.shutdown(r.id),
-                    Message::Request(r)=>self.request(r)?,
+                    Message::Request(mut r)=>{
+                        crate::uri::normalize(&mut r.params);
+                        self.request(r)?
+                    },
                     Message::Notification(n) if n.method=="exit"=>return Err("Client exited without shutdown".into()),
-                    Message::Notification(n)=>self.notification(n)?,
+                    Message::Notification(mut n)=>{
+                        crate::uri::normalize(&mut n.params);
+                        self.notification(n)?
+                    },
                     Message::Response(r)=>self.client_reply(r)?,
                 }
             }

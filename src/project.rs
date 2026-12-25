@@ -1,5 +1,8 @@
 //! Local discovery is read-only. Never execute commands from workspace files here.
+mod eclipse;
 mod jdk;
+mod metadata;
+mod vscode;
 use crate::{
     binary::Libraries,
     cache,
@@ -7,6 +10,7 @@ use crate::{
     text::{Lang, Text},
 };
 pub use jdk::{VERSION_FILES, jdk_version, platform, release_hint, select_home, version};
+pub use metadata::Access;
 use rayon::prelude::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -14,7 +18,6 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use url::Url;
 
 #[derive(Default)]
 pub struct Project {
@@ -34,11 +37,21 @@ pub struct LocalClasspath {
     pub sources: BTreeMap<PathBuf, PathBuf>,
     pub test_entries: BTreeSet<PathBuf>,
     pub test_roots: Vec<PathBuf>,
+    pub source_roots: Vec<PathBuf>,
+    pub excluded: Vec<PathBuf>,
+    pub watch: BTreeSet<PathBuf>,
+    pub runtime: Option<u8>,
+    pub jdk: Option<PathBuf>,
     pub declared: bool,
     pub needs_trust: bool,
     pub blocked: Vec<(bool, String)>,
 }
 
+fn binary_jar(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|s| {
+        s.ends_with(".jar") && !s.ends_with("-sources.jar") && !s.ends_with("-javadoc.jar")
+    })
+}
 fn entries(dir: &Path) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     if let Ok(read) = dir.read_dir() {
@@ -59,11 +72,7 @@ impl Project {
     pub fn discover(root: &Path) -> Self {
         Self::discover_in(root, &[], Default::default())
     }
-    pub fn discover_in(
-        root: &Path,
-        excluded: &[PathBuf],
-        access: crate::eclipse::Access<'_>,
-    ) -> Self {
+    pub fn discover_in(root: &Path, excluded: &[PathBuf], access: Access<'_>) -> Self {
         let mut p = Self::default();
         if root.parent().is_some() && root.is_dir() {
             let real = root.canonicalize().unwrap_or_else(|_| root.to_owned());
@@ -71,12 +80,26 @@ impl Project {
                 return p;
             }
             p.scan(&real, root, 0, excluded, access);
-            p.load_sources(&real);
             // The build model is authoritative within a managed project.
             for path in p.builds.iter().filter_map(|p| p.parent()) {
                 p.classpaths
                     .insert(path.to_owned(), LocalClasspath::default());
             }
+            if p.classpaths
+                .values()
+                .any(|cp| !cp.source_roots.is_empty() || !cp.excluded.is_empty())
+            {
+                p.paths.retain(|file| {
+                    file.ancestors()
+                        .find_map(|dir| p.classpaths.get(dir))
+                        .is_none_or(|cp| {
+                            (cp.source_roots.is_empty()
+                                || cp.source_roots.iter().any(|s| file.starts_with(s)))
+                                && !cp.excluded.iter().any(|s| file.starts_with(s))
+                        })
+                });
+            }
+            p.load_sources(&real);
             for cp in p.classpaths.values_mut() {
                 let mut seen = std::collections::HashSet::new();
                 cp.entries.retain(|p| seen.insert(p.clone()));
@@ -140,7 +163,7 @@ impl Project {
         dir: &Path,
         depth: u32,
         excluded: &[PathBuf],
-        access: crate::eclipse::Access<'_>,
+        access: Access<'_>,
     ) {
         if self.attached.contains(dir) || excluded.iter().any(|d| dir.starts_with(d)) {
             return;
@@ -150,8 +173,9 @@ impl Project {
             return;
         }
         let mut local = LocalClasspath::default();
-        crate::eclipse::load(root, dir, &mut local, access);
-        crate::eclipse::load(root, &dir.join(".jdtls"), &mut local, access);
+        eclipse::load(root, dir, &mut local, access);
+        eclipse::load(root, &dir.join(".jdtls"), &mut local, access);
+        vscode::load(root, dir, &mut local, access);
         // Unpacked source attachments are dependencies, not editable project files.
         if !local.sources.is_empty()
             && let Ok(real) = dir.canonicalize()
@@ -164,7 +188,12 @@ impl Project {
                     .filter_map(|p| Some(dir.join(p.strip_prefix(&real).ok()?))),
             );
         }
-        if local.declared || !local.test_roots.is_empty() {
+        if local.declared
+            || !local.test_roots.is_empty()
+            || !local.source_roots.is_empty()
+            || !local.excluded.is_empty()
+            || local.runtime.is_some()
+        {
             self.classpaths.insert(dir.to_owned(), local);
         }
         for path in entries(dir) {
@@ -183,10 +212,14 @@ impl Project {
                 continue;
             }
             if path.is_dir() {
-                if root
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| matches!(n, "src" | "java" | "kotlin" | "scala"))
+                if dir
+                    .ancestors()
+                    .find_map(|dir| self.classpaths.get(dir))
+                    .is_some_and(|cp| cp.source_roots.iter().any(|s| s.starts_with(&path)))
+                    || root
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| matches!(n, "src" | "java" | "kotlin" | "scala"))
                     || dir
                         .strip_prefix(root)
                         .unwrap_or(dir)
@@ -223,21 +256,28 @@ impl Project {
                     }
                 }
                 self.builds.push(path);
-            } else if name.ends_with(".jar")
-                && !name.ends_with("-sources.jar")
-                && !name.ends_with("-javadoc.jar")
-                && dir
-                    .file_name()
-                    .is_some_and(|n| n == "lib" || n == "libs" || n == "jars")
-            {
-                let owner = if depth == 0 {
-                    dir
-                } else {
-                    dir.parent().unwrap_or(dir)
-                };
-                let cp = self.classpaths.entry(owner.to_owned()).or_default();
-                if !cp.declared {
-                    cp.entries.push(path);
+            } else if binary_jar(&path) {
+                // A distribution may group dependencies in version or platform
+                // subfolders under lib. Do not cross a nested project boundary.
+                for (i, ancestor) in dir.ancestors().take(depth as usize + 1).enumerate() {
+                    if ancestor
+                        .file_name()
+                        .is_some_and(|n| n == "lib" || n == "libs" || n == "jars")
+                    {
+                        let owner = if depth as usize == i {
+                            ancestor
+                        } else {
+                            ancestor.parent().unwrap_or(ancestor)
+                        };
+                        let cp = self.classpaths.entry(owner.to_owned()).or_default();
+                        if !cp.declared {
+                            cp.entries.push(path);
+                        }
+                        break;
+                    }
+                    if self.classpaths.contains_key(ancestor) {
+                        break;
+                    }
                 }
             } else if Lang::from_uri(name).is_some() && !name.ends_with(".kts") {
                 if self.paths.len() >= 80000 || self.bytes > 224 * 1024 * 1024 {
@@ -344,7 +384,7 @@ fn load_shard(path: Option<&Path>, paths: Vec<PathBuf>) -> (Vec<Outline>, usize,
     let mut reused = 0;
     let mut incomplete = false;
     for source in paths {
-        let (Ok(uri), Ok(s)) = (Url::from_file_path(&source), fs::read_to_string(&source)) else {
+        let (Some(uri), Ok(s)) = (crate::file_uri(&source), fs::read_to_string(&source)) else {
             incomplete = true;
             continue;
         };

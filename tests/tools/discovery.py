@@ -283,7 +283,7 @@ def library(jar, name, members=""):
 
 def unmanaged(root, cache):
     cases = []
-    for name, folder, release in [("one", "lib", 11), ("two", "libs", 17), ("three", "jars", 21)]:
+    for name, folder, release in [("one", "lib/sdk/v1", 11), ("two", "libs", 17), ("three", "jars", 21)]:
         area = root / name
         jar = area / folder / "data.jar"
         library(jar, "Thing", f"public int {name}() {{return {release};}}")
@@ -312,6 +312,98 @@ def unmanaged(root, cache):
                 labels = {item["label"] for item in items}
                 assert labels.intersection({"one", "two", "three"}) == {area.name}, labels
     print("Independent unmanaged projects passed with duplicate classes, distinct JAR APIs and Java versions")
+
+
+def vscode(root, cache):
+    member = 'public String label() { return "primary"; }'
+    lib = root / "vendor"
+    first, second = lib / "current/v2/tool.jar", lib / "a/prior.jar"
+    library(first, "Tool", member)
+    library(second, "Tool", "public int old() {return 1;}")
+    library(lib / "archive/discard.jar", "Discard")
+    library(root / "lib/default.jar", "Other")
+    library(lib / "original.jar", "Attachment")
+    source = f"package dep;\npublic class Tool {{ {member} }}\n"
+    with zipfile.ZipFile(lib / "original.jar", "a") as archive:
+        archive.writestr("dep/Tool.java", source)
+    data = root.parent / "shared dependencies"
+    library(data / "external.jar", "Outside")
+    (lib / "link").symlink_to(data, target_is_directory=True)
+    (lib / "linked.jar").symlink_to(data / "external.jar")
+    write(root / "docs/Conflicting.java", "package app; class Helper {}")
+    write(root / "src/generated/Helper.java", "package app; class Helper {}")
+    helper = write(root / "build/source/app/Helper.java", "package app; class Helper { int n; }")
+    app = write(root / "src/app/Main.java", "package app; class Main { Helper h; dep.Tool t; "
+                "String run() { return t.label(); } }")
+    text = r'''{
+        // Variables in unrelated settings are data only.
+        "homepage": "https://example.invalid/a/*b*/",
+        "java.configuration.runtimes": [{"name": "JavaSE-11", "default": true}],
+        "java.project.sourcePaths": ["src", "build/source", "pending",],
+        "java.project.outputPath": "src/generated",
+        "java.project.referencedLibraries": {
+            "include": ["vendor/current/**/t?ol.jar", "vendor/**/*.jar",],
+            "exclude": ["vendor/{archive,temp}/**"], /* nested archive */
+            "sources": {"vendor/current/v2/tool.jar": "vendor/original.jar"},
+        },
+    }'''
+    settings = write(root / ".vscode/settings.json", text)
+    options = {"trusted": False, "offline": True}
+    with Lsp(root=root, cache=cache, options=options) as client:
+        client.ready()
+        client.open((root / "scratch/Helper.java").as_uri(), "package app; class Helper {}")
+        pending = root / "pending/app/New.java"
+        client.open(pending.as_uri(), "package app; class New {}")
+        status = model(client, app, "dep.Tool")
+        assert status["archive"] == str(first) and status["shadowed"] == [str(second)], status
+        assert status["release"] == 11 and not status["incomplete"], status
+        assert set(status["sourceRoots"]) == {(root / p).as_uri() + "/" for p in ["src", "build/source", "pending"]}
+        assert model(client, app, "app.New")["source"]["uri"] == pending.as_uri()
+        for name in "Discard", "Other", "Outside", "Attachment":
+            assert model(client, app, "dep." + name)["origin"] is None, name
+        locate(client, app, "Helper", helper)
+        assert not [d for d in client.diagnostics(app.as_uri()) if d["severity"] == 1]
+        loc = client.call("textDocument/definition", at(app.as_uri(), app.read_text(), "label"))
+        if isinstance(loc, list):
+            loc, = loc
+        dest = Path(unquote(urlparse(loc["uri"]).path))
+        assert dest.read_text() == source and not dest.stat().st_mode & 0o222, dest
+        assert loc["range"]["start"] == at("", source, "label")["position"], loc
+        archive = lib / "original.jar"
+        outside = archive.rename(data / "copy.jar")
+        archive.symlink_to(outside)
+        local = client.call("textDocument/definition", at(app.as_uri(), app.read_text(), "label"))
+        if isinstance(local, list):
+            local, = local
+        assert "Source code is unavailable" in Path(unquote(urlparse(local["uri"]).path)).read_text()
+        archive.unlink()
+        outside.rename(archive)
+        settings.write_text('{"java.project.referencedLibraries": ["vendor/a/*.jar", "new/**/*.jar"]}')
+        wait_for(client, lambda: model(client, app, "dep.Tool")["archive"] == str(second))
+        assert not model(client, app, "dep.Tool")["shadowed"]
+        library(root / "new/v1/later.jar", "Later")
+        wait_for(client, lambda: model(client, app, "dep.Later")["origin"] == "unmanaged")
+    settings.write_text('{"java.project.referencedLibraries": ["../shared dependencies/**/*.jar"]}')
+    caps = {"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": True}}}
+    for trust in False, True, False:
+        with Lsp(root=root, cache=cache, options=dict(options, trusted=trust), caps=caps) as client:
+            client.ready()
+            status = model(client, app, "dep.Outside")
+            assert bool(status["origin"]) == trust and status["incomplete"] != trust, status
+            if trust:
+                library(data / "more/new.jar", "Additional")
+                wait_for(client, lambda: model(client, app, "dep.Additional")["origin"] == "unmanaged")
+    settings.write_text(text)
+    with Lsp(root=root, cache=cache, options=dict(options, classpath=[str(second)])) as client:
+        client.ready()
+        assert model(client, app, "dep.Tool")["archive"] == str(second)
+        assert model(client, app)["sourceRoots"] is None
+    write(root / "pom.xml", "<project/>")
+    with Lsp(root=root, cache=cache, options=options) as client:
+        client.ready()
+        assert model(client, app, "dep.Tool")["origin"] is None
+        assert model(client, app)["sourceRoots"] is None
+    print("VS Code Java settings passed for ordered globs, overrides, source roots, attachments, trust and live updates")
 
 
 def eclipse(root, cache):
@@ -487,6 +579,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp).resolve()
         unmanaged(base / "unmanaged", base / "cache")
+        vscode(base / "vscode [a]", base / "cache")
         eclipse(base / "eclipse", base / "cache")
         external(base / "external", base / "cache")
         composite(base / "app", base / "cache")

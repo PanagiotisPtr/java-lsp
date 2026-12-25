@@ -2,7 +2,6 @@ mod analysis;
 mod binary;
 mod bsp;
 mod cache;
-mod eclipse;
 mod import;
 mod languages;
 mod modules;
@@ -12,12 +11,13 @@ mod sources;
 mod syntax;
 mod text;
 mod types;
+mod uri;
 mod workspace;
 use lsp_server::Connection;
 use project::Project;
 use serde_json::json;
 use std::{env, path::PathBuf, time::Instant};
-use url::Url;
+use uri::{dir_uri, file_path, file_uri};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const METHODS: &[&str] = &[
@@ -97,10 +97,12 @@ fn main() -> Result<()> {
                 }
             }
             let primary = project.primary(&root);
-            let release = release.or_else(|| project::release_hint(primary));
-            let home = jdk.or_else(|| project::select_home(release));
             let default = project::LocalClasspath::default();
             let classpath = project.classpaths.get(primary).unwrap_or(&default);
+            let release = release
+                .or_else(|| project::release_hint(primary))
+                .or(classpath.runtime);
+            let home = jdk.or_else(|| project::select_home(release));
             let libs = classpath.libraries_for(&extra, home.clone(), release);
             let mut methods = serde_json::Map::new();
             let mut details = serde_json::Map::new();
@@ -144,8 +146,4 @@ fn main() -> Result<()> {
         _ => return Err("Use --help to see command-line options".into()),
     }
     Ok(())
-}
-
-fn file_path(uri: &str) -> Option<PathBuf> {
-    Url::parse(uri).ok()?.to_file_path().ok()
 }

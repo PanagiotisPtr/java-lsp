@@ -7,12 +7,20 @@ pub(super) struct Local {
     pub main: Arc<Libraries>,
     test: Option<Arc<Libraries>>,
     test_roots: Vec<String>,
+    pub(super) roots: Vec<String>,
+    excluded: Vec<String>,
+    pub(super) watch: Vec<PathBuf>,
     blocked: Vec<(bool, String)>,
 }
 
 impl Local {
     pub(super) fn all(&self) -> impl Iterator<Item = &Libraries> + Clone {
         std::iter::once(self.main.as_ref()).chain(self.test.as_deref())
+    }
+
+    pub(super) fn contains(&self, uri: &str) -> bool {
+        (self.roots.is_empty() || self.roots.iter().any(|r| uri.starts_with(r)))
+            && !self.excluded.iter().any(|r| uri.starts_with(r))
     }
 
     pub fn scope(&self, uri: &str) -> Option<&'static str> {
@@ -54,29 +62,39 @@ pub(super) fn index(root: &Root, project: &Project, count: &mut usize) -> (Local
     let mut platforms = BTreeMap::new();
     let mut load = |dir: &Path| {
         let local = project.classpaths.get(dir).unwrap_or(&default);
-        let release = root.release.or_else(|| crate::project::release_hint(dir));
+        let release = root
+            .release
+            .or_else(|| crate::project::release_hint(dir))
+            .or(local.runtime);
+        let selected = local.jdk.as_ref().filter(|_| release == local.runtime);
         let mut build = || {
             let home = root
                 .jdk
                 .clone()
+                .or_else(|| selected.cloned())
                 .or_else(|| crate::project::select_home(release));
             let libs = Arc::new(local.libraries_for(&root.classpath, home, release));
             *count += libs.count();
             libs
         };
         let main = if local.entries.is_empty() {
-            platforms.entry(release).or_insert_with(build).clone()
+            platforms
+                .entry((release, selected))
+                .or_insert_with(build)
+                .clone()
         } else {
             build()
         };
-        let uri = Url::from_directory_path(dir)
-            .map(String::from)
-            .unwrap_or_else(|_| root.uri.clone());
+        let uri = crate::dir_uri(dir).unwrap_or_else(|| root.uri.clone());
+        let uris = |paths: &[PathBuf]| paths.iter().filter_map(|p| crate::dir_uri(p)).collect();
         let mut ctx = Local {
             uri,
             main,
             test: None,
             test_roots: vec![],
+            roots: uris(&local.source_roots),
+            excluded: uris(&local.excluded),
+            watch: local.watch.iter().cloned().collect(),
             blocked: vec![],
         };
         if root.classpath.is_empty() {
@@ -97,9 +115,7 @@ pub(super) fn index(root: &Root, project: &Project, count: &mut usize) -> (Local
                     .iter()
                     .filter_map(|p| {
                         let rel = p.strip_prefix(&real).ok()?;
-                        Url::from_directory_path(dir.join(rel))
-                            .ok()
-                            .map(String::from)
+                        crate::dir_uri(&dir.join(rel))
                     })
                     .collect();
                 ctx.test_roots.push(format!("{}src/test/", ctx.uri));

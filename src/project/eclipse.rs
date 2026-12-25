@@ -1,21 +1,12 @@
 //! Import Eclipse-style classpaths. Libraries outside the workspace are
 //! read only when trusted. Never evaluate arbitrary environment variables.
-use crate::project::LocalClasspath;
+use super::{Access, LocalClasspath};
 use roxmltree::Document;
 use std::{
     collections::BTreeMap,
-    fs,
     path::{Path, PathBuf},
 };
 
-fn read(root: &Path, path: &Path) -> Option<String> {
-    let path = path.canonicalize().ok()?;
-    let meta = path.metadata().ok()?;
-    if !path.starts_with(root) || !meta.is_file() || meta.len() > 4 * 1024 * 1024 {
-        return None;
-    }
-    fs::read_to_string(path).ok()
-}
 fn expand(base: &Path, location: &str) -> Option<PathBuf> {
     if location.starts_with("file:") {
         return crate::file_path(location);
@@ -50,21 +41,15 @@ fn variable(key: &str) -> Option<PathBuf> {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-pub struct Access<'a> {
-    pub trusted: bool,
-    pub peers: &'a [PathBuf],
-}
-
 pub fn load(root: &Path, base: &Path, cp: &mut LocalClasspath, access: Access<'_>) {
-    let Some(xml) = read(root, &base.join(".classpath")) else {
+    let Some(xml) = access.read(root, &base.join(".classpath")) else {
         return;
     };
     let Ok(doc) = Document::parse(&xml) else {
         return;
     };
     let mut links = BTreeMap::new();
-    if let Some(project) = read(root, &base.join(".project"))
+    if let Some(project) = access.read(root, &base.join(".project"))
         && let Ok(p) = Document::parse(&project)
     {
         for link in p.descendants().filter(|n| n.has_tag_name("link")) {
@@ -94,41 +79,7 @@ pub fn load(root: &Path, base: &Path, cp: &mut LocalClasspath, access: Access<'_
                 .map(|p| p.join(tail))
                 .unwrap_or_else(|| base.join(path))
         };
-        if !location.is_absolute() {
-            return None;
-        }
-        // A declared source root may only exist in an unsaved document.
-        // Resolve its existing ancestor and keep only a plain relative tail.
-        let path = match location.canonicalize() {
-            Ok(p) => p,
-            Err(_) => {
-                let base = location.ancestors().find(|p| p.exists())?;
-                let tail = location.strip_prefix(base).ok()?;
-                if !tail
-                    .components()
-                    .all(|c| matches!(c, std::path::Component::Normal(_)))
-                {
-                    return None;
-                }
-                base.canonicalize().ok()?.join(tail)
-            }
-        };
-        // A more specific workspace owns its entire subtree, even when
-        // this root is trusted. A parent root does not own our files.
-        let local = path.starts_with(root);
-        if path.parent().is_none()
-            || access
-                .peers
-                .iter()
-                .any(|peer| path.starts_with(peer) && (!local || peer.starts_with(root)))
-        {
-            return None;
-        }
-        if !local && !access.trusted {
-            cp.needs_trust = true;
-            return None;
-        }
-        Some(path)
+        access.path(root, &location, &mut cp.needs_trust)
     };
     for n in doc
         .descendants()
@@ -192,6 +143,7 @@ pub fn load(root: &Path, base: &Path, cp: &mut LocalClasspath, access: Access<'_
 }
 #[test]
 fn respects_classpath_order_and_workspace_boundary() {
+    use std::fs;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("repo");
     let base = root.join(".jdtls");
@@ -219,6 +171,7 @@ fn respects_classpath_order_and_workspace_boundary() {
         Access {
             trusted: true,
             peers: &[root.join(".cache")],
+            ..Default::default()
         },
     );
     assert_eq!(

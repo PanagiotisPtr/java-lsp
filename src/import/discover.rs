@@ -10,6 +10,7 @@ pub fn input(path: &Path) -> bool {
         return false;
     };
     project::VERSION_FILES.contains(&name)
+        || path.ends_with(".vscode/settings.json")
         || matches!(
             name,
             "pom.xml"

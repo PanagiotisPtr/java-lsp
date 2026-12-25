@@ -222,7 +222,7 @@ impl Patch {
         let path = crate::file_path(&from.uri)?;
         let dir = path.parent().filter(|d| d.is_dir())?;
         let path = dir.join(format!("{name}.java"));
-        let uri = url::Url::from_file_path(&path).ok()?.to_string();
+        let uri = crate::file_uri(&path)?;
         if path.symlink_metadata().err()?.kind() != std::io::ErrorKind::NotFound
             || w.files.contains_key(&uri)
             || w.folder(&from.uri).map(|p| &p.root.uri) != w.folder(&uri).map(|p| &p.root.uri)

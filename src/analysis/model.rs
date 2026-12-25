@@ -83,7 +83,7 @@ impl World {
            "scope":target.map(|t|t.set.scope.as_str()).or_else(||folder?.local_scope(uri)),"release":libs.release, "preview": self.preview_enabled(uri),
            "jdk":libs.home,
            "buildRoot":target.map(|t|t.set.build_root.as_ref().unwrap_or(&t.root)),
-           "sourceRoots":target.map(|t|&t.roots),
+           "sourceRoots":target.map(|t|&t.roots).or_else(|| folder?.local_roots(uri)),
            "sourceDependencies":target.map(|t|&t.set.deps),
            "module":self.module(uri).map(|m|&m.name),
            "className":name, "ambiguous":candidates.is_some(), "sourceCandidates":candidates.unwrap_or_default(), "shadowed":shadowed,

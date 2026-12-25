@@ -70,11 +70,19 @@ impl Folder {
         let dirs: Vec<_> = dirs.into_iter().collect();
         self.watches
             .extend(dirs.iter().map(|p| (p.clone(), Watch::Sources)));
-        let locals = self
-            .locals
-            .iter()
-            .chain([&self.primary])
-            .flat_map(Local::all);
+        let locals = self.locals.iter().chain([&self.primary]);
+        for dir in locals.clone().flat_map(|l| &l.watch) {
+            if dir.is_dir() {
+                self.watches.insert(dir.clone(), Watch::Sources);
+            } else if let Some(parent) =
+                dir.ancestors().find(|p| p.is_dir() && p.parent().is_some())
+            {
+                self.watches
+                    .entry(parent.to_owned())
+                    .or_insert(Watch::Build);
+            }
+        }
+        let locals = locals.flat_map(Local::all);
         // Observe replacements of local libraries declared outside the workspace.
         // Imported build caches can be large and have their own refresh cycle.
         for path in locals.clone().flat_map(Libraries::class_path) {
@@ -103,10 +111,7 @@ impl Folder {
                 }
             }
         }
-        self.linked = dirs
-            .iter()
-            .filter_map(|p| Url::from_directory_path(p).ok().map(String::from))
-            .collect();
+        self.linked = dirs.iter().filter_map(|p| crate::dir_uri(p)).collect();
         let extra = Project::generated(&root.path, &self.targets, &root.excluded, &dirs);
         self.incomplete |= extra.incomplete;
         self.additional = extra.files.keys().cloned().collect();

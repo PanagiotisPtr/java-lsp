@@ -425,9 +425,7 @@ impl<'a> Search<'a> {
                     patch.move_file(
                         self.w,
                         f,
-                        url::Url::from_file_path(dest)
-                            .map_err(|_| "Invalid destination")?
-                            .into(),
+                        crate::file_uri(&dest).ok_or("Invalid destination")?,
                     )?
                 }
             }

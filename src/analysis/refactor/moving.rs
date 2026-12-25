@@ -2,13 +2,14 @@
 //! wildcard users, same-package callers and explicit qualifications in sync.
 use super::*;
 use std::path::{Path, PathBuf};
-use url::Url;
 
 fn root(w: &World, f: &File, dir: &Path) -> PathBuf {
     if let Some(path) = w
         .target(&f.uri)
-        .and_then(|t| {
-            t.roots
+        .map(|t| &t.roots)
+        .or_else(|| w.folder(&f.uri)?.local_roots(&f.uri))
+        .and_then(|roots| {
+            roots
                 .iter()
                 .filter(|r| f.uri.starts_with(r.as_str()))
                 .max_by_key(|r| r.len())
@@ -196,9 +197,7 @@ impl Search<'_> {
         patch.move_file(
             self.w,
             src,
-            Url::from_file_path(dest)
-                .map_err(|_| "Invalid target path")?
-                .into(),
+            crate::file_uri(&dest).ok_or("Invalid target path")?,
         )?;
         let mut keys = BTreeSet::new();
         let mut names = BTreeSet::new();

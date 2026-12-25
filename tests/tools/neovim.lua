@@ -2,7 +2,7 @@
 vim.opt.runtimepath:prepend(vim.fn.getcwd() .. "/editors/neovim")
 vim.opt.hidden = true
 local plugin, api = require("java_lsp"), vim.api
-local root = vim.fn.tempname() .. " project"
+local root = vim.fn.tempname() .. " project [A] @ café+"
 vim.fn.mkdir(root .. "/.git", "p")
 root = vim.uv.fs_realpath(root)
 local opts = { executable = vim.env.JAVA_LSP or vim.fn.getcwd() .. "/target/release/java-lsp" }
@@ -79,6 +79,35 @@ local function ready(buf)
   until_done(function() return c.initialized and plugin.status(buf):match("Indexed") end)
   return c
 end
+local function settings()
+  local checkout = root .. "/unmanaged"
+  vim.fn.mkdir(checkout .. "/.vscode", "p")
+  vim.fn.writefile({ "{ // shared project",
+    '  "java.project.sourcePaths": ["code", "api"],',
+    '  "java.configuration.runtimes": [{"name": "JavaSE-11", "default": true}],',
+    "}" }, checkout .. "/.vscode/settings.json")
+  vim.fn.mkdir(checkout .. "/api", "p")
+  local helper = checkout .. "/api/Helper.java"
+  vim.fn.writefile({ "class Helper { int size; }" }, helper)
+  local buf = open("unmanaged/code/App.java", "java", "class App { Helper h; int n = h.size; }")
+  local c = ready(buf)
+  assert(c.config.root_dir == checkout, c.config.root_dir)
+  cursor(buf, "size")
+  local params = vim.lsp.util.make_position_params(0, "utf-16")
+  local model = query(c, "javaLsp/projectModel", params, buf)
+  assert(model.release == 11 and #model.sourceRoots == 2, vim.inspect(model))
+  local loc = query(c, "textDocument/definition", params, buf)
+  assert(vim.uri_to_fname(loc.uri) == helper, vim.inspect(loc))
+  local api_buf = open("unmanaged/api/Helper.java", "java", "class Helper { int count; }")
+  assert(ready(api_buf).id == c.id)
+  api.nvim_buf_set_lines(buf, 0, -1, false, {"class App { Helper h; int n = h.count; }"})
+  cursor(buf, "count")
+  loc = query(c, "textDocument/definition", vim.lsp.util.make_position_params(0, "utf-16"), buf)
+  assert(vim.uri_to_fname(loc.uri) == helper and loc.range.start.character == 19, vim.inspect(loc))
+  stop(c)
+  print("VS Code Java source roots, release and unsaved dependency passed")
+end
+
 local function trust()
   local wrapper = root .. "/build/gradlew"
   vim.fn.mkdir(root .. "/build", "p")
@@ -198,7 +227,7 @@ local function repair(c)
   cursor(buf, "Widget")
   local loc = query(c, "textDocument/definition", vim.lsp.util.make_position_params(0, "utf-16"), buf)
   loc = loc[1] or loc
-  assert(loc.uri == vim.uri_from_fname(path), vim.inspect(loc))
+  assert(vim.uri_to_fname(loc.uri) == path, vim.inspect(loc))
   vim.cmd("JavaLspUndo")
   assert(not vim.uv.fs_lstat(path))
   assert(not errors[1], errors[1])
@@ -292,7 +321,7 @@ public class Names<T> {
   cursor(src, "Lookup")
   loc = query(c, "textDocument/definition", vim.lsp.util.make_position_params(0, "utf-16"), src)
   loc = loc[1] or loc
-  assert(loc.uri == vim.uri_from_fname(api_path), vim.inspect(loc))
+  assert(vim.uri_to_fname(loc.uri) == api_path, vim.inspect(loc))
   vim.cmd("JavaLspUndo")
   assert(content(src) == contract and not vim.uv.fs_lstat(api_path))
   assert(not errors[1], errors[1])
@@ -394,7 +423,7 @@ local function main()
   includes(use, "import relocated.Api")
   cursor(use, "add")
   local loc = query(c, "textDocument/definition", vim.lsp.util.make_position_params(0, "utf-16"), use)
-  assert(loc.uri == vim.uri_from_bufnr(a), vim.inspect(loc))
+  assert(vim.uri_to_fname(loc.uri) == api.nvim_buf_get_name(a), vim.inspect(loc))
   cursor(a, "Api")
   vim.cmd("JavaLspUndo")
   until_done(function() return api.nvim_buf_get_name(a) == root .. "/a/Api.java" end)
@@ -402,10 +431,11 @@ local function main()
   assert(content(a) == api_text .. " // unsaved")
   cursor(use, "add")
   loc = query(c, "textDocument/definition", vim.lsp.util.make_position_params(0, "utf-16"), use)
-  assert(loc.uri == vim.uri_from_bufnr(a), vim.inspect(loc))
+  assert(vim.uri_to_fname(loc.uri) == api.nvim_buf_get_name(a), vim.inspect(loc))
   print("Change signature, package move, navigation and undo passed")
   repair(c)
   stop(c)
+  settings()
   trust()
   spark()
 end

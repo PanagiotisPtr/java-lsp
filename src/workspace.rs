@@ -37,12 +37,12 @@ impl Root {
         {
             return None;
         }
-        let uri = Url::from_directory_path(&path).ok()?.to_string();
+        let uri = crate::dir_uri(&path)?;
         let trust = options["trusted"].as_bool().or_else(|| {
             options["trustedRoots"].as_array().map(|roots| {
                 roots.iter().any(|r| {
                     r.as_str().is_some_and(|s| {
-                        s.trim_end_matches('/') == uri.trim_end_matches('/') || Path::new(s) == path
+                        Path::new(s) == path || crate::file_path(s).is_some_and(|p| p == path)
                     })
                 })
             })
@@ -145,12 +145,17 @@ impl Folder {
     pub fn local_root(&self, uri: &str) -> &str {
         &self.local(uri).uri
     }
+    pub fn local_roots(&self, uri: &str) -> Option<&Vec<String>> {
+        let roots = &self.local(uri).roots;
+        (!roots.is_empty()).then_some(roots)
+    }
     pub fn local_scope(&self, uri: &str) -> Option<&'static str> {
         self.local(uri).scope(uri)
     }
     pub fn local_visible(&self, from: &str, to: &str) -> bool {
         let local = self.local(from);
         local.uri == self.local(to).uri
+            && local.contains(to)
             && (local.scope(to) != Some("test") || local.scope(from) == Some("test"))
     }
     pub fn libraries(&self, uri: &str) -> &Arc<Libraries> {
@@ -250,7 +255,8 @@ impl Snapshot {
         let mut view = Self::default();
         let mut work = vec![];
         for root in roots {
-            let access = crate::eclipse::Access {
+            let access = crate::project::Access {
+                explicit: !root.classpath.is_empty(),
                 trusted: root.trust == Some(true) && root.classpath.is_empty(),
                 peers: &root.peers,
             };

@@ -220,12 +220,11 @@ fn targets(root: &Path, kind: Build, mut sets: Model, trusted: bool) -> Result<V
             .chain(&set.generated)
             .filter_map(|path| {
                 if path.is_file() {
-                    Url::from_file_path(path).ok()
+                    crate::file_uri(path)
                 } else {
-                    Url::from_directory_path(path).ok()
+                    crate::dir_uri(path)
                 }
             })
-            .map(String::from)
             .collect();
         targets.push(Target {
             build: kind,
