@@ -232,6 +232,33 @@ local function repair(c)
   assert(not vim.uv.fs_lstat(path))
   assert(not errors[1], errors[1])
   print("Java create-type action, preview, stale document, no overwrite, definition and undo passed")
+  local casts = [[package demo;
+class Casts {
+    int length(Object o) {
+        if (!(o instanceof String)) return 0;
+        final String shortText = (String) o;
+        return shortText.length();
+    }
+}]]
+  local cast = open("demo/Casts.java", "java", casts)
+  ready(cast)
+  local function propose_pattern()
+    choose(cast, "shortText =", "Replace cast with pattern variable")
+    includes(0, "instanceof final String shortText")
+    includes(0, "-        final String shortText = (String) o;")
+  end
+  propose_pattern()
+  press("q")
+  assert(content(cast) == casts)
+  propose_pattern()
+  press("a")
+  includes(cast,"instanceof final String shortText")
+  cursor(cast, "shortText.length")
+  local binding = query(c, "textDocument/definition", vim.lsp.util.make_position_params(0, "utf-16"), cast)
+  assert(binding.range.start.line == 3, vim.inspect(binding))
+  vim.cmd("JavaLspUndo")
+  assert(content(cast) == casts)
+  print("Pattern variable preview, cancellation, navigation and undo passed")
   local rewrites = [[package demo;
 import java.util.function.Function;
 class Pipeline {

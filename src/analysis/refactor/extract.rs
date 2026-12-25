@@ -496,7 +496,7 @@ struct MethodSelection<'a> {
     throws: &'a str,
 }
 
-pub(super) fn writes(t: &Text, i: usize) -> bool {
+pub(in crate::analysis) fn writes(t: &Text, i: usize) -> bool {
     // Parentheses preserve a variable as an assignment or update target.
     let (mut start, mut end) = (i, i + 1);
     while start > 0 && t.word(start - 1) == "(" && t.word(end) == ")" {

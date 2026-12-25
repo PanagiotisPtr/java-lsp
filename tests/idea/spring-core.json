@@ -22,16 +22,41 @@
     "org/springframework/aot/nativex/substitution/Target_Introspector.java": [
       [53, 9, 4, "DataFlowIssue", "WARNING"]
     ],
+    "org/springframework/asm/AnnotationWriter.java": [
+      [211, 13, 9, "PatternVariableCanBeUsed", "WARNING"],
+      [217, 16, 12, "PatternVariableCanBeUsed", "WARNING"],
+      [223, 14, 10, "PatternVariableCanBeUsed", "WARNING"],
+      [229, 13, 9, "PatternVariableCanBeUsed", "WARNING"],
+      [235, 12, 8, "PatternVariableCanBeUsed", "WARNING"],
+      [241, 13, 9, "PatternVariableCanBeUsed", "WARNING"],
+      [247, 14, 10, "PatternVariableCanBeUsed", "WARNING"],
+      [253, 15, 11, "PatternVariableCanBeUsed", "WARNING"]
+    ],
     "org/springframework/asm/Attribute.java": [
       [310, 46, 4, "ConstantValue", "WEAK WARNING"],
       [398, 31, 4, "ConstantValue", "WEAK WARNING"]
     ],
     "org/springframework/asm/ClassReader.java": [
+      [1371, 19, 12, "PatternVariableCanBeUsed", "WARNING"],
       [1534, 15, 8, "DataFlowIssue", "WEAK WARNING"],
       [3331, 17, 29, "ConstantValue", "WARNING"]
     ],
+    "org/springframework/asm/ConstantDynamic.java": [
+      [153, 20, 15, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/springframework/asm/Handle.java": [
+      [163, 11, 6, "PatternVariableCanBeUsed", "WARNING"]
+    ],
     "org/springframework/asm/MethodWriter.java": [
       [1729, 4, 21, "DataFlowIssue", "WARNING"]
+    ],
+    "org/springframework/asm/SymbolTable.java": [
+      [502, 11, 4, "PatternVariableCanBeUsed", "WARNING"],
+      [512, 13, 6, "PatternVariableCanBeUsed", "WARNING"],
+      [520, 22, 15, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/springframework/asm/Type.java": [
+      [875, 9, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
     "org/springframework/asm/TypePath.java": [
       [120, 28, 22, "SizeReplaceableByIsEmpty", "WARNING"]

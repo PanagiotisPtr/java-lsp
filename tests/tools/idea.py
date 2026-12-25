@@ -118,25 +118,28 @@ def inspect(idea, work, source, classpath):
 
 def preferred(server, path, diagnostics):
     edits = []
+    count = 0
     for warning in diagnostics:
         actions = server.call("textDocument/codeAction", {
             "textDocument": {"uri": path.as_uri()}, "range": warning["range"],
             "context": {"diagnostics": [warning], "only": ["quickfix"]}})
         for action in actions:
             if warning in action.get("diagnostics", []) and action.get("isPreferred"):
+                count += 1
                 edits.extend(action["edit"]["changes"][path.as_uri()])
-    return edits
+    return edits, count
 
 
 def fixes(server, path, source, diagnostics):
-    edits = preferred(server, path, diagnostics)
+    edits, count = preferred(server, path, diagnostics)
     code = apply_edits(source, edits)
     server.change(path.as_uri(), code, 2)
     remaining = server.diagnostics(path.as_uri())
-    expected = {"Bounds": (3, 3), "Checks": (8, 4), "Flow": (15, 4), "Guards": (16, 3), "Leaks": (8, 2), "Calls": (40, 50)}
-    assert (len(edits), len(remaining)) == expected[path.stem], (path, edits, remaining)
+    expected = {"Bounds": (3, 3), "Checks": (8, 4), "Flow": (15, 4), "Guards": (16, 3), "Leaks": (8, 2), "Calls": (40, 50),
+                "Patterns": (18, 0)}
+    assert (count, len(remaining)) == expected[path.stem], (path, edits, remaining)
     assert all(d["severity"] != 1 for d in remaining), remaining
-    return code, len(edits)
+    return code, count
 
 
 def compare(source, classpath, expected_edits):
@@ -161,15 +164,15 @@ def compare(source, classpath, expected_edits):
             if source != SAMPLE:
                 if rows:
                     findings[path.relative_to(source).as_posix()] = sorted(rows)
-                edits = preferred(server, path, diagnostics)
-                total += len(edits)
+                edits, count = preferred(server, path, diagnostics)
+                total += count
                 changed = apply_edits(path.read_text(), edits)
                 write(Path(work) / path.relative_to(source), changed)
                 if edits:
                     server.change(path.as_uri(), changed, 2)
                     left = server.diagnostics(path.as_uri())
                     assert not any(d["severity"] == 1 for d in left), (path, left)
-                    assert len(left) <= len(diagnostics) - len(edits), (path, left)
+                    assert len(left) <= len(diagnostics) - count, (path, left)
                 server.close(path.as_uri())
                 continue
             findings[path.stem] = sorted(rows)
@@ -183,10 +186,13 @@ def compare(source, classpath, expected_edits):
             print(f"Compiled {total} preferred edits across {len(files)} production files")
             return findings
         annotations = sorted((BASE / "src/org").rglob("*.java"))
-        javac = ["javac", "--release", "21", "-proc:none", "-d", work, *annotations, BASE / "Run.java"]
+        javac = ["javac", "--release", "21", "-proc:none", "-d", work, *annotations, BASE / "Run.java", BASE / "PatternChecks.java"]
         sp.run([*javac, *files], check=True)
+        patterns = ["java", "-ea", "-cp", work, "sample.PatternChecks"]
+        sp.run(patterns, check=True)
         sp.run(["java", "-ea", "-cp", work, "sample.Run", "before"], check=True)
         sp.run([*javac, *sorted(Path(work).glob("*.java"))], check=True)
+        sp.run(patterns, check=True)
         assert sp.check_output(["java", "-ea", "-cp", work, "sample.Run"], text=True).strip() == "OK"
         print(f"{total} edits compiled and passed runtime assertions")
     return findings
@@ -237,5 +243,5 @@ if __name__ == "__main__":
         if args.idea:
             cases = inspect(args.idea.resolve(), (args.work or Path(tmp)).resolve(), source, cp)
         else:
-            cases = compare(source, cp, 26 if args.spring_core else 43 if args.annotations else 16)
+            cases = compare(source, cp, 41 if args.spring_core else 73 if args.annotations else 46)
     verify(cases, expected, source == SAMPLE, args.strict or bool(args.idea))

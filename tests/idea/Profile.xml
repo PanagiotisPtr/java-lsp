@@ -21,4 +21,5 @@
   <inspection_tool class="SuspiciousToArrayCall" enabled="true" level="WARNING" enabled_by_default="true"/>
   <inspection_tool class="ReplaceAllDot" enabled="true" level="WARNING" enabled_by_default="true"/>
   <inspection_tool class="IgnoreResultOfCall" enabled="true" level="WARNING" enabled_by_default="true"/>
+  <inspection_tool class="PatternVariableCanBeUsed" enabled="true" level="WARNING" enabled_by_default="true"/>
 </profile>

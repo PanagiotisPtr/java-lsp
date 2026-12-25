@@ -6,13 +6,17 @@ mod collections;
 mod contracts;
 mod control;
 mod paths;
+mod pattern;
 mod resources;
 mod standard;
 use super::*;
 use std::ops::Range;
 use tree_sitter::Node;
 
-type Fix = (&'static str, Range<usize>, String);
+pub(super) enum Fix {
+    Text(&'static str, Range<usize>, String),
+    Pattern(pattern::Pattern),
+}
 pub(super) struct Finding {
     pub note: Value,
     pub fix: Option<Fix>,
@@ -477,7 +481,7 @@ impl<'a> Inspect<'a> {
         if t.comments.iter().any(|c| span.contains(&c.start())) {
             return None;
         }
-        Some((title, span, change.to_owned()))
+        Some(Fix::Text(title, span, change.to_owned()))
     }
     fn warn(&mut self, span: Range<usize>, code: &'static str, message: &str, fix: Option<Fix>) {
         let f = self.r.f;
@@ -1036,6 +1040,11 @@ impl<'a> Inspect<'a> {
                 let value = field("value")
                     .or_else(|| (n.kind() == "resource").then(|| first(n)).flatten())?;
                 let mut v = self.eval(value, env);
+                if value.kind() == "cast_expression"
+                    && let Some(tested) = v.tested_type
+                {
+                    self.pattern(n, value, tested);
+                }
                 if v.null.risk()
                     && let Some(decl) = n.parent()
                     && let Some(ty) = decl.child_by_field_name("type")

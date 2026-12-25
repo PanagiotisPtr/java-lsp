@@ -76,6 +76,7 @@ python3 tests/tools/archives.py
 python3 tests/tools/transform.py 8 11 17 21
 python3 tests/tools/functions.py 8 11 17 21
 python3 tests/tools/imports.py 8 11 17 21
+python3 tests/tools/patterns.py 16 17 21
 python3 tests/tools/doc_links.py
 python3 tests/tools/doc_links.py --commons
 python3 tests/tools/javadoc.py --home "$JDK25" 11 17 21 23 25
@@ -89,6 +90,8 @@ python3 tests/tools/spring.py
 `doc_links.py` uses JDK 21 `DocTrees` to compare declaration positions for source links and binary owners, names and erased signatures for library links. Use `--commons` with the pinned Commons Lang checkout. When the Javadoc omits an overloaded method's parameters, the server must offer the compiler's choice and withhold automatic rename. `archives.py` also compiles three overloads with the same type variable name and checks signature help and navigation in live source and from a JAR.
 
 `javadoc.py` follows parameter tags back to declarations and checks hover, references and signature help after live renames and reordering. It also starts a rename and a signature change from a second file, moves and drops linked descriptions and retains the label on a renamed link. Both revisions must compile and pass `javadoc -Xdoclint:all -Werror`. From Java 23 it repeats the checks with Markdown comments.
+
+`patterns.py` takes target releases and checks each pattern-variable fix alone and together. Run it with JDK 25 for releases 16 through 25. With the production sources and classpath below, `python3 tests/tools/patterns.py --projects` on JDK 21 also compiles Commons Lang for Java 21 and Spring Core for Java 17. Where pattern matching changes branch instructions, the test compares the ordered symbolic operands reported by `javap`.
 
 `imports.py` compares 80 Java files with the IntelliJ results in `imports.tsv`. It checks repeatability, compiles the original and changed sources without debug offsets, compares every class file, runs the methods and checks documentation links with `javadoc`. With JDK 25 on `PATH` and in `JAVA_HOME` add `25` to the release list. Reproduce the observations with `--idea "$IDEA_HOME"` in the isolated IDE environment described below.
 

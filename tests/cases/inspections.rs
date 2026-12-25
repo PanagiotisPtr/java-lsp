@@ -41,6 +41,57 @@ fn check_discarded(mut items: Vec<Value>, lines: &[u64]) -> Vec<Value> {
 }
 
 #[test]
+#[ignore = "uses the installed JDK"]
+fn pattern_fixes_preserve_bindings_and_evaluation_count() {
+    let source = "class App {\r\n    int run(Object o) {\r\n        if (!(o instanceof String)) return 0;\r\n        final String s = (String) o;\r\n        return s.length();\r\n    }\r\n}";
+    let code = "PatternVariableCanBeUsed";
+    assert!(inspect(json!({"release":15}), source).is_empty());
+    assert!(inspect(json!({"release":21,"disabledInspections":[code]}), source).is_empty());
+    let mut c = Client::init(
+        json!({"initializationOptions":{"release":21},"capabilities":{"textDocument":{"diagnostic":{}}}}),
+    );
+    c.ready();
+    c.open(J, source);
+    let params = json!({"textDocument":{"uri":J}});
+    let d = c.call("textDocument/diagnostic", params.clone());
+    assert_eq!(d["items"][0]["code"], code);
+    let fix=c.call("textDocument/codeAction",json!({"textDocument":{"uri":J},"range":d["items"][0]["range"],"context":{"only":["quickfix"],"diagnostics":[]}}));
+    let out = apply(source, &fix[0]["edit"]["changes"][J]);
+    assert_eq!(
+        out,
+        source
+            .replace("instanceof String", "instanceof final String s")
+            .replace("        final String s = (String) o;\r\n", "")
+    );
+    c.change(J, 2, json!([{"text":out}]));
+    assert_eq!(
+        c.call("textDocument/diagnostic", params.clone())["items"],
+        json!([])
+    );
+    let loc = c.call("textDocument/definition", at(J, &out, "s.length"));
+    assert_eq!(loc["range"]["start"], pos(&out, "s))"));
+    for (i, body) in [
+        "if (o instanceof String) {class String {} String s=(String)o;return s.hashCode();}",
+        "if (o instanceof String) {o=new Object();String s=(String)o;return s.length();}",
+        "if (o instanceof String) {CharSequence s=(String)o;return s.length();}",
+        "if (o instanceof java.util.List) {java.util.List<String> a=(java.util.List<String>)o;return a.size();}",
+        "if (o instanceof String x) {x=x+x;String s=(String)o;return x.length()+s.length();}",
+        "if (o instanceof String) {String s=/* keep */ (String)o;return s.length();}",
+        "if (o instanceof String) {for(int j=0;j<3;j++){String s=(String)o; s+=j; if(s.isEmpty())return j;}}",
+    ].iter().enumerate(){
+        let src=format!("class App{{int run(Object o){{ {body} return 0;}}}}");
+        c.change(J,i as i32+3,json!([{"text":src}]));
+        let d=c.call("textDocument/diagnostic",params.clone());
+        for item in d["items"].as_array().unwrap().iter().filter(|x|x["code"]==code){
+            assert!(i>=4,"{body} {item}");
+            let fixes=c.call("textDocument/codeAction",json!({"textDocument":{"uri":J},"range":item["range"],"context":{"only":["quickfix"],"diagnostics":[]}}));
+            assert_eq!(fixes,json!([]),"{body}");
+        }
+    }
+    c.shutdown();
+}
+
+#[test]
 fn branch_assignment_shadowing_and_suppression() {
     let source = r#"
 @interface Nullable {}

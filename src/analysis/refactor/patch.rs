@@ -109,7 +109,7 @@ impl Patch {
         doc.changes.insert(r.start, Change { end: r.end, text });
         Ok(())
     }
-    pub(super) fn local(&mut self, f: &File, hint: &str) -> String {
+    pub(in crate::analysis) fn local(&mut self, f: &File, hint: &str) -> String {
         let used = &mut self.docs.entry(f.uri.clone()).or_default().locals;
         if used.is_empty() {
             used.extend(

@@ -10,12 +10,20 @@
       [1288, 35, 5, "ConstantValue", "WEAK WARNING"],
       [1314, 35, 5, "ConstantValue", "WEAK WARNING"],
       [1340, 35, 5, "ConstantValue", "WEAK WARNING"],
-      [1371, 35, 5, "ConstantValue", "WEAK WARNING"]
+      [1371, 35, 5, "ConstantValue", "WEAK WARNING"],
+      [8768, 38, 5, "PatternVariableCanBeUsed", "WARNING"],
+      [8771, 31, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
     "org/apache/commons/lang3/BooleanUtils.java": [
       [529, 16, 2, "StringEquality", "WARNING"],
       [532, 16, 2, "StringEquality", "WARNING"],
       [741, 16, 2, "StringEquality", "WARNING"]
+    ],
+    "org/apache/commons/lang3/CharRange.java": [
+      [287, 24, 5, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/apache/commons/lang3/CharSet.java": [
+      [246, 22, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
     "org/apache/commons/lang3/ObjectUtils.java": [
       [1005, 19, 37, "SizeReplaceableByIsEmpty", "WARNING"]
@@ -37,20 +45,74 @@
     "org/apache/commons/lang3/Validate.java": [
       [914, 12, 19, "SizeReplaceableByIsEmpty", "WARNING"]
     ],
+    "org/apache/commons/lang3/builder/HashCodeBuilder.java": [
+      [895, 30, 5, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/apache/commons/lang3/builder/IDKey.java": [
+      [57, 20, 5, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/apache/commons/lang3/concurrent/ConstantInitializer.java": [
+      [78, 37, 1, "PatternVariableCanBeUsed", "WARNING"]
+    ],
     "org/apache/commons/lang3/exception/DefaultExceptionContext.java": [
       [111, 16, 19, "SizeReplaceableByIsEmpty", "WARNING"]
+    ],
+    "org/apache/commons/lang3/math/Fraction.java": [
+      [630, 23, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
     "org/apache/commons/lang3/reflect/MethodUtils.java": [
       [356, 45, 35, "ConstantValue", "WARNING"]
     ],
+    "org/apache/commons/lang3/reflect/TypeLiteral.java": [
+      [107, 29, 5, "PatternVariableCanBeUsed", "WARNING"]
+    ],
     "org/apache/commons/lang3/reflect/TypeUtils.java": [
+      [391, 31, 4, "PatternVariableCanBeUsed", "WARNING"],
+      [479, 36, 5, "PatternVariableCanBeUsed", "WARNING"],
+      [539, 31, 5, "PatternVariableCanBeUsed", "WARNING"],
+      [604, 27, 3, "PatternVariableCanBeUsed", "WARNING"],
+      [868, 36, 22, "PatternVariableCanBeUsed", "WARNING"],
       [883, 27, 3, "DataFlowIssue", "WARNING"],
       [883, 74, 7, "SuspiciousMethodCalls", "WARNING"],
+      [1072, 27, 3, "PatternVariableCanBeUsed", "WARNING"],
       [1167, 58, 6, "DataFlowIssue", "WARNING"],
-      [1425, 37, 7, "SuspiciousMethodCalls", "WARNING"]
+      [1302, 31, 12, "PatternVariableCanBeUsed", "WARNING"],
+      [1425, 37, 7, "SuspiciousMethodCalls", "WARNING"],
+      [1622, 21, 1, "PatternVariableCanBeUsed", "WARNING"],
+      [1766, 40, 1, "PatternVariableCanBeUsed", "WARNING"],
+      [1784, 35, 4, "PatternVariableCanBeUsed", "WARNING"]
     ],
     "org/apache/commons/lang3/text/ExtendedMessageFormat.java": [
       [440, 51, 19, "SizeReplaceableByIsEmpty", "WARNING"]
+    ],
+    "org/apache/commons/lang3/text/StrBuilder.java": [
+      [2495, 25, 1, "PatternVariableCanBeUsed", "WARNING"],
+      [2503, 29, 2, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/apache/commons/lang3/time/DurationFormatUtils.java": [
+      [129, 28, 4, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/apache/commons/lang3/time/FastDateFormat.java": [
+      [427, 29, 5, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/apache/commons/lang3/time/FastDateParser.java": [
+      [859, 29, 5, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/apache/commons/lang3/time/FastDatePrinter.java": [
+      [434, 41, 5, "PatternVariableCanBeUsed", "WARNING"],
+      [1105, 30, 5, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/apache/commons/lang3/time/GmtTimeZone.java": [
+      [70, 26, 5, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/apache/commons/lang3/tuple/Pair.java": [
+      [180, 34, 5, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/apache/commons/lang3/tuple/Triple.java": [
+      [142, 34, 5, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/apache/commons/lang3/util/FluentBitSet.java": [
+      [204, 27, 5, "PatternVariableCanBeUsed", "WARNING"]
     ]
   },
   "annotationsSha256": {

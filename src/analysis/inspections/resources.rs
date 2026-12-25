@@ -411,7 +411,7 @@ impl<'a> Inspect<'a> {
         }
         replacement.push_str(&format!("{nl}{indent}}}"));
         let end = decl.end_byte() + rest.trim_end().len();
-        Some((
+        Some(Fix::Text(
             "Surround with try-with-resources",
             decl.start_byte()..end,
             replacement,

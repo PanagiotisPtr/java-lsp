@@ -34,9 +34,11 @@ For missing Java types the server tries suitable imports first. It offers nested
 
 Request `textDocument/codeAction` with `context.only` set to `["source.addMissingImports"]` to add unambiguous types or `["source.organizeImports"]` to optimize imports. Java organization follows code and Javadoc references, groups imports, and checks for changed bindings and new errors. It tries explicit imports when collapsing five ordinary or three static imports would change a binding. With unresolved code or an incomplete classpath, it keeps wildcard imports and any name that still occurs in the file. Syntax errors, module imports and comments interleaved with imports prevent reorganization. Kotlin and Scala organization sorts and deduplicates simple import statements.
 
+On Java 16 or later `PatternVariableCanBeUsed` highlights a local initialized by a cast when a preceding `instanceof` establishes its type. Request a quick fix at the highlighted identifier. It reuses an existing pattern binding when safe, chooses a new name to avoid hiding fields and keeps explicit `final` modifiers on new bindings.
+
 Use `refactor.rewrite` on a Java lambda or method reference. For example, `row -> row.size()` can become `Row::size`. The reverse action chooses fresh parameter names and preserves varargs and constructor calls. A bound receiver such as `next()::read` may need a temporary and an immediate null check. The server verifies the functional interface and referenced descriptors in a temporary snapshot and skips changes it cannot verify.
 
-Clients implementing their own edit preview can set `experimental.javaLsp.previewWorkspaceEdits` to `true` in client capabilities. The callable rewrites and code actions affecting other files then use a client command named `javaLsp.previewWorkspaceEdit` with arguments `[workspaceEdit, {uri, version}]`. Check the originating document version before showing and applying the preview. The Neovim adapter uses this to guard file creation and grouped undo.
+Clients implementing their own edit preview can set `experimental.javaLsp.previewWorkspaceEdits` to `true` in client capabilities. Callable rewrites, actions with multiple text edits and actions affecting other files then use a client command named `javaLsp.previewWorkspaceEdit` with arguments `[workspaceEdit, {uri, version}]`. Check the originating document version before showing and applying the preview. The Neovim adapter uses this to guard file creation and grouped undo.
 
 ## Optional initialization settings
 

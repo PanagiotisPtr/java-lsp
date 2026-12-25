@@ -12,7 +12,7 @@ mod repair;
 mod signature;
 use super::*;
 use crate::syntax::property_names;
-pub(super) use extract::{before, indent};
+pub(super) use extract::{before, indent, writes};
 pub(super) use patch::Patch;
 pub(super) use repair::default_value;
 use resolve::Entity;

@@ -165,5 +165,25 @@
     [35, 14, 4, "AutoCloseableResource", "WARNING"],
     [47, 30, 14, "AutoCloseableResource", "WARNING"],
     [125, 15, 4, "IgnoreResultOfCall", "WARNING"]
+  ],
+  "Patterns": [
+    [9, 19, 1, "PatternVariableCanBeUsed", "WARNING"],
+    [17, 21, 5, "PatternVariableCanBeUsed", "WARNING"],
+    [23, 15, 1, "PatternVariableCanBeUsed", "WARNING"],
+    [29, 16, 4, "PatternVariableCanBeUsed", "WARNING"],
+    [37, 26, 4, "PatternVariableCanBeUsed", "WARNING"],
+    [45, 18, 1, "PatternVariableCanBeUsed", "WARNING"],
+    [48, 21, 1, "PatternVariableCanBeUsed", "WARNING"],
+    [58, 19, 1, "PatternVariableCanBeUsed", "WARNING"],
+    [65, 25, 1, "PatternVariableCanBeUsed", "WARNING"],
+    [74, 19, 1, "PatternVariableCanBeUsed", "WARNING"],
+    [85, 20, 1, "PatternVariableCanBeUsed", "WARNING"],
+    [94, 19, 4, "PatternVariableCanBeUsed", "WARNING"],
+    [101, 44, 4, "PatternVariableCanBeUsed", "WARNING"],
+    [108, 19, 4, "PatternVariableCanBeUsed", "WARNING"],
+    [146, 19, 1, "PatternVariableCanBeUsed", "WARNING"],
+    [154, 19, 4, "PatternVariableCanBeUsed", "WARNING"],
+    [172, 22, 6, "PatternVariableCanBeUsed", "WARNING"],
+    [186, 19, 1, "PatternVariableCanBeUsed", "WARNING"]
   ]
 }

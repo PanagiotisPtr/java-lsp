@@ -374,7 +374,10 @@ impl World {
                     .as_array()
                     .is_some_and(|docs| {
                         action["kind"] == "refactor.rewrite"
-                            || docs.iter().any(|d| d["textDocument"]["uri"] != f.uri)
+                            || docs.iter().any(|d| {
+                                d["textDocument"]["uri"] != f.uri
+                                    || d["edits"].as_array().is_some_and(|items| items.len() > 1)
+                            })
                     })
                 {
                     let edit = action.as_object_mut().unwrap().remove("edit").unwrap();
@@ -419,15 +422,28 @@ impl Search<'_> {
                 json!([ty]),
             ));
         }
-        let Some((title, span, change)) = finding.fix else {
-            return Ok(());
+        let (title, span, patch) = match finding.fix {
+            Some(inspections::Fix::Text(title, span, change)) => {
+                let mut patch = refactor::Patch::default();
+                patch.edit(f, span.clone(), change)?;
+                (title, Some(span), patch)
+            }
+            Some(inspections::Fix::Pattern(pattern)) => {
+                let Some(patch) = pattern.patch(f) else {
+                    return Ok(());
+                };
+                ("Replace cast with pattern variable", None, patch)
+            }
+            None => return Ok(()),
         };
-        let mut patch = refactor::Patch::default();
-        patch.edit(f, span.clone(), change)?;
         let Ok(edit) = patch.finish(self) else {
             return Ok(());
         };
         actions.push(json!({"title":title,"kind":"quickfix","diagnostics":[note],"isPreferred":true,"edit":edit}));
+        let Some(span) = span else { return Ok(()) };
+        if !finding.null_guard && note["code"] != "StringEquality" {
+            return Ok(());
+        }
         let Some(n) = t.tree.get().and_then(|tree| {
             tree.root_node()
                 .named_descendant_for_byte_range(span.start, span.end)
