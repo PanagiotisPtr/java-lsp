@@ -185,5 +185,27 @@
     [154, 19, 4, "PatternVariableCanBeUsed", "WARNING"],
     [172, 22, 6, "PatternVariableCanBeUsed", "WARNING"],
     [186, 19, 1, "PatternVariableCanBeUsed", "WARNING"]
+  ],
+  "Serialization": [
+    [6, 30, 16, "MissingSerialAnnotation", "WARNING"],
+    [7, 45, 22, "MissingSerialAnnotation", "WARNING"],
+    [11, 17, 11, "MissingSerialAnnotation", "WARNING"],
+    [14, 17, 10, "MissingSerialAnnotation", "WARNING"],
+    [17, 17, 16, "MissingSerialAnnotation", "WARNING"],
+    [20, 19, 12, "MissingSerialAnnotation", "WARNING"],
+    [21, 19, 11, "MissingSerialAnnotation", "WARNING"],
+    [24, 26, 16, "MissingSerialAnnotation", "WARNING"],
+    [25, 22, 11, "MissingSerialAnnotation", "WARNING"],
+    [39, 28, 11, "MissingSerialAnnotation", "WARNING"],
+    [42, 30, 11, "MissingSerialAnnotation", "WARNING"],
+    [53, 34, 16, "MissingSerialAnnotation", "WARNING"],
+    [58, 25, 12, "MissingSerialAnnotation", "WARNING"],
+    [59, 22, 11, "MissingSerialAnnotation", "WARNING"],
+    [68, 34, 16, "MissingSerialAnnotation", "WARNING"],
+    [72, 23, 11, "MissingSerialAnnotation", "WARNING"],
+    [75, 13, 16, "MissingSerialAnnotation", "WARNING"],
+    [76, 23, 11, "MissingSerialAnnotation", "WARNING"],
+    [84, 42, 16, "MissingSerialAnnotation", "WARNING"],
+    [87, 45, 16, "MissingSerialAnnotation", "WARNING"]
   ]
 }

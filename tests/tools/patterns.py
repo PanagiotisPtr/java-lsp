@@ -1,13 +1,12 @@
 """Compile and run each accepted instanceof rewrite, then all rewrites together."""
 import argparse
 import json
-import os
 import re
 from pathlib import Path
 import subprocess as sp
 import tempfile
 
-from idea import BASE, SAMPLE, inputs, preferred, write
+from idea import BASE, SAMPLE, compiled_edits, preferred, write
 from lsp import Lsp, apply_edits
 
 
@@ -49,39 +48,14 @@ def exercise(work, release):
 
 
 def projects(work, project):
-    source, jars, _ = inputs(argparse.Namespace(commons=project == "commons", spring_core=project == "spring-core",
-                                                annotations=None))
-    level = 21 if project == "commons" else 17
-    files = sorted(p.relative_to(source) for p in source.rglob("*.java"))
-    options = {"release": level, "trusted": False, "watchFiles": False, "classpath": list(map(str, jars))}
-    total = 0
-    with Lsp(source, options, {"textDocument": {"diagnostic": {}}}) as client:
-        client.ready()
-        for path in files:
-            src = source / path
-            code = src.read_text()
-            if "instanceof" in code:
-                client.open(src.as_uri(), code)
-                issues = [d for d in client.diagnostics(src.as_uri()) if d["code"] == "PatternVariableCanBeUsed"]
-                changes, count = preferred(client, src, issues)
-                assert count == len(issues), path
-                total += count
-                code = apply_edits(code, changes)
-                client.close(src.as_uri())
-            write(work / "changed" / path, code)
+    total, old, new = compiled_edits(work, project, "PatternVariableCanBeUsed")
     assert total == (30 if project == "commons" else 15), total
-
-    def build(root, out):
-        sp.run(["javac", "-g:none", "-proc:none", "--release", str(level), "-d", out, "-cp",
-                os.pathsep.join(map(str, jars)) or str(out), *[root / f for f in files]], check=True)
-        return {p.relative_to(out): p.read_bytes() for p in out.rglob("*.class")}
 
     def operands(path):
         # Branch offsets and the constant pool numbers can differ.
         listing = sp.check_output(["javap", "-c", "-s", "-p", path], text=True)
         return re.findall(r"^[ \t]+\d+:[ \t]+([a-z0-9_]+)[ \t]+[^/\n]+// (.*)", listing, re.M)
 
-    old, new = build(source, work / "before"), build(work / "changed", work / "after")
     assert old.keys() == new.keys()
     different = [p for p in old if old[p] != new[p]]
     count = 0

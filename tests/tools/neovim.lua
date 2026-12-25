@@ -260,6 +260,26 @@ class Casts {
   assert(content(cast) == casts)
   print("Pattern variable preview, cancellation, navigation and undo passed")
 
+  local profile = [[package demo;
+class Profile implements java.io.Serializable {
+    private static final long serialVersionUID = 1L;
+}]]
+  local serial = open("demo/Profile.java", "java", profile)
+  ready(serial)
+  for _, key in ipairs({ "q", "a" }) do
+    choose(serial, "serialVersionUID", "Annotate with @Serial")
+    includes(0, "+import java.io.Serial;")
+    includes(0, "+    @Serial")
+    press(key)
+    if key == "a" then
+      includes(serial, "import java.io.Serial;")
+      includes(serial, "\n    @Serial\n    private static final long")
+      vim.cmd("JavaLspUndo")
+    end
+    assert(content(serial) == profile)
+  end
+  print("Serialization annotation and import preview, cancellation, apply and undo passed")
+
   local declaration = "module jdbc.client {\n    // keep this comment\n}"
   local usage = "package jdbc;\nclass Pool { Connection connection; }"
   local descriptor = open("jdbc/module-info.java", "java", declaration)

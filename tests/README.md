@@ -126,7 +126,11 @@ python3 tests/tools/idea.py --commons
 python3 tests/tools/idea.py --commons --annotations 13.0
 python3 tests/tools/idea.py --commons --annotations 23.0.0
 python3 tests/tools/idea.py --spring-core
+python3 tests/tools/idea.py --commons --identical MissingSerialAnnotation
+python3 tests/tools/idea.py --spring-core --identical MissingSerialAnnotation
 ```
+
+The `--identical` checks isolate the serialization fixes and compare all class files built with `-g:none` before and after the edit. The sample also checks the stream identifiers and restores a serialized object.
 
 The scripts verify source digests, apply preferred edits in temporary copies, recheck changed buffers and compile the whole source set with annotation processing disabled. The original source files are untouched. The default comparison checks all expected differences. Add `--strict` to fail on any discrepancy. To verify the stored reference against an independent IDE run, add `--idea /path/to/idea` to any `idea.py` command.
 

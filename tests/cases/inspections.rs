@@ -1077,3 +1077,53 @@ class Person {
     }
     c.shutdown();
 }
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn serial_annotation_respects_release_scope_and_comments() {
+    let source = "package demo;\nclass Person implements java.io.Serializable {\n    private static final long serialVersionUID = 1L;\n}";
+    for release in [8, 11, 14, 17, 21] {
+        let mut c = Client::start(Value::Null, json!({"release":release}));
+        c.open(J, source);
+        c.ready();
+        let items = c.diag(J).to_vec();
+        if release < 14 {
+            assert!(items.is_empty(), "{release}: {items:?}");
+            c.shutdown();
+            continue;
+        }
+        let actions = |c: &mut Client, items: &[Value]| {
+            assert_eq!(items.len(), 1, "{release}: {items:?}");
+            assert_eq!(items[0]["code"], "MissingSerialAnnotation");
+            c.call(
+                "textDocument/codeAction",
+                json!({
+                    "textDocument":{"uri":J},"range":items[0]["range"],
+                    "context":{"only":["quickfix"],"diagnostics":items}
+                }),
+            )
+        };
+        let proposals = actions(&mut c, &items);
+        let doc = &proposals[0]["edit"]["documentChanges"][0];
+        assert_eq!(doc["textDocument"]["version"], 1, "{proposals}");
+        let changed = apply(source, &doc["edits"]);
+        assert!(changed.contains("import java.io.Serial;"), "{changed}");
+        assert!(
+            changed.contains("\n    @Serial\n    private static"),
+            "{changed}"
+        );
+        c.change(J, 2, json!([{"text":changed}]));
+        assert!(c.diag(J).is_empty());
+        let muted = source.replace(
+            "private",
+            "@SuppressWarnings(\"MissingSerialAnnotation\") private",
+        );
+        c.change(J, 3, json!([{"text":muted}]));
+        assert!(c.diag(J).is_empty());
+        let commented = source.replace("long ", "long OTHER = 0, /* keep */ ");
+        c.change(J, 4, json!([{"text":commented}]));
+        let issues = c.diag(J).to_vec();
+        assert_eq!(actions(&mut c, &issues), json!([]));
+        c.shutdown();
+    }
+}

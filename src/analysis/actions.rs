@@ -437,6 +437,12 @@ impl Search<'_> {
                 patch.edit(f, span.clone(), change)?;
                 (title, Some(span), patch)
             }
+            Some(inspections::Fix::Serial(token)) => {
+                let Some(patch) = inspections::serial::patch(self.w, f, token) else {
+                    return Ok(());
+                };
+                ("Annotate with @Serial", None, patch)
+            }
             Some(inspections::Fix::Pattern(pattern)) => {
                 let Some(patch) = pattern.patch(f) else {
                     return Ok(());

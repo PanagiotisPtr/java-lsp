@@ -8,6 +8,7 @@ mod control;
 mod paths;
 mod pattern;
 mod resources;
+pub(super) mod serial;
 mod standard;
 use super::*;
 use std::ops::Range;
@@ -16,6 +17,7 @@ use tree_sitter::Node;
 pub(super) enum Fix {
     Text(&'static str, Range<usize>, String),
     Pattern(pattern::Pattern),
+    Serial(usize),
 }
 pub(super) struct Finding {
     pub note: Value,
@@ -327,6 +329,7 @@ impl World {
             }
         }
         for m in &f.methods {
+            check.serial(m);
             if m.field() || m.origin != Origin::Declared {
                 continue;
             }
@@ -500,7 +503,8 @@ impl<'a> Inspect<'a> {
                 .and_then(|a| f.pair(a + 1).map(|stop| t.code(&(a + 2..stop))))
                 .is_some_and(matches)
         };
-        if f.enclosing(i)
+        if f.declared_method(i)
+            .or_else(|| f.enclosing(i))
             .is_some_and(|m| suppressed(m.span.start, m.token))
             || f.classes
                 .iter()

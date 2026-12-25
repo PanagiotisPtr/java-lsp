@@ -1,6 +1,9 @@
 {
   "sha256": "1884db7edc5a498bd5a9214c6f20df6b6e771ae57a3bcd22e9d5d4d43dfca0c3",
   "findings": {
+    "org/apache/commons/lang3/AnnotationUtils.java": [
+      [52, 34, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
     "org/apache/commons/lang3/ArrayUtils.java": [
       [1158, 35, 5, "ConstantValue", "WEAK WARNING"],
       [1184, 35, 5, "ConstantValue", "WEAK WARNING"],
@@ -20,16 +23,41 @@
       [741, 16, 2, "StringEquality", "WARNING"]
     ],
     "org/apache/commons/lang3/CharRange.java": [
+      [137, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [287, 24, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
     "org/apache/commons/lang3/CharSet.java": [
+      [42, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [246, 22, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
+    "org/apache/commons/lang3/DoubleRange.java": [
+      [31, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/IntegerRange.java": [
+      [31, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/LongRange.java": [
+      [31, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/NotImplementedException.java": [
+      [45, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/NumberRange.java": [
+      [33, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
     "org/apache/commons/lang3/ObjectUtils.java": [
+      [77, 34, 16, "MissingSerialAnnotation", "WARNING"],
+      [90, 23, 11, "MissingSerialAnnotation", "WARNING"],
       [1005, 19, 37, "SizeReplaceableByIsEmpty", "WARNING"]
     ],
     "org/apache/commons/lang3/RandomStringUtils.java": [
       [270, 32, 7, "ConstantValue", "WARNING"]
+    ],
+    "org/apache/commons/lang3/Range.java": [
+      [58, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/SerializationException.java": [
+      [34, 30, 16, "MissingSerialAnnotation", "WARNING"]
     ],
     "org/apache/commons/lang3/StringUtils.java": [
       [861, 17, 2, "StringEquality", "WARNING"],
@@ -45,20 +73,122 @@
     "org/apache/commons/lang3/Validate.java": [
       [914, 12, 19, "SizeReplaceableByIsEmpty", "WARNING"]
     ],
+    "org/apache/commons/lang3/builder/Diff.java": [
+      [43, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/builder/DiffBuilder.java": [
+      [168, 34, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
     "org/apache/commons/lang3/builder/HashCodeBuilder.java": [
       [895, 30, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
     "org/apache/commons/lang3/builder/IDKey.java": [
       [57, 20, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
+    "org/apache/commons/lang3/builder/MultilineRecursiveToStringStyle.java": [
+      [71, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/builder/RecursiveToStringStyle.java": [
+      [60, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/builder/StandardToStringStyle.java": [
+      [41, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/builder/ToStringStyle.java": [
+      [84, 34, 16, "MissingSerialAnnotation", "WARNING"],
+      [99, 23, 11, "MissingSerialAnnotation", "WARNING"],
+      [118, 34, 16, "MissingSerialAnnotation", "WARNING"],
+      [426, 23, 11, "MissingSerialAnnotation", "WARNING"],
+      [440, 34, 16, "MissingSerialAnnotation", "WARNING"],
+      [459, 23, 11, "MissingSerialAnnotation", "WARNING"],
+      [474, 34, 16, "MissingSerialAnnotation", "WARNING"],
+      [491, 23, 11, "MissingSerialAnnotation", "WARNING"],
+      [506, 34, 16, "MissingSerialAnnotation", "WARNING"],
+      [522, 23, 11, "MissingSerialAnnotation", "WARNING"],
+      [537, 34, 16, "MissingSerialAnnotation", "WARNING"],
+      [553, 23, 11, "MissingSerialAnnotation", "WARNING"],
+      [568, 34, 16, "MissingSerialAnnotation", "WARNING"],
+      [587, 23, 11, "MissingSerialAnnotation", "WARNING"],
+      [596, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/compare/ObjectToStringComparator.java": [
+      [42, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/concurrent/CircuitBreakingException.java": [
+      [29, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/concurrent/ConcurrentException.java": [
+      [36, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/concurrent/ConcurrentRuntimeException.java": [
+      [38, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
     "org/apache/commons/lang3/concurrent/ConstantInitializer.java": [
       [78, 37, 1, "PatternVariableCanBeUsed", "WARNING"]
     ],
+    "org/apache/commons/lang3/concurrent/UncheckedExecutionException.java": [
+      [30, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/concurrent/UncheckedTimeoutException.java": [
+      [30, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/event/EventListenerSupport.java": [
+      [137, 30, 16, "MissingSerialAnnotation", "WARNING"],
+      [323, 17, 10, "MissingSerialAnnotation", "WARNING"],
+      [350, 17, 11, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/exception/CloneFailedException.java": [
+      [27, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/exception/ContextedException.java": [
+      [89, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/exception/ContextedRuntimeException.java": [
+      [89, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
     "org/apache/commons/lang3/exception/DefaultExceptionContext.java": [
+      [45, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [111, 16, 19, "SizeReplaceableByIsEmpty", "WARNING"]
     ],
+    "org/apache/commons/lang3/exception/UncheckedException.java": [
+      [29, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/exception/UncheckedIllegalAccessException.java": [
+      [27, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/exception/UncheckedInterruptedException.java": [
+      [26, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/exception/UncheckedReflectiveOperationException.java": [
+      [26, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
     "org/apache/commons/lang3/math/Fraction.java": [
+      [42, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [630, 23, 5, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/apache/commons/lang3/mutable/MutableBoolean.java": [
+      [40, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/mutable/MutableByte.java": [
+      [37, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/mutable/MutableDouble.java": [
+      [35, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/mutable/MutableFloat.java": [
+      [35, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/mutable/MutableInt.java": [
+      [37, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/mutable/MutableLong.java": [
+      [37, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/mutable/MutableObject.java": [
+      [36, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/mutable/MutableShort.java": [
+      [37, 30, 16, "MissingSerialAnnotation", "WARNING"]
     ],
     "org/apache/commons/lang3/reflect/MethodUtils.java": [
       [356, 45, 35, "ConstantValue", "WARNING"]
@@ -82,10 +212,15 @@
       [1766, 40, 1, "PatternVariableCanBeUsed", "WARNING"],
       [1784, 35, 4, "PatternVariableCanBeUsed", "WARNING"]
     ],
+    "org/apache/commons/lang3/text/CompositeFormat.java": [
+      [40, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
     "org/apache/commons/lang3/text/ExtendedMessageFormat.java": [
+      [74, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [440, 51, 19, "SizeReplaceableByIsEmpty", "WARNING"]
     ],
     "org/apache/commons/lang3/text/StrBuilder.java": [
+      [268, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [2495, 25, 1, "PatternVariableCanBeUsed", "WARNING"],
       [2503, 29, 2, "PatternVariableCanBeUsed", "WARNING"]
     ],
@@ -93,25 +228,46 @@
       [129, 28, 4, "PatternVariableCanBeUsed", "WARNING"]
     ],
     "org/apache/commons/lang3/time/FastDateFormat.java": [
+      [81, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [427, 29, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
     "org/apache/commons/lang3/time/FastDateParser.java": [
-      [859, 29, 5, "PatternVariableCanBeUsed", "WARNING"]
+      [617, 30, 16, "MissingSerialAnnotation", "WARNING"],
+      [859, 29, 5, "PatternVariableCanBeUsed", "WARNING"],
+      [1079, 17, 10, "MissingSerialAnnotation", "WARNING"]
     ],
     "org/apache/commons/lang3/time/FastDatePrinter.java": [
       [434, 41, 5, "PatternVariableCanBeUsed", "WARNING"],
-      [1105, 30, 5, "PatternVariableCanBeUsed", "WARNING"]
+      [878, 30, 16, "MissingSerialAnnotation", "WARNING"],
+      [1105, 30, 5, "PatternVariableCanBeUsed", "WARNING"],
+      [1537, 17, 10, "MissingSerialAnnotation", "WARNING"]
     ],
     "org/apache/commons/lang3/time/GmtTimeZone.java": [
+      [35, 22, 16, "MissingSerialAnnotation", "WARNING"],
       [70, 26, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
+    "org/apache/commons/lang3/tuple/ImmutablePair.java": [
+      [56, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/tuple/ImmutableTriple.java": [
+      [56, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/tuple/MutablePair.java": [
+      [45, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/tuple/MutableTriple.java": [
+      [45, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
     "org/apache/commons/lang3/tuple/Pair.java": [
+      [46, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [180, 34, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
     "org/apache/commons/lang3/tuple/Triple.java": [
+      [43, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [142, 34, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
     "org/apache/commons/lang3/util/FluentBitSet.java": [
+      [33, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [204, 27, 5, "PatternVariableCanBeUsed", "WARNING"]
     ]
   },

@@ -41,11 +41,17 @@
       [1534, 15, 8, "DataFlowIssue", "WEAK WARNING"],
       [3331, 17, 29, "ConstantValue", "WARNING"]
     ],
+    "org/springframework/asm/ClassTooLargeException.java": [
+      [37, 28, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
     "org/springframework/asm/ConstantDynamic.java": [
       [153, 20, 15, "PatternVariableCanBeUsed", "WARNING"]
     ],
     "org/springframework/asm/Handle.java": [
       [163, 11, 6, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/springframework/asm/MethodTooLargeException.java": [
+      [37, 28, 16, "MissingSerialAnnotation", "WARNING"]
     ],
     "org/springframework/asm/MethodWriter.java": [
       [1729, 4, 21, "DataFlowIssue", "WARNING"]
@@ -100,14 +106,25 @@
     "org/springframework/cglib/proxy/Mixin.java": [
       [175, 26, 51, "DataFlowIssue", "WARNING"]
     ],
+    "org/springframework/core/NestedCheckedException.java": [
+      [37, 27, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/springframework/core/NestedRuntimeException.java": [
+      [37, 27, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
     "org/springframework/core/ReactiveAdapterRegistry.java": [
       [386, 8, 89, "DataFlowIssue", "WARNING"]
     ],
     "org/springframework/core/ResolvableType.java": [
-      [347, 39, 13, "ConstantValue", "WEAK WARNING"]
+      [347, 39, 13, "ConstantValue", "WEAK WARNING"],
+      [1068, 16, 11, "MissingSerialAnnotation", "WARNING"],
+      [1863, 9, 11, "MissingSerialAnnotation", "WARNING"]
     ],
     "org/springframework/core/SerializableTypeWrapper.java": [
-      [111, 40, 49, "ConstantValue", "WARNING"]
+      [111, 40, 49, "ConstantValue", "WARNING"],
+      [258, 15, 10, "MissingSerialAnnotation", "WARNING"],
+      [305, 15, 10, "MissingSerialAnnotation", "WARNING"],
+      [370, 15, 10, "MissingSerialAnnotation", "WARNING"]
     ],
     "org/springframework/core/annotation/AnnotatedMethod.java": [
       [270, 2, 8, "NullableProblems", "WARNING"]
@@ -144,20 +161,31 @@
     "org/springframework/util/CommonsLogWriter.java": [
       [47, 20, 24, "SizeReplaceableByIsEmpty", "WARNING"]
     ],
+    "org/springframework/util/ConcurrencyThrottleSupport.java": [
+      [175, 14, 10, "MissingSerialAnnotation", "WARNING"]
+    ],
     "org/springframework/util/ConcurrentLruCache.java": [
       [226, 1, 9, "NullableProblems", "WARNING"]
     ],
     "org/springframework/util/FileSystemUtils.java": [
       [95, 67, 3, "NullableProblems", "WARNING"]
     ],
+    "org/springframework/util/LinkedMultiValueMap.java": [
+      [41, 27, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
     "org/springframework/util/MimeType.java": [
-      [302, 27, 35, "ConstantValue", "WARNING"]
+      [56, 27, 16, "MissingSerialAnnotation", "WARNING"],
+      [302, 27, 35, "ConstantValue", "WARNING"],
+      [670, 14, 10, "MissingSerialAnnotation", "WARNING"]
     ],
     "org/springframework/util/MimeTypeUtils.java": [
       [258, 7, 22, "SizeReplaceableByIsEmpty", "WARNING"]
     ],
     "org/springframework/util/UnmodifiableMultiValueMap.java": [
-      [106, 46, 3, "SuspiciousMethodCalls", "WARNING"]
+      [48, 27, 16, "MissingSerialAnnotation", "WARNING"],
+      [106, 46, 3, "SuspiciousMethodCalls", "WARNING"],
+      [271, 28, 16, "MissingSerialAnnotation", "WARNING"],
+      [520, 28, 16, "MissingSerialAnnotation", "WARNING"]
     ]
   },
   "missing": {

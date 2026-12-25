@@ -14,6 +14,18 @@ public final class Run {
     }
 
     public static void main(String[] args) throws Exception {
+        var serialized = new java.io.ByteArrayOutputStream();
+        try (var writer = new java.io.ObjectOutputStream(serialized)) {
+            writer.writeObject(new Serialization("unsaved 🎟"));
+        }
+        try (var reader = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(serialized.toByteArray()))) {
+            assert ((Serialization) reader.readObject()).value().equals("unsaved 🎟");
+        }
+        assert java.io.ObjectStreamClass.lookup(Serialization.class).getSerialVersionUID() == 1;
+        assert java.io.ObjectStreamClass.lookup(Serialization.Kind.class).getSerialVersionUID() == 4;
+        assert java.io.ObjectStreamClass.lookup(Serialization.Data.class).getSerialVersionUID() == 5;
+        assert java.io.ObjectStreamClass.lookup(Serialization.Compound.class).getSerialVersionUID() == 1;
+
         Bounds bounds=new Bounds();
         for (int n : new int[]{Integer.MIN_VALUE, -1, 0, 10, 11, 247, 248, 255, 256, 65537, Integer.MAX_VALUE}) {
             assert bounds.bound(n) == n && bounds.floor(n) == n;

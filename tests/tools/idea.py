@@ -126,7 +126,10 @@ def preferred(server, path, diagnostics):
         for action in actions:
             if warning in action.get("diagnostics", []) and action.get("isPreferred"):
                 count += 1
-                edits.extend(action["edit"]["changes"][path.as_uri()])
+                # Multiple @Serial fixes can propose the same import.
+                for edit in action["edit"]["changes"][path.as_uri()]:
+                    if edit not in edits:
+                        edits.append(edit)
     return edits, count
 
 
@@ -136,7 +139,7 @@ def fixes(server, path, source, diagnostics):
     server.change(path.as_uri(), code, 2)
     remaining = server.diagnostics(path.as_uri())
     expected = {"Bounds": (3, 3), "Checks": (8, 4), "Flow": (15, 4), "Guards": (16, 3), "Leaks": (8, 2), "Calls": (40, 50),
-                "Patterns": (18, 0)}
+                "Patterns": (18, 0), "Serialization": (17, 0)}
     assert (count, len(remaining)) == expected[path.stem], (path, edits, remaining)
     assert all(d["severity"] != 1 for d in remaining), remaining
     return code, count
@@ -198,6 +201,40 @@ def compare(source, classpath, expected_edits):
     return findings
 
 
+def compiled_edits(work, project, inspection):
+    source, jars, reference = inputs(argparse.Namespace(commons=project == "commons", spring_core=project == "spring-core",
+                                                annotations=None))
+    level = 21 if project == "commons" else 17
+    files = sorted(p.relative_to(source) for p in source.rglob("*.java"))
+    options = {"release": level, "trusted": False, "watchFiles": False, "classpath": list(map(str, jars))}
+    total = 0
+    with Lsp(source, options, {"textDocument": {"diagnostic": {}}}) as client:
+        client.ready()
+        for path in files:
+            src = source / path
+            code = src.read_text()
+            expected = [r[0] for r in reference["findings"].get(path.as_posix(), []) if r[3] == inspection]
+            if expected:
+                client.open(src.as_uri(), code)
+                issues = [d for d in client.diagnostics(src.as_uri()) if d["code"] == inspection]
+                assert sorted(d["range"]["start"]["line"] + 1 for d in issues) == sorted(expected), path
+                changes, count = preferred(client, src, issues)
+                assert count == len(issues), path
+                total += count
+                code = apply_edits(code, changes)
+                client.close(src.as_uri())
+            write(work / "changed" / path, code)
+    assert total, inspection
+
+    def build(root, out):
+        sp.run(["javac", "-g:none", "-proc:none", "--release", str(level), "-d", out, "-cp",
+                os.pathsep.join(map(str, jars)) or str(out), *[root / f for f in files]], check=True)
+        return {p.relative_to(out): p.read_bytes() for p in out.rglob("*.class")}
+
+    old, new = build(source, work / "before"), build(work / "changed", work / "after")
+    return total, old, new
+
+
 def findings(data):
     return {(name, *r) for name, rows in data.items() for r in rows}
 
@@ -212,6 +249,9 @@ def verify(cases, expected, sample, strict):
                     for row, col, width in rows}
         delta = (leaks([(27, 21, 5), (47, 30, 14)]),
                  leaks([(61, 23, 14), (73, 31, 14), (78, 31, 14), (90, 36, 14), (108, 27, 7)]))
+        # javac -Xlint:serial rejects these as effective callbacks.
+        for row, col, width in ((39, 28, 11), (42, 30, 11), (76, 23, 11)):
+            delta[0].add(("Serialization", row, col, width, "MissingSerialAnnotation", "WARNING"))
         # sample.Run reproduces the NPE after modify() writes the field.
         delta[1].add(("Guards", 87, 21, 6, "DataFlowIssue", "WARNING"))
     if strict:
@@ -233,7 +273,16 @@ if __name__ == "__main__":
     cli.add_argument("--annotations", nargs="?", const="13.0", choices=["13.0", "23.0.0"],
                      help="include JetBrains annotations with --commons")
     cli.add_argument("--strict", action="store_true", help="fail on any difference from IntelliJ")
+    cli.add_argument("--identical", choices=sorted(INSPECTIONS), help="compile a single inspection's production fixes and compare class bytes")
     args = cli.parse_args()
+    if args.identical:
+        if not (args.commons or args.spring_core) or args.annotations or args.idea:
+            cli.error("--identical requires a production project without --idea or --annotations")
+        with tempfile.TemporaryDirectory() as tmp:
+            total, old, new = compiled_edits(Path(tmp), "commons" if args.commons else "spring-core", args.identical)
+            assert old == new, [p for p in old.keys() | new.keys() if old.get(p) != new.get(p)]
+            print(f"{total} fixes, {len(old)} identical class files")
+        raise SystemExit
     if args.annotations and not args.commons:
         cli.error("--annotations requires --commons")
     source, cp, expected = inputs(args)
@@ -243,5 +292,5 @@ if __name__ == "__main__":
         if args.idea:
             cases = inspect(args.idea.resolve(), (args.work or Path(tmp)).resolve(), source, cp)
         else:
-            cases = compare(source, cp, 41 if args.spring_core else 73 if args.annotations else 46)
+            cases = compare(source, cp, 57 if args.spring_core else 147 if args.annotations else 120)
     verify(cases, expected, source == SAMPLE, args.strict or bool(args.idea))

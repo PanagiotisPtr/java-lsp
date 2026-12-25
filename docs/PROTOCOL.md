@@ -36,6 +36,8 @@ Request `textDocument/codeAction` with `context.only` set to `["source.addMissin
 
 In named Java modules, a focused `quickfix` can add a missing `requires` to the caller’s `module-info.java`. An unqualified reference may need an import in the caller too. The server checks both documents in the proposed workspace and offers separate choices for ambiguous names. This action never changes the provider’s exports or the build.
 
+On Java 14 or later `MissingSerialAnnotation` offers `Annotate with @Serial` on recognized [serialization fields and methods](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/Serial.html). The edit adds an import when needed and qualifies the annotation when the simple name is in use. On a shared field declaration it isolates the serialization field, preserving the initializer order.
+
 On Java 16 or later `PatternVariableCanBeUsed` highlights a local initialized by a cast when a preceding `instanceof` establishes its type. Request a quick fix at the highlighted identifier. It reuses an existing pattern binding when safe, chooses a new name to avoid hiding fields and keeps explicit `final` modifiers on new bindings.
 
 Use `refactor.rewrite` on a Java lambda or method reference. For example, `row -> row.size()` can become `Row::size`. The reverse action chooses fresh parameter names and preserves varargs and constructor calls. A bound receiver such as `next()::read` may need a temporary and an immediate null check. The server verifies the functional interface and referenced descriptors in a temporary snapshot and skips changes it cannot verify.
