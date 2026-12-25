@@ -38,6 +38,22 @@ public final class EditorProbe implements ApplicationStarter {
             dumb.waitForSmartMode();
             var app = ApplicationManager.getApplication();
             var lines = new ArrayList<String>();
+            Path inputs = root.resolve("module-checks.txt");
+            if (Files.exists(inputs)) {
+                for (String path : Files.readAllLines(inputs)) {
+                    PsiJavaFile file = javaFile(project, root.resolve(path));
+                    dumb.runReadActionInSmartMode(() -> {
+                        for (PsiField field : file.getClasses()[0].getFields()) {
+                            var ref = field.getTypeElement().getInnermostComponentReferenceElement();
+                            PsiElement target = ref.resolve();
+                            String name = target instanceof PsiClass c ? c.getQualifiedName() : "-";
+                            lines.add(path + "\t" + ref.getText() + "\t" + name);
+                        }
+                    });
+                }
+                Files.write(Path.of(args.get(2)), lines);
+                System.exit(0);
+            }
             var sample = root.resolve("src/sample");
             PsiJavaFile file = javaFile(project, sample.resolve("Completion.java"));
             PsiJavaFile checks = javaFile(project, sample.resolve("Checks.java"));

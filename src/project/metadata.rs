@@ -1,5 +1,6 @@
 //! One path policy for local project descriptions, library entries and source attachments.
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -69,4 +70,54 @@ impl Access<'_> {
         }
         Some(path)
     }
+    pub(super) fn jars(
+        &self,
+        root: &Path,
+        dirs: BTreeMap<PathBuf, bool>,
+        watch: &mut BTreeSet<PathBuf>,
+    ) -> Option<Vec<PathBuf>> {
+        let mut files = Vec::new();
+        let mut visited = BTreeSet::new();
+        let mut left = 150_000usize;
+        let mut pending: Vec<_> = dirs
+            .into_iter()
+            .map(|(dir, recurse)| (dir, recurse, 0))
+            .collect();
+        while let Some((dir, recurse, depth)) = pending.pop() {
+            if !visited.insert((dir.clone(), recurse)) {
+                continue;
+            }
+            if depth == 0 && !dir.starts_with(root) {
+                watch.insert(dir.clone());
+            }
+            let Ok(entries) = dir.read_dir() else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                left = left.checked_sub(1)?;
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                let path = entry.path();
+                if !self.permitted(root, &path) {
+                    continue;
+                }
+                if kind.is_dir()
+                    && recurse
+                    && depth < 40
+                    && !matches!(entry.file_name().to_str(), Some(".git" | "node_modules"))
+                {
+                    pending.push((path, true, depth + 1));
+                } else if kind.is_file() && path.extension().is_some_and(|e| e == "jar") {
+                    files.push(path);
+                }
+            }
+        }
+        Some(files)
+    }
+}
+pub(super) fn managed(root: &Path, real: &Path) -> bool {
+    real.ancestors()
+        .take_while(|p| p.starts_with(root))
+        .any(|p| crate::import::detect(p).is_some())
 }

@@ -63,6 +63,8 @@ For an installed executable on `PATH`, point the runtime path at the extracted `
 | Maven | Reads the effective project model and dependency trees. Resolves external JARs and connects reactor modules through source dependencies. When Maven identifies missing artifacts, the server retries just the affected classpaths with those entries omitted. |
 | sbt | Queries build targets, Java compiler options and classpaths over BSP using an existing descriptor or `sbt -bsp`. Falls back to exported compile and test classpaths. |
 
+For [IntelliJ projects](https://www.jetbrains.com/help/idea/creating-and-managing-modules.html) without a build, the server reads `.idea/modules.xml`, `.iml` files and project libraries. It keeps main and test code separate and follows exported module dependencies. An IDE installation is optional.
+
 A folder with [VS Code Java settings](https://code.visualstudio.com/docs/java/java-project#_manage-dependencies-for-unmanaged-folder) can open directly in other clients. The server reads `.vscode/settings.json` for library patterns, exclusions, source attachments, source and output directories and the default Java release. A build model or explicit server classpath takes precedence.
 
 Eclipse projects can attach source JARs, ZIPs or unpacked source directories. Trusted projects can use absolute paths, linked resources and the `M2_REPO`, `GRADLE_USER_HOME` and `IVY_HOME` classpath variables.

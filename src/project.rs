@@ -1,5 +1,6 @@
 //! Local discovery is read-only. Never execute commands from workspace files here.
 mod eclipse;
+mod idea;
 mod jdk;
 mod metadata;
 mod vscode;
@@ -30,9 +31,11 @@ pub struct Project {
     paths: Vec<PathBuf>,
     bytes: u64,
     attached: BTreeSet<PathBuf>,
+    catalogs: BTreeSet<PathBuf>,
 }
 #[derive(Default)]
 pub struct LocalClasspath {
+    pub module: Option<Module>,
     pub entries: Vec<PathBuf>,
     pub sources: BTreeMap<PathBuf, PathBuf>,
     pub test_entries: BTreeSet<PathBuf>,
@@ -41,10 +44,18 @@ pub struct LocalClasspath {
     pub excluded: Vec<PathBuf>,
     pub watch: BTreeSet<PathBuf>,
     pub runtime: Option<u8>,
+    pub preview: bool,
     pub jdk: Option<PathBuf>,
     pub declared: bool,
     pub needs_trust: bool,
     pub blocked: Vec<(bool, String)>,
+}
+
+pub struct Module {
+    pub project: PathBuf,
+    pub name: String,
+    pub main: Vec<String>,
+    pub tests: Vec<String>,
 }
 
 fn binary_jar(path: &Path) -> bool {
@@ -124,6 +135,7 @@ impl Project {
         let mut p = Self::default();
         let dirs: std::collections::BTreeSet<_> = targets
             .iter()
+            .filter(|t| t.build.is_some())
             .flat_map(|t| t.set.roots.iter().chain(&t.set.generated))
             .filter(|p| {
                 p.is_dir()
@@ -172,10 +184,20 @@ impl Project {
             self.incomplete = true;
             return;
         }
-        let mut local = LocalClasspath::default();
-        eclipse::load(root, dir, &mut local, access);
-        eclipse::load(root, &dir.join(".jdtls"), &mut local, access);
-        vscode::load(root, dir, &mut local, access);
+        let paths = entries(dir);
+        if !access.explicit
+            && paths
+                .iter()
+                .any(|p| p.ends_with(".idea") || p.extension().is_some_and(|e| e == "iml"))
+        {
+            idea::load(self, root, dir, &paths, access);
+        }
+        let mut local = self.classpaths.remove(dir).unwrap_or_default();
+        if local.module.is_none() {
+            eclipse::load(root, dir, &mut local, access);
+            eclipse::load(root, &dir.join(".jdtls"), &mut local, access);
+            vscode::load(root, dir, &mut local, access);
+        }
         // Unpacked source attachments are dependencies, not editable project files.
         if !local.sources.is_empty()
             && let Ok(real) = dir.canonicalize()
@@ -196,7 +218,7 @@ impl Project {
         {
             self.classpaths.insert(dir.to_owned(), local);
         }
-        for path in entries(dir) {
+        for path in paths {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };

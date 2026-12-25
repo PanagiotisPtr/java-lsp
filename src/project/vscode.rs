@@ -30,12 +30,7 @@ pub(super) fn load(root: &Path, base: &Path, cp: &mut LocalClasspath, access: Ac
     let Ok(real) = base.canonicalize() else {
         return;
     };
-    if real
-        .ancestors()
-        .take_while(|p| p.starts_with(root))
-        .any(|p| crate::import::detect(p).is_some())
-        || json_strip_comments::strip(&mut text).is_err()
-    {
+    if super::metadata::managed(root, &real) || json_strip_comments::strip(&mut text).is_err() {
         return;
     }
     let Ok(data) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else {
@@ -179,42 +174,7 @@ fn libraries<'a>(
         }
     }
     let globs = globs.build().ok()?;
-    let mut visited = BTreeSet::new();
-    let mut left = 150_000usize;
-    let mut pending: Vec<_> = dirs
-        .into_iter()
-        .map(|(dir, recurse)| (dir, recurse, 0))
-        .collect();
-    while let Some((dir, recurse, depth)) = pending.pop() {
-        if !visited.insert((dir.clone(), recurse)) {
-            continue;
-        }
-        if depth == 0 && !dir.starts_with(root) {
-            cp.watch.insert(dir.clone());
-        }
-        let Ok(entries) = dir.read_dir() else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            left = left.checked_sub(1)?;
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            let path = entry.path();
-            if !access.permitted(root, &path) {
-                continue;
-            }
-            if kind.is_dir()
-                && recurse
-                && depth < 40
-                && !matches!(entry.file_name().to_str(), Some(".git" | "node_modules"))
-            {
-                pending.push((path, true, depth + 1));
-            } else if kind.is_file() && path.extension().is_some_and(|e| e == "jar") {
-                files.push(path);
-            }
-        }
-    }
+    files.extend(access.jars(root, dirs, &mut cp.watch)?);
     let sources: BTreeSet<_> = cp.sources.values().collect();
     let mut selected = Vec::new();
     let mut matches = Vec::new();

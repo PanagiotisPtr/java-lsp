@@ -18,13 +18,16 @@ EXPECTED = sorted(line for name in ("expected.tsv", "repairs.tsv", "templates.ts
                   for line in (EDITOR/name).read_text().splitlines())
 
 
-def run_ide(idea, work):
+def run_ide(idea, work, modules=None):
     data = json.loads((idea / "product-info.json").read_text())
     assert data["buildNumber"] == BUILD and data["productCode"] == "IC"
     jdk = Path(os.environ["JAVA_HOME"]).resolve()
     root = setup(work, jdk)
-    for name in ("Completion.java", "Repairs.java", "Templates.java", "Functions.java"):
-        shutil.copy(EDITOR / name, root / "src/sample")
+    if modules:
+        modules(root)
+    else:
+        for name in ("Completion.java", "Repairs.java", "Templates.java", "Functions.java"):
+            shutil.copy(EDITOR / name, root / "src/sample")
     output = work / "classes"
     output.mkdir()
     jars = ["lib", "lib/modules", "plugins/java/lib", "plugins/java/lib/modules"]
@@ -46,8 +49,9 @@ def run_ide(idea, work):
     plugins = (work / "log/idea.log").read_text().rsplit("Loaded bundled plugins: ", 1)[1].splitlines()[0]
     plugins = plugins.replace("), ", ")\n").splitlines()
     assert sorted(plugins) == sorted((EDITOR / "plugins.txt").read_text().splitlines()), "Bundled plugins changed"
-    assert observations == EXPECTED, {"missing": sorted(set(EXPECTED)-set(observations)),
-                                      "extra": sorted(set(observations)-set(EXPECTED))}
+    expected = sorted((EDITOR / "modules.tsv").read_text().splitlines()) if modules else EXPECTED
+    assert observations == expected, {"missing": sorted(set(expected)-set(observations)),
+                                      "extra": sorted(set(observations)-set(expected))}
     print(f"Confirmed {len(observations)} observations with {len(plugins)} bundled plugins")
 
 

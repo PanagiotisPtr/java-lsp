@@ -223,6 +223,14 @@ class Uses {
     cp.write_text('<classpath><classpathentry kind="lib" path="lib/values.jar" sourcepath="linked-archive.zip"/></classpath>')
     paths = session(root, doc, cases, "Explicit local attachment", trusted=False, offline=True)
     assert all(p.read_text() == source for p in paths)
+    cp.unlink()
+    settings = doc.parent / ".vscode/settings.json"
+    settings.parent.mkdir()
+    settings.write_text(json.dumps({"java.project.referencedLibraries": {"include": ["lib/**/*.jar"],
+                              "sources": {"lib/values.jar": "linked-archive.zip"}}}))
+    paths = session(root, doc, cases, "VS Code Java source attachment", trusted=False, offline=True)
+    assert all(p.read_text() == source for p in paths)
+    settings.unlink()
     external = root / "external sources/demo/Values.java"
     external.parent.mkdir(parents=True)
     external.write_text(source)
@@ -239,6 +247,30 @@ class Uses {
         jar.writestr("demo/Values.java", source)
     paths = session(root, doc, cases, "Source embedded in binary JAR", trusted=False, offline=True)
     assert all(p.read_text() == source for p in paths)
+
+
+def module_navigation(root, doc, lib):
+    # No build, lib/ directory, adjacent sources or previously warmed caches.
+    project = doc.parent
+    lib.rename(project / "bundle")
+    (project / "app/code").mkdir(parents=True)
+    doc = doc.rename(project / "app/code/Job.java")
+    (project / ".idea").mkdir()
+    (project / ".idea/modules.xml").write_text("""<project version="4">
+      <component name="ProjectModuleManager"><modules>
+        <module filepath="$PROJECT_DIR$/app/app.iml"/>
+      </modules></component></project>""")
+    (project / "app/app.iml").write_text("""<module type="JAVA_MODULE" version="4">
+      <component name="NewModuleRootManager">
+        <content url="file://$MODULE_DIR$"><sourceFolder url="file://$MODULE_DIR$/code"/></content>
+        <orderEntry type="module-library"><library>
+          <CLASSES><root url="file://$MODULE_DIR$/../bundle"/></CLASSES>
+          <jarDirectory url="file://$MODULE_DIR$/../bundle" recursive="false"/>
+        </library></orderEntry>
+      </component></module>""")
+    profile = root / "idea"
+    profile.mkdir()
+    replay(profile, doc, JAVA_CASES + KOTLIN_CASES + spark_cases(True))
 
 
 def recover(root, doc, lib):
@@ -310,6 +342,7 @@ def main():
         restricted(root, doc)
         replay(root, doc, DOC_CASES + JAVA_CASES + KOTLIN_CASES + spark_cases(True))
         recover(root, doc, lib)
+        module_navigation(root, doc, lib)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         doc = root / "local project/Uses.java"

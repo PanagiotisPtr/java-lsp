@@ -216,7 +216,9 @@ impl Folder {
         self.targets
             .iter()
             .flat_map(|t| t.roots.iter().map(move |r| (r, t)))
-            .filter(|(r, _)| uri.starts_with(r.as_str()))
+            .filter(|(r, t)| {
+                uri.starts_with(r.as_str()) && (t.build.is_some() || self.local(uri).contains(uri))
+            })
             .max_by_key(|(r, _)| r.len())
             .map(|(_, t)| t)
     }
@@ -266,7 +268,7 @@ impl Snapshot {
             } else {
                 vec![]
             };
-            let (primary, locals) = local::index(root, &project, &mut view.count);
+            let (primary, locals, targets) = local::index(root, &project, &mut view.count);
             view.files.extend(project.files);
             let mut folder = Folder {
                 root: root.clone(),
@@ -278,7 +280,7 @@ impl Snapshot {
                 external: root.classpath.is_empty()
                     && project.classpaths.values().any(|c| c.needs_trust),
                 builds: plans.iter().map(|p| p.root.clone()).collect(),
-                targets: vec![],
+                targets,
                 stale: BTreeSet::new(),
                 incomplete: project.incomplete,
             };
@@ -378,11 +380,27 @@ pub fn share_workspace(folders: &[Folder], a: &str, b: &str) -> bool {
     }
 }
 
+pub fn editor_file(path: &Path) -> bool {
+    path.ends_with(".vscode/settings.json")
+        || path.extension().is_some_and(|e| e == "iml")
+        || path.ends_with(".idea/modules.xml")
+        || path.ends_with(".idea/misc.xml")
+        || path
+            .parent()
+            .is_some_and(|p| p.ends_with(".idea/libraries"))
+            && path.extension().is_some_and(|e| e == "xml")
+}
 pub fn watch(path: &Path) -> bool {
     if path
         .iter()
-        .any(|s| s == ".git" || s == "node_modules" || s == ".gradle" || s == ".idea")
+        .any(|s| s == ".git" || s == "node_modules" || s == ".gradle")
     {
+        return false;
+    }
+    if editor_file(path) {
+        return true;
+    }
+    if path.iter().any(|s| s == ".idea") {
         return false;
     }
     import::input(path)

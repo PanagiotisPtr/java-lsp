@@ -56,7 +56,12 @@ impl Local {
     }
 }
 
-pub(super) fn index(root: &Root, project: &Project, count: &mut usize) -> (Local, Vec<Local>) {
+pub(super) fn index(
+    root: &Root,
+    project: &Project,
+    count: &mut usize,
+) -> (Local, Vec<Local>, Vec<Target>) {
+    let mut targets = Vec::new();
     let primary = project.primary(&root.path);
     let default = LocalClasspath::default();
     let mut platforms = BTreeMap::new();
@@ -121,6 +126,54 @@ pub(super) fn index(root: &Root, project: &Project, count: &mut usize) -> (Local
                 ctx.test_roots.push(format!("{}src/test/", ctx.uri));
             }
         }
+        if let Some(module) = &local.module {
+            for (tests, scope, deps) in
+                [(false, "main", &module.main), (true, "test", &module.tests)]
+            {
+                let roots: Vec<_> = local
+                    .source_roots
+                    .iter()
+                    .filter(|r| local.test_roots.contains(r) == tests)
+                    .cloned()
+                    .collect();
+                if roots.is_empty() {
+                    continue;
+                }
+                let libraries = if tests {
+                    ctx.test.as_ref().unwrap_or(&ctx.main)
+                } else {
+                    &ctx.main
+                };
+                let unresolved = local
+                    .blocked
+                    .iter()
+                    .filter(|(test, _)| tests || !*test)
+                    .map(|(_, n)| n.clone())
+                    .chain(libraries.missing_names().map(str::to_owned))
+                    .collect::<Vec<_>>();
+                let incomplete = libraries.home.is_none() || !unresolved.is_empty();
+                targets.push(Target {
+                    build: None,
+                    root: module.project.clone(),
+                    roots: uris(&roots),
+                    set: import::SourceSet {
+                        id: format!("{}#{scope}", module.name),
+                        dir: dir.to_owned(),
+                        scope: scope.into(),
+                        roots,
+                        unresolved,
+                        deps: deps.clone(),
+                        jdk: libraries.home.clone(),
+                        release: Some(libraries.release),
+                        preview: local.preview && local.runtime == Some(libraries.release),
+                        kotlin_module: Some(module.name.clone()),
+                        ..Default::default()
+                    },
+                    libraries: libraries.clone(),
+                    incomplete,
+                });
+            }
+        }
         ctx
     };
     let default = load(primary);
@@ -132,5 +185,5 @@ pub(super) fn index(root: &Root, project: &Project, count: &mut usize) -> (Local
         .filter(|dir| root.classpath.is_empty() && *dir != primary)
         .map(|dir| load(dir))
         .collect();
-    (default, locals)
+    (default, locals, targets)
 }

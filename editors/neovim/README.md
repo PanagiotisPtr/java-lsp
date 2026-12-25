@@ -10,7 +10,7 @@ require("java_lsp").setup({ executable = root .. "/target/release/java-lsp" })
 
 With a plugin manager that already loads this subdirectory and an installed binary, the configuration is `require("java_lsp").setup()`. The adapter uses Neovim's built-in LSP client. It adds buffer commands and leaves your global mappings alone.
 
-- Open Java, Kotlin or Scala files normally. Buffers with the same project root share a process and send changes immediately. You can override `root_dir` with an absolute path or a function receiving the buffer number. This is useful for unconventional layouts.
+- Open Java, Kotlin or Scala files normally. Buffers with the same project root share a process and send changes immediately. Root discovery also recognizes `.idea/modules.xml`, a matching standalone `.iml` file and `.vscode/settings.json`. You can override `root_dir` with an absolute path or a function receiving the buffer number. This is useful for unconventional layouts.
 - Choose local analysis when opening untrusted code. `:JavaLspTrust` allows imports and downloads for the current root. `:JavaLspOffline on`, `:JavaLspOffline off` and `:JavaLspReload` request a new import. A build script can still make its own network requests.
 - Use `:JavaLspStatus` for current status. `require("java_lsp").status()` returns a status line string for the current buffer. Standard `LspProgress` events are also available.
 - Run `:JavaLspExplain` to see which target and library provide the symbol at the cursor. For a class that does not resolve, try `:JavaLspExplain org.apache.spark.SparkConf`. The window shows any unresolved dependencies, conflicting source locations and other copies of the class on the classpath.

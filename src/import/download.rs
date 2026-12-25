@@ -32,15 +32,18 @@ pub fn fetch(target: Option<&Target>, archive: &Path) -> Result<()> {
     let Some(target) = target else {
         return central::fetch(archive);
     };
+    let Some(kind) = target.build else {
+        return central::fetch(archive);
+    };
     if !target.set.classpath.iter().any(|p| p == archive) {
         return Err("Outside selected classpath".into());
     }
     let root = &target.root;
     let Some(id) = Artifact::managed(&target.libraries, archive) else {
-        if target.build == Build::Sbt {
+        if kind == Build::Sbt {
             return crate::bsp::sources(root, &target.set.id);
         }
-        return if target.build == Build::Gradle {
+        return if kind == Build::Gradle {
             central::fetch(archive)
         } else {
             Err("Unknown Maven coordinate".into())
@@ -48,7 +51,7 @@ pub fn fetch(target: Option<&Target>, archive: &Path) -> Result<()> {
     };
     let classifier = id.classifier(archive);
     let id = id.id();
-    match target.build {
+    match kind {
         Build::Maven => run(Build::Maven
             .tool(root, false)
             .arg("-f")

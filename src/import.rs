@@ -81,7 +81,8 @@ pub type Model = Vec<SourceSet>;
 
 #[derive(Clone)]
 pub struct Target {
-    pub build: Build,
+    // Local editor modules share analysis targets without a build command.
+    pub build: Option<Build>,
     pub root: PathBuf,
     pub set: SourceSet,
     pub roots: Vec<String>,
@@ -227,7 +228,7 @@ fn targets(root: &Path, kind: Build, mut sets: Model, trusted: bool) -> Result<V
             })
             .collect();
         targets.push(Target {
-            build: kind,
+            build: Some(kind),
             root: root.into(),
             set,
             roots,

@@ -17,11 +17,14 @@ impl Folder {
             if module.starts_with(&root.path) {
                 continue;
             }
+            let Some(kind) = t.build else {
+                continue;
+            };
             let build = t.set.build_root.as_ref().unwrap_or(module);
             let permitted = root.trust == Some(true)
                 && module.parent().is_some()
-                && (module.starts_with(build) && import::detect(build) == Some(t.build)
-                    || import::detect(module) == Some(t.build))
+                && (module.starts_with(build) && import::detect(build) == Some(kind)
+                    || import::detect(module) == Some(kind))
                 && !root.peers.iter().any(|peer| module.starts_with(peer));
             if !permitted {
                 blocked.insert(t.set.id.clone());

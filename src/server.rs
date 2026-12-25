@@ -284,6 +284,9 @@ impl Server<'_> {
         if self.dynamic {
             let watchers = json!([
               {"globPattern":"**/.vscode/settings.json"},
+              {"globPattern":"**/*.iml"},
+              {"globPattern":"**/.idea/{modules,misc}.xml"},
+              {"globPattern":"**/.idea/libraries/*.xml"},
               {"globPattern":"**/*.{java,kt,scala,jar,sbt,groovy,gradle,gradle.kts,lockfile,toml}"},
               {"globPattern":"**/{pom.xml,settings.xml,gradle.properties,gradle-wrapper.properties,maven-wrapper.properties,build.properties,maven.config,jvm.config,extensions.xml,gradlew,mvnw,verification-metadata.xml,.classpath,.project,.java-version,.sdkmanrc,.tool-versions,sbt.json}"}
             ]);
@@ -684,7 +687,9 @@ impl Server<'_> {
     }
     fn document(&mut self, method: &str, p: &Value, uri: &str) -> Result<()> {
         if method == "textDocument/didSave" {
-            if file_path(uri).is_some_and(|p| crate::import::input(&p)) {
+            if file_path(uri)
+                .is_some_and(|p| crate::import::input(&p) || workspace::editor_file(&p))
+            {
                 self.schedule(false)
             }
             return Ok(());

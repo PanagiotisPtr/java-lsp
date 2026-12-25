@@ -24,7 +24,7 @@ fn expand(base: &Path, location: &str) -> Option<PathBuf> {
     };
     Some(dir.join(tail))
 }
-fn variable(key: &str) -> Option<PathBuf> {
+pub(super) fn variable(key: &str) -> Option<PathBuf> {
     let env = |name| {
         std::env::var_os(name)
             .map(PathBuf::from)
