@@ -1,6 +1,6 @@
 use super::*;
 
-fn default_value(ty: &str) -> &'static str {
+pub(super) fn default_value(ty: &str) -> &'static str {
     match ty {
         "boolean" => "false",
         "char" => r"'\0'",
@@ -112,6 +112,61 @@ impl Repairs<'_> {
             at..at,
             format!(" = {}", default_value(&b.ty)),
         );
+        Some(())
+    }
+
+    pub(super) fn return_value(&mut self, stmt: Node<'_>) -> Option<()> {
+        let f = self.f;
+        let t = &f.text;
+        let decl = parents(stmt)
+            .find(|n| matches!(n.kind(), "method_declaration" | "lambda_expression"))?;
+        let ty = decl.child_by_field_name("type")?;
+        let i = t.index(decl.child_by_field_name("name")?.start_byte());
+        let args = arguments(stmt);
+        let (old, new) = match args.as_slice() {
+            [] => {
+                let old = &t.source[ty.byte_range()];
+                if old == "void" {
+                    return None;
+                }
+                let pos = stmt.start_byte() + "return".len();
+                self.replace(
+                    "Add return value",
+                    pos..pos,
+                    format!(" {}", default_value(old)),
+                );
+                (old, "void".to_owned())
+            }
+            [expr] if &t.source[ty.byte_range()] == "void" => {
+                let range = t.index(expr.start_byte())..t.index(expr.end_byte() - 1) + 1;
+                if signature::pure(f, &range)
+                    && !t
+                        .comments
+                        .iter()
+                        .any(|c| stmt.byte_range().contains(&c.start()))
+                {
+                    let end = stmt.next_named_sibling().is_none()
+                        && stmt.parent() == decl.child_by_field_name("body");
+                    if end {
+                        self.replace("Delete return statement", stmt.byte_range(), String::new());
+                    } else {
+                        self.replace("Remove return value", expr.byte_range(), String::new());
+                    }
+                }
+                let actual = self.w.java(f)?.selection(expr.byte_range())?;
+                ("void", self.source_type(f, &actual))
+            }
+            _ => return None,
+        };
+        if old != new {
+            self.signature(
+                f,
+                i,
+                &format!("Make '{}()' return '{new}'", t.name(i)),
+                ty.byte_range(),
+                new,
+            );
+        }
         Some(())
     }
 
@@ -235,6 +290,111 @@ impl Repairs<'_> {
         ));
         src.insert_members(class, additions, &mut patch).ok()?;
         self.fixes.push(("Create constructor".into(), patch));
+        Some(())
+    }
+}
+
+impl Repairs<'_> {
+    pub(super) fn super_constructor(&mut self, at: Node<'_>) -> Option<()> {
+        use ristretto_compiler::types::Type;
+        let f = self.f;
+        let t = &f.text;
+        let i = t.index(at.start_byte());
+        let target = f.classes.iter().find(|c| c.token == i)?;
+        if !self.editable(f)
+            || target
+                .flags
+                .intersects(Flags::INTERFACE | Flags::ENUM | Flags::RECORD | Flags::LOCAL)
+            || f.methods.iter().any(|m| {
+                m.owner == target.name && m.flags.contains(Flags::CTOR) && m.token != target.token
+            })
+        {
+            return None;
+        }
+        let view = self.w.java(f)?;
+        let symbols = view.db.symbols().for_file(view.id);
+        let class = symbols.source_classes_iter().find(|c| {
+            c.file_id == view.id && c.name_span.range.start == view.byte(at.start_byte())
+        })?;
+        let Type::Class(site) = class.super_class.as_ref()? else {
+            return None;
+        };
+        let parent = symbols.get_class_sym(site.internal_name)?;
+        let subst = parent
+            .type_params
+            .iter()
+            .zip(site.args.iter())
+            .map(|(p, a)| (p.name, a.upper_bound()))
+            .collect();
+        let ctors = parent
+            .methods
+            .iter()
+            .filter(|m| {
+                m.is_constructor()
+                    && !m.params.is_empty()
+                    && m.type_params.is_empty()
+                    && m.access_flags & 2 == 0
+                    && (m.access_flags & 5 != 0 || parent.package == class.package)
+            })
+            .take(8)
+            .collect::<Vec<_>>();
+        let name = simple(&target.name);
+        for m in &ctors {
+            let display = |ty: &Type| {
+                self.source_type(f, &ty.substitute(&subst).to_string().replace('$', "."))
+            };
+            let mut used = BTreeSet::new();
+            let mut params = vec![];
+            let mut args = vec![];
+            for (j, ty) in m.params.iter().enumerate() {
+                let ty = display(ty);
+                let mut hint = m.param_names.get(j).cloned().unwrap_or_default();
+                if !identifier(&hint, Lang::Java) || hint == format!("arg{j}") {
+                    let short = simple(types::base(&ty));
+                    hint = short
+                        .chars()
+                        .next()?
+                        .to_lowercase()
+                        .chain(short.chars().skip(1))
+                        .collect();
+                    if !identifier(&hint, Lang::Java) {
+                        hint = "value".into()
+                    }
+                }
+                let param = (1..)
+                    .map(|k| {
+                        if k == 1 {
+                            hint.clone()
+                        } else {
+                            format!("{hint}{k}")
+                        }
+                    })
+                    .find(|s| used.insert(s.clone()))?;
+                params.push(format!("{ty} {param}"));
+                args.push(param);
+            }
+            let throws = if m.throws.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " throws {}",
+                    m.throws.iter().map(display).collect::<Vec<_>>().join(", ")
+                )
+            };
+            let signature = params.join(", ");
+            let ctor = format!(
+                "public {name}({signature}){throws} {{\n    super({});\n}}",
+                args.join(", ")
+            );
+            let mut patch = Patch::default();
+            patch.signature(f, i);
+            f.insert_members(target, vec![ctor], &mut patch).ok()?;
+            let mut title = "Create constructor matching super".to_string();
+            if ctors.len() > 1 {
+                title.push_str(&format!("({signature})"))
+            }
+            self.fixes.push((title, patch));
+        }
         Some(())
     }
 }

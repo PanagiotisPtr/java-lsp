@@ -1,7 +1,10 @@
 //! Java fixes derived from current compiler errors. Validate the entire edit
 //! against an isolated revision, including when other errors remain.
+mod branches;
 mod conversion;
 mod declarations;
+mod invocation;
+mod modifiers;
 mod new_type;
 mod statics;
 use super::{extract::node, *};
@@ -71,7 +74,22 @@ impl Search<'_> {
                     .as_str()
                     .is_some_and(|s| s.contains("might not have been initialized")) =>
             {
-                r.initialize(at);
+                if r.initialize(at).is_none() {
+                    r.field_init(at);
+                }
+            }
+            Some("J0102") => {
+                r.access(at, diagnostic["message"].as_str().unwrap_or_default());
+            }
+            Some("J0300")
+                if diagnostic["message"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("cannot assign a value to final")) =>
+            {
+                r.not_final(at);
+            }
+            Some("J0202") => {
+                r.override_issue(at, diagnostic["message"].as_str().unwrap_or_default());
             }
             Some("J0301") if diagnostic["message"] == "missing return statement" => {
                 r.missing_return(at);
@@ -81,11 +99,24 @@ impl Search<'_> {
                     .as_str()
                     .is_some_and(|s| s.contains("no suitable constructor")) =>
             {
-                r.constructor(at);
+                if r.constructor(at).is_none() {
+                    r.super_constructor(at);
+                }
+            }
+            Some("J0204")
+                if diagnostic["message"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("does not cover all possible")) =>
+            {
+                r.missing_branches(at);
+            }
+            Some("J0200") if at.kind() == "return_statement" => {
+                r.return_value(at);
             }
             Some("J0200") => r.mismatch(at, diagnostic["message"].as_str().unwrap_or_default()),
             Some("J0100" | "J0201") => {
                 if diagnostic["code"] == "J0201" {
+                    r.invocation(at, self);
                     r.arguments(at);
                 } else {
                     match actions::missing_kind(diagnostic) {
@@ -93,6 +124,7 @@ impl Search<'_> {
                             r.new_type(at);
                         }
                         Some(kind) => {
+                            r.missing_access(at);
                             r.statics(at, kind, self);
                         }
                         None => (),
@@ -117,9 +149,17 @@ impl Search<'_> {
             self.checkpoint()?;
             patch.repair(f, diagnostic);
             if let Ok(edit) = patch.finish(self) {
-                actions.push(
-                    json!({"title":title,"kind":"quickfix","diagnostics":[diagnostic],"edit":edit}),
-                );
+                if let Some(matches) = actions
+                    .iter_mut()
+                    .find(|a| a["title"] == title && a["edit"] == edit)
+                    .and_then(|a| a["diagnostics"].as_array_mut())
+                {
+                    if !matches.contains(diagnostic) {
+                        matches.push(diagnostic.clone());
+                    }
+                } else {
+                    actions.push(json!({"title":title,"kind":"quickfix","diagnostics":[diagnostic],"edit":edit}));
+                }
             }
         }
         Ok(count)

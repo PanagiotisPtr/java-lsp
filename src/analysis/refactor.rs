@@ -138,6 +138,9 @@ impl<'a> Search<'a> {
     }
 
     fn family(&self, key: Symbol) -> Result<BTreeSet<Symbol>, &'static str> {
+        self.related(key, false)
+    }
+    fn related(&self, key: Symbol, allow_library: bool) -> Result<BTreeSet<Symbol>, &'static str> {
         let (f, token) = key.source(self.w).ok_or("Library sources are read-only")?;
         let mut keys = BTreeSet::from([key]);
         let missing_peer = "Cannot verify both the common and JVM declarations";
@@ -193,7 +196,7 @@ impl<'a> Search<'a> {
                 {
                     if self.w.overrides(src, m, src, &inherited) {
                         parent = true;
-                        if inherited.source.is_none() {
+                        if !allow_library && inherited.source.is_none() {
                             return Err("This method overrides a library declaration");
                         }
                     }

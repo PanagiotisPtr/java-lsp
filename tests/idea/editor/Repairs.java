@@ -74,4 +74,48 @@ final class Repairs {
     }
     void badAssign() { int level; System.out.println(level); }
     void assignment(int value) { missingLocal = value; System.out.println(missingLocal); }
+    java.util.Optional<String> optional(String name) { return name; }
+    java.util.Optional<Integer> present(int n) { return n; }
+    String unwrap(java.util.Optional<String> value) { return value; }
+    List<String> fromArray(String[] names) { return names; }
+    String[] fromList(List<String> labels) { return labels; }
+    int length(List<String> values) { return values.length; }
+    int arrayLength(String[] names) { return names.length(); }
+    int textLength(String name) { return name.length; }
+    String collect(List<String> values) { return values[0]; }
+    char first(String text) { return text[0]; }
+    boolean truth(Object o) { return o; }
+    int number(Object o) { return o; }
+    String string(List<String> strings) { return strings; }
+    double getFloat(String s) { return s; }
+    Integer boxed(String s) { return s; }
+    java.util.stream.Stream<String> stream(List<String> words) { return words; }
+    List<String> collect(java.util.stream.Stream<String> words) { return words; }
+    java.util.Set<String> toSet(List<String> names) { return names; }
+    byte small(int n) { return n; }
+    java.time.LocalDate date(String iso) { return iso; }
+    java.nio.file.Path path(String name) { return name; }
+    java.io.File file(Path path) { return path; }
+    java.util.Optional<String> absent() { return null; }
+    static class MustRun implements Runnable {}
+    static class Child extends java.io.FilterReader {}
+    static class MissingInit { private final String label; }
+    static class NewApi { @Override public String label() { return "ok"; } }
+    static class BadFinal { final int id = 1; void run() { id = 2; } }
+    static class StaticAccess { String name; static String show() { return name; } }
+    static class InstanceCall { String run() { return "ok"; } static String show() { return run(); } }
+    static class WrongCount { int f(int a, int b){ return a+b; } int use(){ return f(1); } }
+    static class TooMany { int get(int a) { return a; } int use(){ return get(1,2); } }
+    static class WrongOrder { void display(String text, int n){} void call(){ display(3, "a"); } }
+    static class SwitchMissing { enum Color{RED,GREEN,BLUE} int code(Color color){ return switch(color){case RED -> 1;}; } }
+    static class FinalClass extends String {}
+    static class WrongThrows implements Runnable { public void run() throws IOException {} }
+    static class BadReturn { void work() { return 42; } }
+    static class EmptyReturn { String work() { return; } }
+    static class MissingThrows { private int size(Path p) { return Math.toIntExact(Files.size(p)); } }
+    int access(HiddenApi service) { return service.id; }
+    void assign(HiddenApi service) { service.id = 42; }
+    String call(HiddenApi service, int id) { return service.label(id); }
+    HiddenApi make() { return new HiddenApi(); }
 }
+class HiddenApi { private int id; private HiddenApi() {} private String label(int id) { return "hello"; } }

@@ -52,6 +52,7 @@ impl Draft {
 pub(in crate::analysis) struct Patch {
     docs: BTreeMap<String, Draft>,
     signature: Option<Symbol>,
+    pub narrow_throws: bool,
     created: Option<Arc<File>>,
     pub watch: BTreeSet<String>,
     pub lexical: bool,
@@ -291,12 +292,15 @@ impl Patch {
         // A signature quick fix may compile by itself and still invalidate a
         // caller. Recheck known users, including closed files and aliases.
         if let Some(key) = self.signature.take() {
-            let keys = search.family(key)?;
-            if keys.len() != 1 {
+            // Narrowing a throws clause can repair a library override
+            // without changing its descriptor. Recheck source overrides
+            // and callers (a formerly reachable catch may become invalid).
+            let keys = search.related(key, self.narrow_throws)?;
+            if keys.len() != 1 && !self.narrow_throws {
                 return Err("Changing the signature would break an override");
             }
             for hit in search.hits(&keys, None, false)? {
-                if !hit.declaration
+                if (!hit.declaration || self.narrow_throws)
                     && !self
                         .docs
                         .get(&hit.file.uri)

@@ -776,3 +776,92 @@ fn compiler_fixes_add_parameters_and_refuse_callable_references() {
     );
     c.shutdown()
 }
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn compiler_fixes_preserve_callers_and_argument_evaluation() {
+    let mut c = Client::start(Value::Null, Value::Null);
+    c.ready();
+    let src = "import java.io.*; class Job implements Runnable {
+        public void run() throws IOException {}
+        int read(int key) { return key; }
+        int next() { return 42; }
+        int value() { return read(1,next()); }
+        void show(String name, int num) {}
+        void call() { show(next(),\"test\"); }
+    }
+    class Task implements Runnable { final int id; }";
+    let caller = "file:///example/Caller.java";
+    let uses = "import java.io.*; class Caller { Task task = new Task();
+        void execute(Job j) { try { j.run(); } catch(IOException e) {} } }";
+    c.open(J, src);
+    c.open(caller, uses);
+    for (mark, unsafe_prefix) in [
+        ("read(1", "Remove redundant"),
+        ("show(next", "Permute"),
+        ("run() throws", "Remove 'IOException'"),
+        ("Task implements", "Make 'Task' abstract"),
+        ("id;", "Generate constructor"),
+    ] {
+        let fixes = actions(&mut c, J, src, mark, "quickfix");
+        assert!(
+            !fixes
+                .iter()
+                .any(|a| a["title"].as_str().unwrap().starts_with(unsafe_prefix)),
+            "{mark}: {fixes:?}"
+        );
+        if mark != "run() throws" {
+            assert!(!fixes.is_empty(), "{mark}");
+        }
+    }
+    c.change(caller, 2, json!([{"text":"class Caller {}"}]));
+    for (mark, expected) in [
+        ("run() throws", "Remove 'IOException'"),
+        ("Task implements", "Make 'Task' abstract"),
+        ("id;", "Generate constructor"),
+    ] {
+        let fixes = actions(&mut c, J, src, mark, "quickfix");
+        assert!(
+            fixes
+                .iter()
+                .any(|a| a["title"].as_str().unwrap().starts_with(expected)),
+            "{mark}: {fixes:?}"
+        );
+    }
+    c.shutdown()
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn compiler_fixes_select_overloads_and_keep_static_entry_points() {
+    let mut c = Client::start(Value::Null, Value::Null);
+    c.ready();
+    let src = "class Use {
+        int read(Api api) { return api.lookup(2); }
+        static int wrap() { return count(); }
+        int count() { return 42; }
+    }";
+    let api = "file:///example/Api.java";
+    let decl = "class Api { private int lookup(String a) { return 0; } private int lookup(int b) { return 1; } }";
+    c.open(J, src);
+    c.open(api, decl);
+    c.open(
+        "file:///example/Other.java",
+        "class Other { int value() { return Use.wrap(); } }",
+    );
+    let fixes = actions(&mut c, J, src, "lookup", "quickfix");
+    assert_eq!(fixes.len(), 3, "{fixes:?}");
+    for a in fixes {
+        let doc = &a["edit"]["documentChanges"][0];
+        assert_eq!(doc["textDocument"], json!({"uri":api,"version":1}));
+        let changed = apply(decl, &doc["edits"]);
+        assert!(
+            changed.contains("private int lookup(String")
+                && !changed.contains("private int lookup(int")
+        );
+    }
+    let fixes = actions(&mut c, J, src, "count();", "quickfix");
+    assert_eq!(fixes.len(), 1, "{fixes:?}");
+    assert_eq!(fixes[0]["title"], "Make 'Use.count()' static");
+    c.shutdown()
+}

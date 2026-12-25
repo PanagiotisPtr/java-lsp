@@ -79,6 +79,7 @@ impl Search<'_> {
             bodies: vec![],
         };
         let kind = p["kind"].as_str().ok_or("Choose what to generate")?;
+        let mut constructor = false;
         if matches!(kind, "implement" | "override") {
             let methods = self
                 .w
@@ -92,9 +93,9 @@ impl Search<'_> {
                 "getters" | "setters" | "accessors" => g.accessors(kind),
                 "toString" => g.display(),
                 "equalsHashCode" => g.equality(),
-                "constructor" => g.constructor(),
+                "constructor" => constructor = g.constructor(),
                 "all" => {
-                    g.constructor();
+                    constructor = g.constructor();
                     g.accessors("accessors");
                     g.equality();
                     g.display()
@@ -103,6 +104,9 @@ impl Search<'_> {
             }
         }
         let mut patch = Patch::default();
+        if constructor {
+            patch.signature(f, class.token);
+        }
         f.insert_members(class, g.bodies, &mut patch)?;
         patch.finish(self)
     }
@@ -114,7 +118,7 @@ impl Generator<'_> {
             m.owner == self.class.name && !m.field() && m.name == name && m.args.len() == arity
         })
     }
-    fn constructor(&mut self) {
+    fn constructor(&mut self) -> bool {
         let name = simple(&self.class.name);
         let fields = self
             .fields
@@ -122,7 +126,7 @@ impl Generator<'_> {
             .filter(|m| !m.flags.contains(Flags::FINAL) || m.body.is_empty())
             .collect::<Vec<_>>();
         if fields.is_empty() || self.exists(name, fields.len()) {
-            return;
+            return false;
         }
         let params = fields
             .iter()
@@ -134,6 +138,7 @@ impl Generator<'_> {
             code.push_str(&format!("\n    this.{0} = {0};", m.name))
         }
         self.bodies.push(code + "\n}");
+        true
     }
     fn accessors(&mut self, kind: &str) {
         for m in &self.fields {

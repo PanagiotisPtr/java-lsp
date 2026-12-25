@@ -372,14 +372,35 @@ fn generate_checks_duplicates_and_offers_fixes() {
     let mut c = Client::init(transactional());
     c.open(J, src);
     c.ready();
-    for (needle, expected) in [
-        ("Person", "public void run()"),
-        ("id;", "public Person(String id, int count)"),
+    for (needle, edits) in [
+        (
+            "Person",
+            &["public void run()", "abstract class Person"][..],
+        ),
+        (
+            "id;",
+            &[
+                "public Person(String id, int count)",
+                "String id = null",
+                "private String id;",
+                "this.id = null;",
+            ][..],
+        ),
     ] {
         let actions=c.call("textDocument/codeAction",json!({"textDocument":{"uri":J},"range":selection(src,needle),"context":{"only":["quickfix"]}}));
-        assert_eq!(actions.as_array().unwrap().len(), 1, "{actions}");
-        let after = changed(&actions[0]["edit"], J, src);
-        assert!(after.contains(expected), "{after}");
+        let variants: Vec<_> = actions
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| changed(&a["edit"], J, src))
+            .collect();
+        assert_eq!(variants.len(), edits.len(), "{actions}");
+        for expected in edits {
+            assert!(
+                variants.iter().any(|text| text.contains(expected)),
+                "{expected}: {variants:?}"
+            );
+        }
     }
     let mut request = at(J, src, "Person");
     request["kind"] = json!("accessors");

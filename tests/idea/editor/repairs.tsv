@@ -105,6 +105,109 @@ repair	70	Surround with try/catch
 repair	71	Surround with try/catch
 repair	73	Create method 'outerCall'
 repair	75	Initialize variable 'level'
+repair	77	<html>Migrate 'name' type to 'Optional&lt;String&gt;'</html>
+repair	77	Change parameter 'name' type to 'Optional<String>'
+repair	77	Adapt using 'describeConstable()'
+repair	77	Wrap using 'java.util.Optional'
+repair	77	Make 'optional()' return 'java.lang.String' or ancestor
+repair	78	Change parameter 'n' type to 'Optional<Integer>'
+repair	78	Wrap using 'java.util.Optional'
+repair	78	Make 'present()' return 'int'
+repair	79	Change parameter 'value' type to 'String'
+repair	79	Wrap using 'String.valueOf()'
+repair	79	Make 'unwrap()' return 'java.util.Optional<java.lang.String>' or ancestor
+repair	80	Change parameter 'names' type to 'List<String>'
+repair	80	Adapt using 'List.of()'
+repair	80	Make 'fromArray()' return 'java.lang.String[]' or ancestor
+repair	81	Change parameter 'labels' type to 'String[]'
+repair	81	Apply conversion '.toArray(new java.lang.String[0])'
+repair	81	Make 'fromList()' return 'java.util.List<java.lang.String>' or ancestor
+repair	85	Replace with list access
+repair	87	Change parameter 'o' type to 'boolean'
+repair	87	Cast expression to 'boolean'
+repair	87	Make 'truth()' return 'java.lang.Object'
+repair	88	Change parameter 'o' type to 'int'
+repair	88	Cast expression to 'int'
+repair	88	Make 'number()' return 'java.lang.Object'
+repair	89	Change parameter 'strings' type to 'String'
+repair	89	Wrap using 'String.valueOf()'
+repair	89	Make 'string()' return 'java.util.List<java.lang.String>' or ancestor
+repair	90	Change parameter 's' type to 'double'
+repair	90	Wrap using 'Double.parseDouble()'
+repair	90	Make 'getFloat()' return 'java.lang.String' or ancestor
+repair	91	Change parameter 's' type to 'Integer'
+repair	91	Wrap using 'Integer.valueOf()'
+repair	91	Make 'boxed()' return 'java.lang.String' or ancestor
+repair	92	Change parameter 'words' type to 'Stream<String>'
+repair	92	Cast expression to 'java.util.stream.Stream<java.lang.String>'
+repair	92	Make 'stream()' return 'java.util.List<java.lang.String>' or ancestor
+repair	93	Change parameter 'words' type to 'List<String>'
+repair	93	Adapt using 'toList()'
+repair	93	Cast expression to 'java.util.List<java.lang.String>'
+repair	93	Make 'collect()' return 'java.util.stream.Stream<java.lang.String>' or ancestor
+repair	94	Change parameter 'names' type to 'Set<String>'
+repair	94	Cast expression to 'java.util.Set<java.lang.String>'
+repair	94	Make 'toSet()' return 'java.util.List<java.lang.String>' or ancestor
+repair	95	Change parameter 'n' type to 'byte'
+repair	95	Cast expression to 'byte'
+repair	95	Make 'small()' return 'int'
+repair	96	Change parameter 'iso' type to 'LocalDate'
+repair	96	Wrap using 'LocalDate.parse()'
+repair	96	Make 'date()' return 'java.lang.String' or ancestor
+repair	97	Change parameter 'name' type to 'Path'
+repair	97	Adapt using 'Path.of()'
+repair	97	Make 'path()' return 'java.lang.String' or ancestor
+repair	98	Change parameter 'path' type to 'File'
+repair	98	Adapt using 'toFile()'
+repair	98	Make 'file()' return 'java.nio.file.Path' or ancestor
+repair	100	Implement methods
+repair	100	Make 'MustRun' abstract
+repair	101	Create constructor matching super
+repair	102	Add constructor parameter
+repair	102	Initialize in constructor
+repair	102	Initialize variable 'label'
+repair	102	Make 'label' not final
+repair	103	Extract method 'label' to new interface
+repair	103	Extract interface
+repair	103	Extract superclass
+repair	103	Remove annotation
+repair	104	Make 'BadFinal.id' not final
+repair	105	Make 'StaticAccess.name' static
+repair	105	Make 'show()' not static
+repair	105	Rename reference
+repair	106	Make 'InstanceCall.run()' static
+repair	106	Make 'show()' not static
+repair	107	Remove 2nd parameter from method 'f'
+repair	107	Create method 'f' in 'WrongCount in Repairs'
+repair	108	Add 'int' as 2nd parameter to method 'get'
+repair	108	Add 'int' as 1st parameter to method 'get'
+repair	108	Create method 'get' in 'TooMany in Repairs'
+repair	108	Remove redundant arguments to call 'get(int)'
+repair	109	Permute arguments
+repair	109	Create method 'display' in 'WrongOrder in Repairs'
+repair	110	Create 'default' branch
+repair	110	Create missing branches 'GREEN' and 'BLUE'
+repair	112	Remove 'IOException' from 'run()' throws list
+repair	113	Delete return statement
+repair	113	Make 'work()' return 'int'
+repair	114	Make 'work()' return 'void'
+repair	115	Add exception to method signature
+repair	115	Surround with try/catch
+repair	116	Make 'HiddenApi.id' package-private
+repair	116	Make 'HiddenApi.id' protected
+repair	116	Make 'HiddenApi.id' public
+repair	116	Rename reference
+repair	117	Make 'HiddenApi.id' package-private
+repair	117	Make 'HiddenApi.id' protected
+repair	117	Make 'HiddenApi.id' public
+repair	117	Rename reference
+repair	118	Make 'HiddenApi.label()' package-private
+repair	118	Make 'HiddenApi.label()' protected
+repair	118	Make 'HiddenApi.label()' public
+repair	118	Rename reference
+repair	119	Make 'HiddenApi.HiddenApi()' package-private
+repair	119	Make 'HiddenApi.HiddenApi()' protected
+repair	119	Make 'HiddenApi.HiddenApi()' public
 repair	15	Create local variable 'capacity'
 repair	15	Create field 'capacity' in 'Repairs'
 repair	15	Create parameter 'capacity'

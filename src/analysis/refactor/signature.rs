@@ -397,7 +397,7 @@ impl Search<'_> {
         if p.get("version").is_some() && p["version"] != json!(src.ver) {
             return Err("The signature has changed");
         }
-        self.signature_patch(src, m, Plan::parse(src, m, p)?)?
+        self.signature_patch(src, m, Plan::parse(src, m, p)?, None)?
             .finish(self)
     }
 
@@ -409,8 +409,20 @@ impl Search<'_> {
         ty: &str,
         value: &str,
     ) -> Option<Patch> {
+        self.repair_parameters(src, m, None, m.params.len(), Some((name, ty, value)))
+    }
+
+    pub(super) fn repair_parameters(
+        &self,
+        src: &File,
+        m: &Method,
+        broken: Option<(&str, usize)>,
+        at: usize,
+        add: Option<(&str, &str, &str)>,
+    ) -> Option<Patch> {
         if m.params.len() != m.args.len()
-            || m.flags.intersects(Flags::CTOR | Flags::FIELD)
+            || m.flags
+                .intersects(Flags::CTOR | Flags::FIELD | Flags::VARARGS)
             || m.origin != Origin::Declared
             || self
                 .family(Symbol::Source(src.uri.clone(), m.token))
@@ -426,12 +438,21 @@ impl Search<'_> {
                 ..Default::default()
             })
             .collect::<Vec<_>>();
-        parameters.push(Parameter {
-            name: Some(name.into()),
-            ty: Some(ty.into()),
-            default_value: Some(value.into()),
-            ..Default::default()
-        });
+        let mut watch = None;
+        if let Some((name, ty, value)) = add {
+            watch = Some(name);
+            parameters.insert(
+                at,
+                Parameter {
+                    name: Some(name.into()),
+                    ty: Some(ty.into()),
+                    default_value: Some(value.into()),
+                    ..Default::default()
+                },
+            );
+        } else {
+            parameters.remove(at);
+        }
         let mut patch = self
             .signature_patch(
                 src,
@@ -440,13 +461,22 @@ impl Search<'_> {
                     parameters,
                     rename: None,
                 },
+                broken,
             )
             .ok()?;
-        patch.watch.insert(name.into());
+        if let Some(name) = watch {
+            patch.watch.insert(name.into());
+        }
         Some(patch)
     }
 
-    fn signature_patch(&self, src: &File, m: &Method, plan: Plan) -> Result<Patch, &'static str> {
+    fn signature_patch(
+        &self,
+        src: &File,
+        m: &Method,
+        plan: Plan,
+        broken: Option<(&str, usize)>,
+    ) -> Result<Patch, &'static str> {
         let token = m.token;
         if m.flags.contains(Flags::CTOR) {
             if plan.rename.is_some() {
@@ -498,7 +528,7 @@ impl Search<'_> {
                 .ok_or("Incompatible override")?;
             plan.declaration(self, f, method, &mut patch)?
         }
-        for hit in self.hits(&keys, None, true)? {
+        for hit in self.hits_except(&keys, None, true, broken)? {
             let f = hit.file;
             patch.check(f, hit.token);
             if let Some(name) = &plan.rename

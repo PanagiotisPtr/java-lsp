@@ -192,6 +192,17 @@ impl<'a> Search<'a> {
         only: Option<&File>,
         strict: bool,
     ) -> Result<Vec<Hit<'a>>, &'static str> {
+        self.hits_except(keys, only, strict, None)
+    }
+    // When fixing a broken invocation, only that invocation lacks a
+    // valid original binding. All other references are checked normally.
+    pub fn hits_except(
+        &self,
+        keys: &BTreeSet<Symbol>,
+        only: Option<&File>,
+        strict: bool,
+        except: Option<(&str, usize)>,
+    ) -> Result<Vec<Hit<'a>>, &'static str> {
         let source = keys
             .first()
             .filter(|_| keys.len() == 1)
@@ -260,7 +271,9 @@ impl<'a> Search<'a> {
                 let special = ctor
                     && (matches!(name, "this" | "super") && t.word(i + 1) == "("
                         || name == "new" && t.word(i.wrapping_sub(1)) == "::");
-                if !special && alias.is_none() && !names.contains(name) {
+                if except == Some((uri.as_str(), i))
+                    || !special && alias.is_none() && !names.contains(name)
+                {
                     continue;
                 }
                 self.checkpoint()?;
