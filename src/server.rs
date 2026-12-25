@@ -713,7 +713,19 @@ impl Server<'_> {
                 let _ = self.search.try_send(err.into_inner());
             }
         }
-        for (id, (request, cancel)) in std::mem::take(&mut self.pending) {
+        // An edit only invalidates positions in that document. Keep queries
+        // on other buffers (including navigation waiting on a download or
+        // trust decision). Coalesce any number of changes at reply time.
+        let affected = self
+            .pending
+            .extract_if(|_, (r, _)| {
+                index
+                    || r.params["textDocument"]["uri"]
+                        .as_str()
+                        .is_none_or(|uri| Some(uri) == edited)
+            })
+            .collect::<Vec<_>>();
+        for (id, (request, cancel)) in affected {
             cancel.store(true, Ordering::Release);
             if index {
                 self.request(request)?
@@ -1049,12 +1061,19 @@ impl Server<'_> {
                 self.resume(ready)?;
             }
             Event::Reply(rev, token, response)
-                if self.rev == rev
-                    && self
-                        .pending
-                        .get(&response.id)
-                        .is_some_and(|(_, flag)| Arc::ptr_eq(flag, &token)) =>
+                if self
+                    .pending
+                    .get(&response.id)
+                    .is_some_and(|(_, flag)| Arc::ptr_eq(flag, &token)) =>
             {
+                if self.rev != rev {
+                    // Another buffer may have changed a referenced declaration.
+                    // Never publish the old diagnostics, edits or locations.
+                    if let Some((request, _)) = self.pending.remove(&response.id) {
+                        self.request(request)?;
+                    }
+                    return Ok(());
+                }
                 if self.wait_for_navigation(&response).is_some() {
                     return Ok(());
                 }

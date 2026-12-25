@@ -926,7 +926,7 @@ fn first_definition_is_cancellable_while_build_trust_is_pending() {
             _ => panic!(),
         }
     };
-    for id in [91, 92] {
+    for id in [90, 91, 92] {
         c.send(
             Request::new(
                 id.into(),
@@ -938,7 +938,15 @@ fn first_definition_is_cancellable_while_build_trust_is_pending() {
         // A local result can still be delivered before the trust decision.
         let local = c.call("textDocument/definition", at(&main, code, "Use self"));
         assert_eq!(local["uri"], main);
-        if id == 91 {
+        // An unrelated live overlay arriving while the trust dialog is open
+        // must not cancel the original jump. Its own cursor can still go stale.
+        c.open(K, "class Visible");
+        c.change(K, 2, json!([{"text":"class Updated"}]));
+        c.notify("textDocument/didClose", json!({"textDocument":{"uri":K}}));
+        if id == 90 {
+            c.change(&main, 2, json!([{"text":code.to_owned()+"\n"}]));
+            assert_eq!(response(&mut c, id).error.unwrap().code, -32801);
+        } else if id == 91 {
             c.notify("$/cancelRequest", json!({"id":id}));
             assert_eq!(response(&mut c, id).error.unwrap().code, -32800);
         } else {
@@ -1258,6 +1266,10 @@ fn diagnostic_refresh_leaves_room_for_user_actions() {
         )
         .into(),
     );
+    // Loading and closing a second document during this burst must not
+    // discard requests for any of the original documents.
+    c.open(K, "class Extra");
+    c.notify("textDocument/didClose", json!({"textDocument":{"uri":K}}));
     let mut left = docs.len() + 1;
     let mut refresh = 0;
     while left > 0 || refresh == 0 {

@@ -26,7 +26,22 @@ for i, case in ipairs(config.cases) do
   assert(vim.fn.search([[\V]] .. from, "Wc") ~= 0, from)
   local time = vim.uv.hrtime()
   api.nvim_feedkeys("gd", "x", false)
-  assert(vim.wait(20000, function() return api.nvim_get_current_buf() ~= buf end, 10), "No definition for " .. from)
+  local other
+  if i == 1 then
+    -- A second overlay can arrive during indexing, trust or the source download.
+    other = api.nvim_create_buf(true, false)
+    api.nvim_buf_set_name(other, config.doc .. ".pending.kt")
+    vim.bo[other].filetype = "kotlin"
+    assert(vim.lsp.buf_is_attached(other, client.id))
+    api.nvim_buf_set_lines(other, 0, -1, false, { "class Pending" })
+    -- 0.10 schedules semantic token activation on attach.
+    vim.schedule(function()
+      if vim.fn.has("nvim-0.11") == 0 then vim.lsp.semantic_tokens.stop(other, client.id) end
+      api.nvim_buf_delete(other, { force = true })
+      other = nil
+    end)
+  end
+  assert(vim.wait(20000, function() return not other and api.nvim_get_current_buf() ~= buf end, 10), "No definition for " .. from)
   local path = api.nvim_buf_get_name(0)
   local cursor = api.nvim_win_get_cursor(0)
   local line = api.nvim_get_current_line()

@@ -4,7 +4,7 @@ Start `java-lsp --stdio` and send LSP JSON-RPC messages with `Content-Length` fr
 
 ## File synchronization
 
-Send `didOpen`, ordered incremental or full `didChange` notifications, `didSave` and `didClose`. Positions are zero-based UTF-16 code units. Use increasing document versions. Closing a document drops its unsaved overlay. Attach all three languages to a single server for live resolution and cross-language edits. Workspace folder changes and watched-file notifications refresh the disk snapshot.
+Send `didOpen`, ordered incremental or full `didChange` notifications, `didSave` and `didClose`. Positions are zero-based UTF-16 code units. Use increasing document versions. Closing a document drops its unsaved overlay. If that document changes during a request, the server can report `ContentModified`. For a request on another document it keeps the original cursor and rechecks the result against the current workspace, including after a source download. Attach all three languages to a single server for live resolution and cross-language edits. Workspace folder changes and watched-file notifications refresh the disk snapshot.
 
 If a workspace and an open buffer reach the same file through different directory symlinks, the server uses one index entry and returns the open URI in locations and edits. It rejects conflicting opens and blocks refactoring while both paths are open. Close the duplicate buffer to continue. Reopen a workspace after changing its directory symlink. An import or source download requires the same resolved workspace path that the client opened.
 
