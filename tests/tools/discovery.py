@@ -2,6 +2,7 @@
 import subprocess
 import tempfile
 import zipfile
+from urllib.parse import unquote, urlparse
 from pathlib import Path
 
 from lsp import Lsp, at
@@ -158,6 +159,50 @@ def unmanaged(root, cache):
     print("Independent unmanaged projects passed with duplicate classes, distinct JAR APIs and Java versions")
 
 
+def eclipse(root, cache):
+    library(root / "vendor/sdk.jar", "Tool")
+    library(root / "lib/old.jar", "Old")
+    write(root / ".classpath", """<classpath>
+    <classpathentry kind="src" path="src"/>
+    <classpathentry kind="src" path="checks"><attributes>
+      <attribute name="test" value="true"/></attributes></classpathentry>
+    <classpathentry kind="lib" path="vendor/sdk.jar"/>
+    <classpathentry kind="lib" path="vendor/test.jar" sourcepath="vendor/original.zip">
+      <attributes><attribute name="test" value="true"/></attributes></classpathentry>
+    </classpath>""")
+    app = write(root / "src/p/App.java", "package p; class App { dep.Tool t; }")
+    test = root / "checks/p/Check.java"
+    code = "package p; class Check { dep.Tool t; dep.Test v; App a; String call() { return v.label(); } }"
+    for complete in False, True:
+        if complete:
+            member = 'public String label() { return "fixture"; }'
+            library(root / "vendor/test.jar", "Test", member)
+            with zipfile.ZipFile(root / "vendor/original.zip", "w") as archive:
+                archive.writestr("dep/Test.java", f"package dep; public class Test {{{member}}}")
+        with Lsp(root=root, cache=cache, options={"trusted": False, "watchFiles": False}) as client:
+            client.ready()
+            client.open(test.as_uri(), code)
+            assert not test.parent.exists()
+            main = model(client, app, "dep.Tool")
+            assert main["scope"] == "main" and main["origin"] == "unmanaged" and not main["incomplete"]
+            for name in "dep.Test", "p.Check", "dep.Old":
+                assert model(client, app, name)["origin"] is None
+            checks = model(client, test, "dep.Test")
+            assert checks["scope"] == "test" and checks["incomplete"] != complete, checks
+            assert checks["unresolved"] == ([] if complete else ["test.jar"])
+            assert model(client, test, "p.App")["source"]["uri"] == app.as_uri()
+            assert model(client, test, "dep.Tool")["origin"] == "unmanaged"
+            if complete:
+                assert not [d for d in client.diagnostics(test.as_uri()) if d["severity"] == 1]
+                target = client.call("textDocument/definition", at(test.as_uri(), code, "label"))
+                if isinstance(target, list):
+                    assert len(target) == 1, target
+                    target = target[0]
+                source = Path(unquote(urlparse(target["uri"]).path)).read_text()
+                assert member in source and target["range"]["start"] == at("", source, "label")["position"]
+    print("Eclipse test scope passed for an unsaved source root, missing test JAR and local source attachment")
+
+
 def partial(root, cache):
     write(root / "settings.gradle", "rootProject.name='partial'")
     write(root / "build.gradle", """plugins { id 'java' }
@@ -219,5 +264,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp).resolve()
         unmanaged(base / "unmanaged", base / "cache")
+        eclipse(base / "eclipse", base / "cache")
         composite(base / "app", base / "cache")
         partial(base / "partial", base / "cache")

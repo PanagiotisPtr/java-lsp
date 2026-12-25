@@ -309,7 +309,7 @@ impl World {
             return false;
         }
         if let Some(folder) = self.folder(&from.uri).or_else(|| self.folder(uri))
-            && folder.local_root(&from.uri) != folder.local_root(uri)
+            && !folder.local_visible(&from.uri, uri)
         {
             return false;
         }
@@ -360,9 +360,9 @@ impl World {
            "scalaVersion":scala, "kotlinVersion":kotlin,"kotlinModule":self.kotlin_module(uri),
            "stale":folder.is_some_and(|s|s.stale(uri)),
            "localRoot":folder.map(|s|s.local_root(uri)),
-           "unresolved":target.map(|t|&t.set.unresolved),
+           "unresolved":folder.map(|s|s.unresolved(uri)),
            "target":target.map(|t|&t.set.id),"build":target.map(|t|t.build),
-           "scope":target.map(|t|&t.set.scope),"release":libs.release, "preview": self.preview_enabled(uri),
+           "scope":target.map(|t|t.set.scope.as_str()).or_else(||folder?.local_scope(uri)),"release":libs.release, "preview": self.preview_enabled(uri),
            "jdk":libs.home,
            "buildRoot":target.map(|t|t.set.build_root.as_ref().unwrap_or(&t.root)),
            "sourceRoots":target.map(|t|&t.roots),

@@ -52,7 +52,7 @@ For an installed executable on `PATH`, point the runtime path at the extracted `
 
 ## What happens on first open
 
-1. The server indexes local source files, installed Java APIs and reusable project data. Unmanaged projects can use JARs in `lib`, `libs` or `jars`. Sibling projects with different classpaths keep their source declarations and libraries separate. The server also reads Eclipse `.classpath` files, including those under `.jdtls`.
+1. The server indexes local source files, installed Java APIs and reusable project data. Unmanaged projects can use JARs in `lib`, `libs` or `jars`. Sibling projects with different classpaths keep their source declarations and libraries separate. The server also reads Eclipse `.classpath` files, including those under `.jdtls`. It respects declared test-only libraries and test source roots, including custom directory names.
 2. **Trust only projects whose code you are willing to run.** Build scripts, wrappers, plugins and BSP commands may execute arbitrary code and access the network. The server asks for a trust decision for each unknown root with a build. A client that leaves the prompt unanswered stays in local mode.
 3. For trusted projects, the server imports missing or stale build models in the background. It uses the build's compilation classpath for each source set. A dependency present only in tests or in an unrelated repository cache is insufficient for a production import.
 4. Save build changes to trigger a refresh. If an import fails, editing continues using available local data and the previous model when reusable. Use the reload command to retry.

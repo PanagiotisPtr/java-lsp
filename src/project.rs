@@ -30,8 +30,11 @@ pub struct Project {
 #[derive(Default)]
 pub struct LocalClasspath {
     pub jars: Vec<PathBuf>,
-    sources: BTreeMap<PathBuf, PathBuf>,
-    declared: bool,
+    pub sources: BTreeMap<PathBuf, PathBuf>,
+    pub test_jars: std::collections::BTreeSet<PathBuf>,
+    pub test_roots: Vec<PathBuf>,
+    pub missing: Vec<(bool, String)>,
+    pub declared: bool,
 }
 
 fn entries(dir: &Path) -> Vec<PathBuf> {
@@ -124,13 +127,9 @@ impl Project {
             return;
         }
         let mut local = LocalClasspath::default();
-        for base in [dir.to_owned(), dir.join(".jdtls")] {
-            local
-                .jars
-                .extend(crate::eclipse::libraries(root, &base, &mut local.sources));
-        }
-        if !local.jars.is_empty() {
-            local.declared = true;
+        crate::eclipse::load(root, dir, &mut local);
+        crate::eclipse::load(root, &dir.join(".jdtls"), &mut local);
+        if local.declared || !local.test_roots.is_empty() {
             self.classpaths.insert(dir.to_owned(), local);
         }
         for path in entries(dir) {
@@ -264,7 +263,12 @@ impl LocalClasspath {
             .unwrap_or(21);
         let mut cp = home.as_deref().map_or(Vec::new(), |p| platform(p, release));
         if extra.is_empty() {
-            cp.extend(self.jars.iter().cloned())
+            cp.extend(
+                self.jars
+                    .iter()
+                    .filter(|p| !self.test_jars.contains(*p))
+                    .cloned(),
+            )
         } else {
             for p in extra {
                 if p.is_dir() {
