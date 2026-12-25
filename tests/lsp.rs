@@ -640,6 +640,65 @@ fn jdk_definition() {
     c.shutdown();
 }
 #[test]
+fn duplicate_sources_are_navigable_but_unsafe_to_refactor() {
+    let mut c = Client::start(Value::Null, json!({"offline":true}));
+    let app = "file:///app/Use.java";
+    let a = "file:///first/dep/Tool.java";
+    let b = "file:///second/dep/Tool.java";
+    let code = "package app; class Use { dep.Tool field; }";
+    let source = "package dep; public class Tool { public int value(){ return 1; } }";
+    c.open(app, code);
+    c.open(b, source);
+    c.open(a, source);
+    c.ready();
+    let params = at(app, code, "Tool");
+    let info = c.call("javaLsp/projectModel", params.clone());
+    assert_eq!(info["className"], "dep.Tool", "{info}");
+    assert!(info["ambiguous"] == true && info["origin"].is_null());
+    let candidates = &info["sourceCandidates"];
+    assert_eq!(candidates[0]["uri"], a);
+    assert_eq!(candidates[1]["uri"], b);
+    for method in ["textDocument/definition", "textDocument/typeDefinition"] {
+        assert_eq!(&c.call(method, params.clone()), candidates);
+    }
+    for uri in [a, b] {
+        let d = c.call(
+            "textDocument/diagnostic",
+            json!({"textDocument":{"uri":uri}}),
+        );
+        assert!(
+            d["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "duplicate-class"),
+            "{d}"
+        );
+        for word in ["Tool", "value"] {
+            let mut r = at(uri, source, word);
+            assert!(c.call("textDocument/prepareRename", r.clone()).is_null());
+            r["newName"] = json!("Renamed");
+            assert!(
+                c.response("textDocument/rename", r)
+                    .error
+                    .unwrap()
+                    .message
+                    .contains("duplicate")
+            );
+        }
+    }
+    c.change(b, 2, json!([{"text":source.replace("dep;","other;")}]));
+    let info = c.call("javaLsp/projectModel", params.clone());
+    assert_eq!(info["source"]["uri"], a);
+    assert_eq!(info["ambiguous"], false);
+    assert_eq!(c.call("textDocument/definition", params)["uri"], a);
+    assert!(
+        !c.call("textDocument/prepareRename", at(a, source, "value"))
+            .is_null()
+    );
+    c.shutdown();
+}
+#[test]
 fn test_helpers_are_hidden_from_production() {
     let mut c = Client::start(Value::Null, Value::Null);
     c.open(

@@ -52,11 +52,36 @@ public class Model extends Base<String> {{ public int since{v}() {{return {v};}}
                 uri, text = probe.as_uri(), probe.read_text()
                 lsp.open(uri, text)
                 for key in ["Model()", f"since{v}"]:
+                    info = lsp.call("javaLsp/projectModel", at(uri, text, key))
+                    assert info["className"] == "api.Model" and info["archive"] == str(first), info
+                    assert not info["ambiguous"] and info["shadowed"] == [str(second)], info
                     loc = lsp.call("textDocument/definition", at(uri, text, key))
                     loc = loc[0] if isinstance(loc, list) else loc
                     path = Path(unquote(urlparse(loc["uri"]).path))
                     assert path.read_bytes() == declarations[v], (first, release, key, path)
     print("10 classpath and multi-release selections matched javac and opened the matching sources")
+    with Lsp(options={"release": 17, "classpath": [str(a), str(b)], "offline": True}) as lsp:
+        lsp.ready()
+        code = "class Use { api.Model value = new api.Model(); }"
+        lsp.open(uri, code)
+        left = (root / "left/Model.java").as_uri()
+        right = (root / "right/Model.java").as_uri()
+        for src in [right, left]:
+            lsp.open(src, "package api; public class Model {}")
+        for key in ["Model value", "Model()"]:
+            query = at(uri, code, key)
+            info = lsp.call("javaLsp/projectModel", query)
+            assert info["ambiguous"] and info["archive"] is None, info
+            assert info["shadowed"] == [str(a), str(b)]
+            loc = lsp.call("textDocument/definition", query)
+            assert loc == info["sourceCandidates"] and [item["uri"] for item in loc] == [left, right], loc
+        lsp.close(right)
+        info = lsp.call("javaLsp/projectModel", query)
+        assert info["source"]["uri"] == left and info["shadowed"] == [str(a), str(b)], info
+        lsp.close(left)
+        info = lsp.call("javaLsp/projectModel", query)
+        assert info["archive"] == str(a) and info["shadowed"] == [str(b)], info
+    print("Conflicting live sources, ordered shadowed archives and recovery passed")
 
     # A member class needs an enclosing instance in bytecode. A static
     # nested class can instead take the outer type as an ordinary input.

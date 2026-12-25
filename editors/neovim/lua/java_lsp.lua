@@ -55,6 +55,42 @@ local function execute(buf, command, args)
     function(err) if err then report(err) end end)
 end
 
+local function explain(err, model, ctx)
+  if err then return report(err) end
+  if not model or api.nvim_get_current_buf() ~= ctx.bufnr then return end
+  local lines = { "Java " .. model.release }
+  local function line(label, value)
+    if type(value) == "string" then table.insert(lines, label .. "  " .. value) end
+  end
+  line("Target", model.target)
+  line("Scope", model.scope)
+  line("JDK", model.jdk)
+  line("Class", model.className)
+  line("Module", model.dependencyModule)
+  line("Origin", model.origin)
+  line("Artifact", model.coordinates)
+  line("Archive", model.archive)
+  local function source(loc)
+    if type(loc) == "table" then
+      line("Source", vim.uri_to_fname(loc.uri) .. ":" .. (loc.range.start.line + 1))
+    end
+  end
+  source(model.source)
+  if model.ambiguous then
+    table.insert(lines, "Duplicate declarations")
+    for _, loc in ipairs(model.sourceCandidates) do source(loc) end
+  elseif type(model.origin) ~= "string" then
+    table.insert(lines, "No matching class in this target")
+  end
+  for _, path in ipairs(model.shadowed) do line("Shadowed", path) end
+  if model.stale then table.insert(lines, "Build model is stale") end
+  if model.incomplete then table.insert(lines, "Classpath is incomplete") end
+  if type(model.unresolved) == "table" then
+    for _, item in ipairs(model.unresolved) do line("Unresolved", item) end
+  end
+  vim.lsp.util.open_floating_preview(lines, "text", { focus_id = "java-lsp-project", border = "single" })
+end
+
 local function attach(c, buf)
   -- Keep mappings installed by the user's configuration.
   api.nvim_buf_call(buf, function()
@@ -95,6 +131,11 @@ local function attach(c, buf)
     params.version = vim.lsp.util.buf_versions[buf]
     return params
   end
+  cmd("Explain", function(arg)
+    local params = current_position()
+    if arg.args ~= "" then params.className = arg.args end
+    request(buf, "javaLsp/projectModel", params, explain)
+  end, "?")
   cmd("Inline", function() request(buf, "javaLsp/inline", current_position()) end)
   cmd("Generate", function(arg)
     local args = arg.fargs

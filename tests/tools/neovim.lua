@@ -114,6 +114,22 @@ local function spark()
     'import org.apache.spark.sql.SparkSession;\nclass Job { SparkSession run(){ return SparkSession.builder().appName("demo").getOrCreate(); } }')
   local c = ready(buf)
   cursor(buf, "appName")
+  local function explain(cmd, expected)
+    vim.cmd("JavaLspExplain" .. cmd)
+    local found
+    until_done(function()
+      for _, win in ipairs(api.nvim_list_wins()) do
+        if api.nvim_win_get_config(win).relative ~= "" then
+          local text = content(api.nvim_win_get_buf(win))
+          if text:find(expected, 1, true) then found = win; return true end
+        end
+      end
+    end)
+    api.nvim_win_close(found, true)
+  end
+  explain("", "spark-sql-api_2.13-4.0.0.jar")
+  explain(" java.lang.String", "java.base")
+  explain(" example.Missing", "No matching class")
   local params = vim.lsp.util.make_position_params(0, "utf-16")
   local result = query(c, "textDocument/completion", params, buf)
   assert(vim.iter(result.items):any(function(item) return item.label == "appName" end))

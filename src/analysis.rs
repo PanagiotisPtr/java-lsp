@@ -10,6 +10,7 @@ pub mod highlight;
 mod inspections;
 mod java;
 mod lookup;
+mod model;
 mod projection;
 mod refactor;
 mod resolve;
@@ -247,6 +248,12 @@ impl World {
         self.libs_at(&f.uri)
     }
     fn dependency_source(&self, f: &File, owner: &str, m: Option<&Method>) -> Option<Value> {
+        if let Some(locations) = self.duplicates(f, owner) {
+            // Do not navigate to a third, binary copy of a conflicted type.
+            return m
+                .is_none_or(|m| m.flags.contains(Flags::CTOR))
+                .then_some(Value::Array(locations));
+        }
         let (src, token) = self.dependency_declaration(f, owner, m)?;
         Some(json!({"uri":src.uri,"range":src.text.range(token)}))
     }
@@ -333,49 +340,6 @@ impl World {
             .is_some_and(|entries| entries.iter().any(|(src, _)| self.visible(f, &src.uri)))
             || self.libraries(f).contains(name) && self.binary_visible(f, name)
     }
-    fn model(&self, uri: &str, name: Option<&str>) -> Value {
-        let target = self.target(uri);
-        let libs = self.libs_at(uri);
-        let (scala, kotlin) = self.languages(uri);
-        let source = name.and_then(|n| self.source(self.files.get(uri)?, n));
-        let dependency = source.and_then(|(uri, _, _)| self.target(uri));
-        let archive = name
-            .filter(|_| source.is_none())
-            .and_then(|n| libs.archive(n));
-        let folder = self.folder(uri);
-        let origin = source.map(|_| "source").or_else(|| {
-            archive.map(|p| {
-                if libs.home.as_ref().is_some_and(|home| p.starts_with(home)) {
-                    "jdk"
-                } else if target.is_some() {
-                    "build"
-                } else if folder.is_none_or(|f| !f.root.classpath.is_empty()) {
-                    "classpath"
-                } else {
-                    "unmanaged"
-                }
-            })
-        });
-        json!({
-           "scalaVersion":scala, "kotlinVersion":kotlin,"kotlinModule":self.kotlin_module(uri),
-           "stale":folder.is_some_and(|s|s.stale(uri)),
-           "localRoot":folder.map(|s|s.local_root(uri)),
-           "unresolved":folder.map(|s|s.unresolved(uri)),
-           "target":target.map(|t|&t.set.id),"build":target.map(|t|t.build),
-           "scope":target.map(|t|t.set.scope.as_str()).or_else(||folder?.local_scope(uri)),"release":libs.release, "preview": self.preview_enabled(uri),
-           "jdk":libs.home,
-           "buildRoot":target.map(|t|t.set.build_root.as_ref().unwrap_or(&t.root)),
-           "sourceRoots":target.map(|t|&t.roots),
-           "sourceDependencies":target.map(|t|&t.set.deps),
-           "module":self.module(uri).map(|m|&m.name),
-           "origin":origin, "dependencyTarget":dependency.map(|t| &t.set.id),
-           "source":source.map(|(uri,f,i)|json!({"uri":uri,"range":f.text.range(i)})),
-           "dependencyModule":source.and_then(|(uri,_,_)|self.module(uri))
-               .or_else(||name.filter(|_|archive.is_some()).and_then(|s|libs.module(s))).map(|m|&m.name),
-           "archive":archive, "coordinates":archive.and_then(|p|libs.artifacts.get(p).cloned().or_else(||crate::import::download::coordinates(p))),
-           "incomplete":folder.is_some_and(|s|s.incomplete(uri)) || libs.home.is_none() || !libs.unavailable.is_empty(),
-        })
-    }
     fn source(&self, f: &File, owner: &str) -> Option<(&str, &File, usize)> {
         let src = self.sources(f, owner)?;
         Some((&src.primary.uri, src.primary, src.token))
@@ -452,6 +416,12 @@ impl World {
                 || self.libraries(f).home.is_none()
                 || folder.is_some_and(|x| x.incomplete(&f.uri));
             let mut out = view.diagnostics(f, broken);
+            for c in &f.classes {
+                if self.duplicates(f, &c.name).is_some() {
+                    out.push(json!({"range":f.text.range(c.token),"severity":1,"source":"java-lsp",
+                        "code":"duplicate-class","message":format!("Duplicate class {} in this source set",c.name)}));
+                }
+            }
             if self.libraries(f).release >= 12 && !self.preview_enabled(&f.uri) {
                 view.preview_diagnostics(self, f, &mut out);
             }
@@ -589,7 +559,7 @@ impl World {
             .as_str()
             .ok_or("Missing document URI")?;
         if method == "javaLsp/projectModel" {
-            let mut model = self.model(uri, p["className"].as_str());
+            let mut model = self.model(uri, p);
             if p["includeAnalysis"] == true
                 && let Some(f) = self.files.get(uri)
             {

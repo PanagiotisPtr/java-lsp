@@ -91,7 +91,12 @@ impl<'a> Entity<'a> {
             return Some(json!({"uri":src.uri,"range":src.text.range(token)}));
         }
         if let Some(m) = &self.member {
-            return Some(json!([w.dependency_source(f, &m.m.owner, Some(&m.m))?]));
+            let loc = w.dependency_source(f, &m.m.owner, Some(&m.m))?;
+            return Some(if loc.is_array() {
+                loc
+            } else {
+                Value::Array(vec![loc])
+            });
         }
         if self.site.static_ || f.text.lang == Lang::Scala && self.site.ty.ends_with('$') {
             return w.dependency_source(f, base(&self.site.ty), None);

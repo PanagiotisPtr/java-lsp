@@ -255,11 +255,21 @@ impl Libraries {
     pub fn size_hint(&self) -> usize {
         self.archives.iter().map(|a| a.names().size_hint().0).sum()
     }
+    fn matches<'a>(&'a self, name: &str) -> impl Iterator<Item = (&'a Archive, u32)> {
+        self.packages
+            .get(split(name).0)
+            .into_iter()
+            .flatten()
+            .filter_map(move |&i| {
+                let archive = self.archives[i].as_ref();
+                Some((archive, archive.slot(name)?))
+            })
+    }
     fn find(&self, name: &str) -> Option<(&Archive, u32)> {
-        self.packages.get(split(name).0)?.iter().find_map(|&i| {
-            let archive = self.archives[i].as_ref();
-            Some((archive, archive.slot(name)?))
-        })
+        self.matches(name).next()
+    }
+    pub fn archives<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a Path> {
+        self.matches(name).map(|(a, _)| a.path.as_path())
     }
 
     // Start only when Java is open in this target. Don't hold obsolete

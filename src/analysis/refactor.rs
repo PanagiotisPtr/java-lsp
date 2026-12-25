@@ -274,6 +274,9 @@ impl<'a> Search<'a> {
         {
             return Err("Incomplete workspace index. Refresh the build before refactoring");
         }
+        if self.w.duplicate_class(f) {
+            return Err("Resolve duplicate class declarations before refactoring");
+        }
         if crate::sources::is_library(&f.uri) {
             return Err("Library sources are read-only");
         }
@@ -488,6 +491,9 @@ impl<'a> Search<'a> {
             return Err("Only unambiguous workspace declarations can be renamed");
         };
         let (src, token) = key.source(self.w).unwrap();
+        if new.is_none() && self.w.duplicate_class(src) {
+            return Ok(Value::Null);
+        }
         if src
             .declared_method(token)
             .is_some_and(|m| m.flags.contains(Flags::OPERATOR))
