@@ -14,7 +14,7 @@ from idea import BASE, BUILD, setup
 from lsp import Lsp, at, apply_edits, position
 
 EDITOR = BASE / "editor"
-EXPECTED = sorted(line for name in ("expected.tsv", "repairs.tsv", "templates.tsv")
+EXPECTED = sorted(line for name in ("expected.tsv", "repairs.tsv", "templates.tsv","functions.tsv")
                   for line in (EDITOR/name).read_text().splitlines())
 
 
@@ -23,7 +23,7 @@ def run_ide(idea, work):
     assert data["buildNumber"] == BUILD and data["productCode"] == "IC"
     jdk = Path(os.environ["JAVA_HOME"]).resolve()
     root = setup(work, jdk)
-    for name in ("Completion.java", "Repairs.java", "Templates.java"):
+    for name in ("Completion.java", "Repairs.java", "Templates.java", "Functions.java"):
         shutil.copy(EDITOR / name, root / "src/sample")
     output = work / "classes"
     output.mkdir()

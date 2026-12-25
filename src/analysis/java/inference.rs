@@ -58,15 +58,7 @@ impl View {
     ) -> Option<expected::Goal> {
         let arena = &self.db.unit(self.id)?.arena;
         let sema = self.db.unit_sema(self.id)?;
-        let id = arena
-            .exprs
-            .iter()
-            .rev()
-            .find(|e| {
-                let r = arena.expr_span(e.id).range;
-                self.original(r.start, r.end).as_ref() == Some(&bytes)
-            })?
-            .id;
+        let id = self.expression_id(bytes)?;
         let table = self.db.symbols().for_file(self.id);
         let inferred;
         let sam = if let Some(lambda) = sema.lambda_targets.get(&id) {

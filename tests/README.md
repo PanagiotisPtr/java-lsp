@@ -69,6 +69,7 @@ python3 tests/tools/releases.py --home "$JDK25" --releases 8-25
 python3 tests/tools/bindings.py --home "$JDK25" --releases 8-25 --full
 python3 tests/tools/archives.py
 python3 tests/tools/transform.py 8 11 17 21
+python3 tests/tools/functions.py 8 11 17 21
 python3 tests/tools/doc_links.py
 python3 tests/tools/doc_links.py --commons
 python3 tests/tools/javadoc.py --home "$JDK25" 11 17 21 23 25
@@ -82,6 +83,8 @@ python3 tests/tools/spring.py
 `doc_links.py` uses JDK 21 `DocTrees` to compare declaration positions for source links and binary owners, names and erased signatures for library links. Use `--commons` with the pinned Commons Lang checkout. When the Javadoc omits an overloaded method's parameters, the server must offer the compiler's choice and withhold automatic rename. `archives.py` also compiles three overloads with the same type variable name and checks signature help and navigation in live source and from a JAR.
 
 `javadoc.py` follows parameter tags back to declarations and checks hover, references and signature help after live renames and reordering. It also starts a rename and a signature change from a second file, moves and drops linked descriptions and retains the label on a renamed link. Both revisions must compile and pass `javadoc -Xdoclint:all -Werror`. From Java 23 it repeats the checks with Markdown comments.
+
+`functions.py` compares Java lambda and method reference rewrites with the two IntelliJ inspections recorded in `functions.tsv`. It compiles each accepted edit in isolation, the original program and a combined edit, runs assertions on each, and checks the unsaved changes and undo. `spark.py --run` applies both directions to a mixed-language job and executes the original and revised RDD operations in one Spark session.
 
 `transform.py` applies edits to Java buffers, compiles the original and modified classes side by side and checks the observable results. Generation cases exercise default interfaces, generic method bounds, varargs, checked exceptions, delegation and overload preservation. The headless Neovim suite previews, applies and undoes member generation and inlining.
 

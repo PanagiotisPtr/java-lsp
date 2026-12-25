@@ -76,6 +76,7 @@ Most projects need no configuration file. Local analysis recognizes Java pins fr
 - Navigate to declarations, implementations, references, type and call hierarchies, workspace symbols and dependency sources.
 - Check Java errors, flow warnings and resource usage. Organize imports and format Java code.
 - Request a quick fix at an error to import or qualify a static member, create missing types, members, parameters or locals from usage, handle checked exceptions, convert a value or repair a missing return. The server checks proposed repairs against a temporary revision before returning edits.
+- Use Java code actions to switch between a forwarding lambda and a method reference, including calls inside stream and Spark pipelines.
 - Rename across languages, move files, change parameters, extract an interface, extract or inline selected Java code and generate common members. The server returns edits for the client to review. Keep a clean working tree before broad refactorings.
 - Resolve common Lombok-generated members and inspect candidate Spring beans. Dynamic framework behavior has [known limits](docs/COMPATIBILITY.md).
 

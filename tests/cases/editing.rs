@@ -1408,3 +1408,73 @@ class Demo {
     );
     c.shutdown()
 }
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn functional_rewrites_preserve_captures_and_dispatch() {
+    let src = r#"import java.util.function.*;
+class Demo {
+    String name;
+    static String show(Demo d){return "static";}
+    String show(){return name;}
+    static String echo(String x){return x;}
+    Demo next(){return this;}
+    String tag(String key){return key + name;}
+    Function<Integer,String> both(){return x -> Integer.toString(x);}
+    Function<Demo,String> ambiguous(){return x -> x.show();}
+    Function<Demo,String> other(){return x -> show(x);}
+    Function<String,String> delayed(){return x -> next().tag(x);}
+    Function<String,String> throughInstance(){return x -> next().echo(x);}
+    Function<String,String> nullable(Demo d){return x -> d.tag(x);}
+    IntFunction<int[][]> dimensions(){return n -> new int[n][n];}
+    Function<String,String> keep(){return s -> tag(/* keep */ s);}
+    Function<String,String> now(){return x -> tag(x);}
+    Function<String,String> bound(int receiver){return next()::tag;}
+    Function<String,String> notes(){return this::/* keep */tag;}
+}"#;
+    for preview in [false, true] {
+        let mut c = Client::init(
+            json!({"capabilities":{"workspace":{"workspaceEdit":{"documentChanges":true}},
+                 "experimental":{"javaLsp":{"previewWorkspaceEdits":preview}}}}),
+        );
+        c.ready();
+        c.open(J, src);
+        for at in [
+            "-> Integer",
+            "-> x.show",
+            "-> show",
+            "-> next().tag",
+            "-> next().echo",
+            "-> d.tag",
+            "-> new int",
+            "-> tag(/*",
+        ] {
+            let items = actions(&mut c, J, src, at, "refactor.rewrite");
+            assert!(items.is_empty(), "{at} {items:?}");
+        }
+        for (marker, expected) in [
+            ("-> tag(x)", "return this::tag;"),
+            (
+                "::tag;",
+                "Demo receiver2 = java.util.Objects.requireNonNull(next()); return key -> receiver2.tag(key);",
+            ),
+            ("::/*", "return key -> this./* keep */tag(key);"),
+        ] {
+            let items = actions(&mut c, J, src, marker, "refactor.rewrite");
+            assert_eq!(items.len(), 1, "{marker}");
+            let item = &items[0];
+            let patch = if preview {
+                assert!(item["edit"].is_null());
+                assert_eq!(item["command"]["command"], "javaLsp.previewWorkspaceEdit");
+                &item["command"]["arguments"][0]
+            } else {
+                &item["edit"]
+            };
+            let doc = &patch["documentChanges"][0];
+            assert_eq!(doc["textDocument"]["version"], 1);
+            let changed = apply(src, &doc["edits"]);
+            assert!(changed.contains(expected), "{changed}");
+        }
+        c.shutdown();
+    }
+}

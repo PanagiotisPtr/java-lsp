@@ -143,7 +143,7 @@ fn capabilities(caps: &Value) -> Value {
     let mut result = json!({
         "experimental":{"javaLsp":{"changeSignature":true,"move":true,"extract":true,"inline":true,"generate":true,"beans":true}},
         "positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":2,"save":true},
-        "codeActionProvider":{"codeActionKinds":["quickfix","refactor.extract","refactor.inline","source.generate","source.organizeImports","source.addMissingImports"]},
+        "codeActionProvider":{"codeActionKinds":["quickfix","refactor.extract","refactor.inline","refactor.rewrite","source.generate","source.organizeImports","source.addMissingImports"]},
         "documentFormattingProvider":true,"documentRangeFormattingProvider":true,
         "foldingRangeProvider":true,"selectionRangeProvider":true,"inlayHintProvider":true,
         "semanticTokensProvider":{"legend":{"tokenTypes":crate::analysis::highlight::TOKENS,"tokenModifiers":crate::analysis::highlight::MODS},"range":true,"full":true},

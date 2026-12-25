@@ -2,6 +2,7 @@
 //! twice, silently discard a side effect, or guess a method reference target.
 mod reference;
 use super::*;
+pub(super) use reference::capture_receiver;
 use std::{
     cell::{LazyCell, OnceCell},
     ops::Range,
@@ -40,7 +41,7 @@ struct Parameter {
     ty: Option<String>,
     default_value: Option<String>,
 }
-fn source_type(ty: &str, lang: Lang) -> Result<String, &'static str> {
+pub(super) fn source_type(ty: &str, lang: Lang) -> Result<String, &'static str> {
     if ty.len() > 512
         || !id(ty)
         || !ty.chars().all(|c| ident(c) || ".<>[], ?".contains(c))

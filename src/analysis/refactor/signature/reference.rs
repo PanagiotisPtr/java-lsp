@@ -4,6 +4,32 @@ use super::*;
 
 const UNSAFE: &str = "Cannot preserve the target or evaluation of a callable reference";
 
+pub(in crate::analysis::refactor) fn capture_receiver(
+    r: &Resolver,
+    node: Node,
+    obj: Node,
+    patch: &mut Patch,
+) -> Result<String, &'static str> {
+    let f = r.f;
+    let t = &f.text;
+    let view = r.java.as_ref().ok_or(UNSAFE)?;
+    let qualifier = &t.source[obj.byte_range()];
+    // A bound reference captures (and null-checks) the receiver at
+    // creation, even when the function is never subsequently called.
+    let stmt = extract::statement(f, node).ok_or(UNSAFE)?;
+    let ty = view.selection(obj.byte_range()).ok_or(UNSAFE)?;
+    let ty = source_type(&r.w.java_spelling(f, &ty), Lang::Java)?;
+    let name = patch.local(f, "receiver");
+    let mut prefix = format!("{ty} {name} = java.util.Objects.requireNonNull(");
+    let range = t.index(obj.start_byte())..t.index(obj.end_byte());
+    track(r, &range, patch, stmt.start_byte(), prefix.len());
+    prefix.push_str(qualifier);
+    prefix.push_str(");");
+    prefix.push_str(&separator(t, stmt));
+    patch.prepend(f, stmt.start_byte(), prefix)?;
+    Ok(name)
+}
+
 impl Plan {
     pub(super) fn reference(
         &self,
@@ -89,20 +115,7 @@ impl Plan {
         {
             qualifier.to_owned()
         } else {
-            // A bound reference captures (and null-checks) the receiver at
-            // creation, even when the function is never subsequently called.
-            let stmt = extract::statement(f, node).ok_or(UNSAFE)?;
-            let ty = view.selection(obj.byte_range()).ok_or(UNSAFE)?;
-            let ty = source_type(&r.w.java_spelling(f, &ty), Lang::Java)?;
-            let name = patch.local(f, "receiver");
-            let mut prefix = format!("{ty} {name} = java.util.Objects.requireNonNull(");
-            let range = t.index(obj.start_byte())..t.index(obj.end_byte());
-            track(r, &range, patch, stmt.start_byte(), prefix.len());
-            prefix.push_str(qualifier);
-            prefix.push_str(");");
-            prefix.push_str(&separator(t, stmt));
-            patch.prepend(f, stmt.start_byte(), prefix)?;
-            name
+            capture_receiver(r, node, obj, patch)?
         };
 
         // Preserve the original invocation conversions, including unboxing

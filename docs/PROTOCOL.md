@@ -32,7 +32,9 @@ Inside a Java class, type a method name such as `toStr` or `ru` to complete an o
 
 For missing Java types the server tries suitable imports first. It offers nested declarations as ordinary text edits. Creating a top-level class, record, interface, annotation or enum in a new sibling file requires `workspace.workspaceEdit.documentChanges`, `create` in `resourceOperations`, and `transactional` or `undo` failure handling. The create operation precedes a text edit with a null version. Clients must fail if the file appeared since the request.
 
-Clients implementing their own cross-file preview can set `experimental.javaLsp.previewWorkspaceEdits` to `true` in client capabilities. Code actions affecting other files then use a client command named `javaLsp.previewWorkspaceEdit` with arguments `[workspaceEdit, {uri, version}]`. Check the originating document version before showing and applying the preview. The Neovim adapter uses this to guard file creation and grouped undo.
+Use `refactor.rewrite` on a Java lambda or method reference. For example, `row -> row.size()` can become `Row::size`. The reverse action chooses fresh parameter names and preserves varargs and constructor calls. A bound receiver such as `next()::read` may need a temporary and an immediate null check. The server verifies the functional interface and referenced descriptors in a temporary snapshot and skips changes it cannot verify.
+
+Clients implementing their own edit preview can set `experimental.javaLsp.previewWorkspaceEdits` to `true` in client capabilities. The callable rewrites and code actions affecting other files then use a client command named `javaLsp.previewWorkspaceEdit` with arguments `[workspaceEdit, {uri, version}]`. Check the originating document version before showing and applying the preview. The Neovim adapter uses this to guard file creation and grouped undo.
 
 ## Optional initialization settings
 

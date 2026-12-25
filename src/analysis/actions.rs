@@ -229,13 +229,19 @@ impl World {
         {
             actions.push(json!({"kind":"refactor.inline","title":"Inline and remove declaration","edit":edit}));
         }
+        if f.text.lang == Lang::Java
+            && requested(p, "refactor.rewrite")
+            && let Some(action) = search.function_action(f, p, region.clone())
+        {
+            actions.push(action);
+        }
         if f.text.lang == Lang::Java && requested(p, "source.generate") {
             search.generation_actions(f, p, &mut actions);
         }
         let single = requested(p, "quickfix");
         let all = requested(p, "source.addMissingImports");
         if !single && !all {
-            return Ok(Value::Array(actions));
+            return Ok(self.action_list(f, actions));
         }
         let mut words = BTreeMap::new();
         if single {
@@ -407,6 +413,10 @@ impl World {
                 actions.push(json!({"title":"Add unambiguous imports","kind":"source.addMissingImports","edit":edit}))
             }
         }
+        Ok(self.action_list(f, actions))
+    }
+
+    fn action_list(&self, f: &File, mut actions: Vec<Value>) -> Value {
         // A client that owns its own transactional preview must receive
         // the command alone, otherwise it will apply the edit before asking.
         if self.preview_workspace_edits
@@ -415,7 +425,10 @@ impl World {
             for action in &mut actions {
                 if action["edit"]["documentChanges"]
                     .as_array()
-                    .is_some_and(|docs| docs.iter().any(|d| d["textDocument"]["uri"] != f.uri))
+                    .is_some_and(|docs| {
+                        action["kind"] == "refactor.rewrite"
+                            || docs.iter().any(|d| d["textDocument"]["uri"] != f.uri)
+                    })
                 {
                     let edit = action.as_object_mut().unwrap().remove("edit").unwrap();
                     action["command"] = json!({"command":"javaLsp.previewWorkspaceEdit","title":action["title"],
@@ -423,7 +436,7 @@ impl World {
                 }
             }
         }
-        Ok(Value::Array(actions))
+        Value::Array(actions)
     }
 }
 

@@ -203,6 +203,30 @@ local function repair(c)
   assert(not vim.uv.fs_lstat(path))
   assert(not errors[1], errors[1])
   print("Java create-type action, preview, stale document, no overwrite, definition and undo passed")
+  local rewrites = [[package demo;
+import java.util.function.Function;
+class Pipeline {
+    Function<String,Integer> parse() { return s -> Integer.parseInt(s); }
+    Function<String,String> trim() { return String::trim; }
+}]]
+  local pipeline = open("demo/Pipeline.java", "java", rewrites)
+  ready(pipeline)
+  for _, case in ipairs({
+    { "->", "Replace lambda with method reference", "Integer::parseInt" },
+    { "::", "Replace method reference with lambda", "receiver -> receiver.trim()" },
+  }) do
+    choose(pipeline,case[1],case[2])
+    includes(0,case[3])
+    press("q")
+    assert(content(pipeline)==rewrites)
+    choose(pipeline,case[1],case[2])
+    press("a")
+    includes(pipeline,case[3])
+    api.nvim_set_current_buf(pipeline)
+    vim.cmd("JavaLspUndo")
+    assert(content(pipeline)==rewrites and not errors[1], errors[1] or content(pipeline))
+  end
+  print("Callable conversion preview, cancellation, apply and undo passed")
   local original = [[package demo;
 class Wrapper {
     private final java.util.List<String> values = new java.util.ArrayList<>();

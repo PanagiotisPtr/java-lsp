@@ -1,7 +1,8 @@
 """Replay a Java job with unsaved Kotlin and Scala helpers against real Spark."""
 from fixtures import ROOT, SPARK, SCALA, KOTLIN, get_cp
 from mixed import compile_source
-from lsp import Lsp, at
+from lsp import Lsp, at, TRANSACTIONAL, apply_edits
+from functions import actions
 from pathlib import Path
 from urllib.parse import urlparse, unquote
 import argparse
@@ -28,7 +29,11 @@ public class Job {
     public static long execute(SparkSession session) {
         Dataset<Row> rows = new Ranges().build(session, 5L);
         Dataset<Row> data = new Columns().keep(rows, "id");
-        return data.filter("id >= 2").count();
+        Dataset<Row> selected = data.filter("id >= 2");
+        long count = selected.count();
+        int cells = selected.javaRDD().map(r -> r.size()).reduce(Integer::sum);
+        if (cells != count) throw new AssertionError(cells);
+        return count;
     }
     public static void main(String[] args) throws java.io.IOException {
         try (SparkSession s = SparkSession.builder().appName("java-lsp")
@@ -43,13 +48,16 @@ public class Job {
 '''
 
 
-def job(folder, cp, version, run):
+def job(folder, cp, version, run, converted):
     output = folder / "classes"
     output.mkdir(exist_ok=True)
     job = folder / "Job.java"
     ko = folder / "Columns.kt"
     sc = folder / "Ranges.scala"
-    job.write_text(JAVA)
+    # Execute both the original and the LSP rewrites in the same Spark session.
+    original = next(s for s in JAVA.splitlines() if "int cells =" in s)
+    job.write_text(converted.replace("        if (cells != count)",
+        original.replace("int cells", "int before") + "\n        if (before != count || cells != count)"))
     sc.write_text(SC)
     ko.write_text(KT)
     compiler = next(v for v in SCALA if v.startswith(version+"."))
@@ -72,10 +80,8 @@ def replay(label, binary, build=False, run=False):
     cp = get_cp(label)
     folder = ROOT / label / "job"
     folder.mkdir(exist_ok=True)
-    if build:
-        job(folder, cp, binary, run)
     opts = {"classpath":cp.split(os.pathsep), "trusted":False}
-    with Lsp(options=opts) as lsp:
+    with Lsp(options=opts, caps=TRANSACTIONAL) as lsp:
         java, kt, scala = [(folder/f).as_uri() for f in ("Job.java","Columns.kt","Ranges.scala")]
         for uri, code in [(java,JAVA),(kt,KT),(scala,SC)]:
             lsp.open(uri, code)
@@ -88,7 +94,7 @@ def replay(label, binary, build=False, run=False):
             assert not ds, (label,uri,ds)
         for word, owner in [("filter","Dataset"),("count","Dataset"),("builder","SparkSession"),
                             ("appName","SparkSession"),("getOrCreate","SparkSession")]:
-            p = at(java,JAVA,word)
+            p = at(java,JAVA,word+"(")
             resolved = lsp.call("javaLsp/resolve",p)
             assert owner in resolved["owner"], (label,word,resolved)
             completion = lsp.call("textDocument/completion",p)
@@ -115,6 +121,20 @@ def replay(label, binary, build=False, run=False):
         assert any(i["label"]=="filter" for i in items)
         lsp.change(java,JAVA,3)
         assert not lsp.diagnostics(java)
+        edits = []
+        for mark in ("->", "::sum"):
+            [action] = actions(lsp, JAVA, JAVA.index(mark), uri=java)
+            [change] = action["edit"]["documentChanges"]
+            assert change["textDocument"] == {"uri":java, "version":3}
+            edits.extend(change["edits"])
+        converted = apply_edits(JAVA, edits)
+        assert ".map(Row::size)" in converted and "-> Integer.sum(" in converted, converted
+        lsp.change(java, converted, 4)
+        assert not lsp.diagnostics(java)
+        lsp.change(java, JAVA, 5)
+        assert not lsp.diagnostics(java)
+    if build:
+        job(folder, cp, binary, run, converted)
     print(label, "passed", "including execution" if run else "", flush=True)
 
 

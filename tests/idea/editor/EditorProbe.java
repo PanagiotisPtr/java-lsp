@@ -42,6 +42,7 @@ public final class EditorProbe implements ApplicationStarter {
             PsiJavaFile file = javaFile(project, sample.resolve("Completion.java"));
             PsiJavaFile checks = javaFile(project, sample.resolve("Checks.java"));
             PsiJavaFile examples = javaFile(project, sample.resolve("Templates.java"));
+            PsiJavaFile functions = javaFile(project, sample.resolve("Functions.java"));
             Editor[] editor = new Editor[1];
             app.invokeAndWait(() -> {
                 Document document = PsiDocumentManager.getInstance(project).getDocument(file);
@@ -50,6 +51,7 @@ public final class EditorProbe implements ApplicationStarter {
             ProgressManager.getInstance().runProcess(() -> dumb.runReadActionInSmartMode(() -> {
                 completion(lines, project, file, editor[0]);
                 templates(lines, examples);
+                functions(lines, project, functions);
                 conflicts(lines, file);
                 inspections(lines, project, checks);
             }), new EmptyProgressIndicator());
@@ -172,6 +174,22 @@ public final class EditorProbe implements ApplicationStarter {
                 }
             }
             lines.add("template\t" + key + "\t" + String.join(",", results));
+        }
+    }
+
+    private static void functions(List<String> out, Project project, PsiJavaFile file) {
+        var tools = List.of(
+            new LocalInspectionToolWrapper(new LambdaCanBeMethodReferenceInspection()),
+            new LocalInspectionToolWrapper(new com.siyeh.ig.style.MethodRefCanBeReplacedWithLambdaInspection()));
+        var issues = InspectionEngine.inspectEx(tools, file, InspectionManager.getInstance(project), true,
+                                               ProgressManager.getInstance().getProgressIndicator());
+        for (var entry : issues.entrySet()) {
+            for (ProblemDescriptor problem : entry.getValue()) {
+                var fixes = problem.getFixes();
+                var owner = com.intellij.psi.util.PsiTreeUtil.getParentOfType(problem.getPsiElement(), PsiMethod.class);
+                if (owner == null || fixes == null) continue;
+                for (var fix : fixes) out.add("function\t" + owner.getName() + "\t" + fix.getName());
+            }
         }
     }
 

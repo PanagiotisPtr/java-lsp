@@ -14,6 +14,9 @@ type Links = BTreeMap<(String, String, String), usize>;
 // must reappear with their original descriptors at *each* use.
 pub(super) enum LinkEdit<'a> {
     Add(&'a str, &'a str),
+    Function {
+        capture: bool,
+    },
     Inline {
         member: &'a Method,
         body: Range<usize>,
@@ -23,27 +26,20 @@ pub(super) enum LinkEdit<'a> {
 
 impl java::View {
     pub(in crate::analysis) fn selection(&self, bytes: Range<usize>) -> Option<String> {
-        let arena = &self.db.unit(self.id)?.arena;
         let sema = self.db.unit_sema(self.id)?;
-        for id in (0..arena.expr_count()).map(ExprId).rev() {
-            let r = arena.expr_span(id).range;
-            if self.original(r.start, r.end).as_ref() == Some(&bytes) {
-                let ty = sema.get_type(id);
-                if ty.is_error()
-                    || matches!(ty, Type::Void | Type::Null)
-                    || matches!(
-                        sema.get_resolution(id),
-                        Some(Resolution::Type(_) | Resolution::Package(_))
-                    )
-                {
-                    return None;
-                }
-                let s = ty.to_string().replace('$', ".");
-                return (!s.starts_with('?') && !s.contains(['#', '&']) && s.len() <= 1024)
-                    .then_some(s);
-            }
+        let id = self.expression_id(bytes)?;
+        let ty = sema.get_type(id);
+        if ty.is_error()
+            || matches!(ty, Type::Void | Type::Null)
+            || matches!(
+                sema.get_resolution(id),
+                Some(Resolution::Type(_) | Resolution::Package(_))
+            )
+        {
+            return None;
         }
-        None
+        let s = ty.to_string().replace('$', ".");
+        (!s.starts_with('?') && !s.contains(['#', '&']) && s.len() <= 1024).then_some(s)
     }
 
     // An expression which still compiles can bind to a different overload
@@ -52,8 +48,32 @@ impl java::View {
         let arena = &self.db.unit(self.id)?.arena;
         let unit = self.db.unit_sema(self.id)?;
         let mut links = BTreeMap::new();
+        let mut capture = matches!(edit, Some(LinkEdit::Function { capture: true }));
         for id in (0..arena.expr_count()).map(ExprId) {
-            let (owner, name, sig) = if let Some(r) = unit.method_ref_targets.get(&id) {
+            let reference = unit.method_ref_targets.get(&id);
+            if matches!(edit, Some(LinkEdit::Function { .. }))
+                && let Some(sam) = reference
+                    .map(|r| &r.functional)
+                    .or_else(|| unit.lambda_targets.get(&id))
+            {
+                *links
+                    .entry((
+                        sam.interface_name.clone(),
+                        format!("@{}", sam.sam_name),
+                        sam.instantiated_descriptor.clone(),
+                    ))
+                    .or_default() += 1;
+                // Array construction is a JVM instruction, not a call.
+                if reference.is_some_and(|r| {
+                    matches!(
+                        r.kind,
+                        ristretto_compiler::sema::MethodRefKind::ArrayConstructor(_)
+                    )
+                }) {
+                    continue;
+                }
+            }
+            let (owner, name, sig) = if let Some(r) = reference {
                 (
                     r.owner.as_str(),
                     r.method_name.as_str(),
@@ -73,6 +93,14 @@ impl java::View {
                     _ => continue,
                 }
             };
+            if capture
+                && owner == "java/util/Objects"
+                && name == "requireNonNull"
+                && sig == "(Ljava/lang/Object;)Ljava/lang/Object;"
+            {
+                capture = false;
+                continue;
+            }
             let owner = owner.replace('/', ".");
             let mut count = 1;
             match edit {
@@ -103,7 +131,7 @@ impl java::View {
             }
             *links.entry((owner, name.into(), sig.into())).or_default() += count;
         }
-        Some(links)
+        (!capture).then_some(links)
     }
 }
 
@@ -148,7 +176,9 @@ impl Search<'_> {
                 .java(&after.files[&f.uri])
                 .filter(|v| !v.partial)
                 .ok_or("Incomplete transformed program")?;
+            let original = LinkEdit::Function { capture: false };
             let (old_edit, new_edit) = match edit.as_ref() {
+                Some(change @ LinkEdit::Function { .. }) => (Some(&original), Some(change)),
                 Some(change @ LinkEdit::Inline { .. }) => (Some(change), None),
                 other => (None, other),
             };

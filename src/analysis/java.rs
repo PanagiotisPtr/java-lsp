@@ -80,6 +80,21 @@ impl View {
         };
         Some(a as usize..b as usize)
     }
+    pub(in crate::analysis) fn expression_id(
+        &self,
+        bytes: std::ops::Range<usize>,
+    ) -> Option<ristretto_compiler::ast::ExprId> {
+        let arena = &self.db.unit(self.id)?.arena;
+        arena
+            .exprs
+            .iter()
+            .rev()
+            .find(|expr| {
+                let span = arena.expr_span(expr.id).range;
+                self.original(span.start, span.end).as_ref() == Some(&bytes)
+            })
+            .map(|expr| expr.id)
+    }
     pub fn location<'a>(&self, w: &'a World, span: Span) -> Option<(&'a File, usize)> {
         let path = self.db.file(span.file)?.path.to_str()?;
         let mut src = w

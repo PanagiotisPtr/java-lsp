@@ -1,6 +1,7 @@
 //! Refactor declarations, not spellings. Linked accessors, overrides and
 //! aliases must still resolve to their original declarations after the edit.
 mod extract;
+mod function;
 mod generate;
 mod inline;
 mod interface;
