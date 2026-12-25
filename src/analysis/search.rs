@@ -9,27 +9,18 @@ use std::{
 };
 
 impl File {
-    pub(super) fn java_reference(&self, at: usize) -> Option<tree_sitter::Node<'_>> {
-        let t = &self.text;
-        let prev = t.word(at.wrapping_sub(1));
-        if t.lang != Lang::Java || prev != "::" && !prev.ends_with('>') {
-            return None;
-        }
-        let pos = t.tokens.get(at)?;
-        let n = t
-            .tree
-            .get()?
-            .root_node()
-            .named_descendant_for_byte_range(pos.start(), pos.end())?;
-        java::expected::parents(n)
-            .find(|p| p.kind() == "method_reference" && p.end_byte() == pos.end())
+    // Search also visits unopened files, whose outlines have tokens
+    // but no retained parse tree. Filter on spelling before resolution.
+    pub(super) fn possible_java_reference(&self, at: usize) -> bool {
+        let prev = self.text.word(at.wrapping_sub(1));
+        self.text.lang == Lang::Java && (prev == "::" || prev.ends_with('>'))
     }
 
     pub(super) fn constructor_keyword(&self, at: usize) -> bool {
         let t = &self.text;
         match t.word(at) {
             "this" | "super" => t.word(at + 1) == "(",
-            "new" => self.java_reference(at).is_some(),
+            "new" => self.possible_java_reference(at),
             _ => false,
         }
     }

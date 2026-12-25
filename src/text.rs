@@ -23,7 +23,7 @@ impl Lang {
         }
     }
 
-    fn parse(self, source: &str, old: Option<&Tree>) -> Option<Tree> {
+    pub(crate) fn parse(self, source: &str, old: Option<&Tree>) -> Option<Tree> {
         let lang = match self {
             Self::Java => tree_sitter_java::LANGUAGE,
             Self::Kotlin => tree_sitter_kotlin_ng::LANGUAGE,

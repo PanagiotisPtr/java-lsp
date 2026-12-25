@@ -834,6 +834,49 @@ fn type_parameters_have_scoped_navigation_and_rename() {
 }
 
 #[test]
+fn signature_changes_include_closed_callers_with_cold_and_cached_outlines() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let src = "class Person {Person(int tens,int ones){} static int pair(int left,int right){return left*10+right;} }";
+    let caller = "class Caller {
+        interface Factory {Person make(int a,int b);}
+        interface Pair {int apply(int a,int b);}
+        Factory f = Person::new;
+        Pair p = Person::pair;
+        int n(){return 2;}
+        int test(){return Person.pair(n(),n());}
+    }";
+    let class = root.join("Person.java");
+    let user = root.join("Caller.java");
+    std::fs::write(&class, src).unwrap();
+    std::fs::write(&user, caller).unwrap();
+    for _ in 0..2 {
+        let mut c = Client::start(json!(uri(&root)), Value::Null);
+        c.ready();
+        c.open(&uri(&class), src);
+        for (marker, expected) in [
+            ("Person(int", "new Person(ones, tens)"),
+            ("pair(int", "Person.pair(right, left)"),
+        ] {
+            let mut p = at(&uri(&class), src, marker);
+            p["parameters"] = json!([1, 0]);
+            let edit = c.call("javaLsp/changeSignature", p);
+            let out = changed(&edit, &uri(&user), caller);
+            assert!(out.contains(expected), "{out}");
+            if marker == "pair(int" {
+                assert!(
+                    out.contains("int left2 = n(); int right2 = n();")
+                        && out.contains("Person.pair(right2, left2)"),
+                    "{out}"
+                );
+            }
+            assert_eq!(std::fs::read_to_string(&user).unwrap(), caller);
+        }
+        c.shutdown()
+    }
+}
+
+#[test]
 fn constructor_signature_edits_follow_only_the_selected_overload() {
     let mut c = Client::start(Value::Null, Value::Null);
     let s = r#"class Person {

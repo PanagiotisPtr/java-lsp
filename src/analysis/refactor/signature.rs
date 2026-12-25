@@ -2,7 +2,34 @@
 //! twice, silently discard a side effect, or guess a method reference target.
 mod reference;
 use super::*;
-use std::ops::Range;
+use std::{
+    cell::{LazyCell, OnceCell},
+    ops::Range,
+};
+use tree_sitter::{Node, Tree};
+
+// A closed file may have many references but no syntax tree. Parse it
+// only for a structural edit, and release it before the next caller.
+#[derive(Default)]
+struct Syntax(OnceCell<Option<Tree>>);
+impl Syntax {
+    fn node<'a>(&'a self, f: &'a File, at: usize) -> Result<Node<'a>, &'static str> {
+        let t = &f.text;
+        let pos = t.tokens[at];
+        t.tree
+            .get()
+            .or_else(|| {
+                self.0
+                    .get_or_init(|| t.lang.parse(&t.source, None))
+                    .as_ref()
+            })
+            .and_then(|tree| {
+                tree.root_node()
+                    .named_descendant_for_byte_range(pos.start(), pos.end())
+            })
+            .ok_or("Cannot parse a caller for this signature change")
+    }
+}
 
 #[derive(Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -157,6 +184,7 @@ fn track(r: &Resolver, range: &Range<usize>, patch: &mut Patch, start: usize, of
 // and any exceptions happen before the next argument is evaluated.
 fn evaluate(
     r: &Resolver,
+    syntax: &Syntax,
     at: usize,
     member: &Member,
     args: &Arguments,
@@ -171,7 +199,8 @@ fn evaluate(
     {
         return Err(fail);
     }
-    let call = extract::node(f, &t.tokens[at].bytes())?
+    let call = syntax
+        .node(f, at)?
         .parent()
         .filter(|n| n.kind() == "method_invocation")
         .ok_or(fail)?;
@@ -516,7 +545,13 @@ impl Plan {
         replace_list(patch, f, bytes, text)
     }
 
-    fn call(&self, r: &Resolver, at: usize, patch: &mut Patch) -> Result<(), &'static str> {
+    fn call(
+        &self,
+        r: &Resolver,
+        syntax: &Syntax,
+        at: usize,
+        patch: &mut Patch,
+    ) -> Result<(), &'static str> {
         let f = r.f;
         let t = &f.text;
         if f.imports.iter().any(|imp| imp.span.contains(&at)) {
@@ -595,7 +630,7 @@ impl Plan {
                 && formal.get(*i).is_none_or(|ty| !movable(r, range, ty))
         });
         let temps = bind
-            .then(|| evaluate(r, at, member, &args, patch))
+            .then(|| evaluate(r, syntax, at, member, &args, patch))
             .transpose()?;
         let mut text = String::new();
         let mut gap = false;
@@ -798,24 +833,34 @@ impl Search<'_> {
                 .ok_or("Incompatible override")?;
             plan.declaration(self, f, method, &mut patch)?
         }
-        for hit in self.hits_except(&keys, None, true, broken)? {
-            let f = hit.file;
-            patch.check(f, hit.token);
-            if !hit.declaration
-                && !plan.same_positions(m.params.len())
-                && let Some(node) = f.java_reference(hit.token)
-            {
-                plan.reference(&Resolver::new(self.w, f), hit.token, node, &mut patch)?;
-                continue;
-            }
-            if let Some(name) = &plan.rename
-                && hit.alias.is_none()
-            {
-                let next = replacement(src, token, f, hit.token, name)?;
-                patch.edit(f, f.text.tokens[hit.token].bytes(), next)?;
-            }
-            if !hit.declaration {
-                plan.call(&Resolver::new(self.w, f), hit.token, &mut patch)?
+        let hits = self.hits_except(&keys, None, true, broken)?;
+        for group in hits.chunk_by(|a, b| std::ptr::eq(a.file, b.file)) {
+            let f = group[0].file;
+            let syntax = Syntax::default();
+            let resolver = LazyCell::new(|| Resolver::new(self.w, f));
+            for hit in group {
+                patch.check(f, hit.token);
+                if !hit.declaration
+                    && !plan.same_positions(m.params.len())
+                    && f.possible_java_reference(hit.token)
+                    && let Some(node) =
+                        java::expected::parents(syntax.node(f, hit.token)?).find(|p| {
+                            p.kind() == "method_reference"
+                                && p.end_byte() == f.text.tokens[hit.token].end()
+                        })
+                {
+                    plan.reference(&resolver, hit.token, node, &mut patch)?;
+                    continue;
+                }
+                if let Some(name) = &plan.rename
+                    && hit.alias.is_none()
+                {
+                    let next = replacement(src, token, f, hit.token, name)?;
+                    patch.edit(f, f.text.tokens[hit.token].bytes(), next)?;
+                }
+                if !hit.declaration {
+                    plan.call(&resolver, &syntax, hit.token, &mut patch)?
+                }
             }
         }
         if !m
