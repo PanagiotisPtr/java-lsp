@@ -229,6 +229,26 @@ def recover(root, doc, lib):
         local.unlink()
 
 
+def gradle_navigation(root):
+    # The binary is invisible until the trusted project is imported. Wait for
+    # the trust reply, then use the exact source on the original request.
+    from discovery import library, write
+    project = root / "managed"
+    member = 'public String name() {return "ok";}'
+    source = "package dep;\npublic class Tool { " + member + " }\n"
+    library(project / "other/tools.jar", "Tool", member)
+    with zipfile.ZipFile(project / "other/tools-sources.jar", "w") as archive:
+        archive.writestr("dep/Tool.java", source)
+    doc = write(project / "src/main/java/example/Job.java",
+                "package example; class Job { String get(){return new dep.Tool().name();} }")
+    write(project / "settings.gradle", "rootProject.name='shop'")
+    write(project / "build.gradle", "plugins { id 'java' }\ndependencies { implementation files('other/tools.jar') }\n")
+    cases = [["name()", "Tool.java", "java", "public String name()", "name"]]
+    cold = session(root, doc, cases, "Cold Gradle dependency through trust", prompts=1, offline=True)
+    warm = session(root, doc, cases, "Cached Gradle dependency", trusted=False, offline=True)
+    assert cold == warm and cold[0].read_text() == source
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--proof", type=Path, help="Also test an existing Spark 4.2.1 Proof.java read-only")
@@ -261,6 +281,7 @@ def main():
         doc = root / "local project/Uses.java"
         (doc.parent / "lib").mkdir(parents=True)
         local_sources(root, doc)
+        gradle_navigation(root)
     if args.proof:
         with tempfile.TemporaryDirectory() as tmp:
             replay(Path(tmp).resolve(), args.proof.resolve(), spark_cases(False))

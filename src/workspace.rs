@@ -132,6 +132,9 @@ pub struct Folder {
     pub incomplete: bool,
 }
 impl Folder {
+    pub fn needs_trust(&self) -> bool {
+        !self.builds.is_empty()
+    }
     fn local(&self, uri: &str) -> &Local {
         self.locals
             .iter()

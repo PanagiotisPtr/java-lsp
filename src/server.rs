@@ -412,7 +412,7 @@ impl Server<'_> {
             for folder in &view.folders {
                 let root = &folder.root;
                 if root.trust.is_none()
-                    && !folder.builds.is_empty()
+                    && folder.needs_trust()
                     && !self.prompts.values().any(|p| p == &root.path)
                 {
                     self.prompt(&root.path)?;
@@ -852,7 +852,7 @@ impl Server<'_> {
                     .world
                     .folders
                     .iter()
-                    .any(|f| f.root.path == path && !f.builds.is_empty())
+                    .any(|f| f.root.path == path && f.needs_trust())
             {
                 self.schedule(true)
             }
@@ -872,16 +872,36 @@ impl Server<'_> {
         Ok(())
     }
 
-    fn download(&mut self, r: &Response) -> Option<()> {
-        if self.options["offline"] == true || self.options["downloadSources"] == false {
-            return None;
-        }
+    fn wait_for_navigation(&mut self, r: &Response) -> Option<()> {
         let (request, flag) = self.pending.get(&r.id)?;
         if !navigation(&request.method) {
             return None;
         }
-        let archive = crate::sources::missing(r.result.as_ref()?)?;
+        let result = r.result.as_ref()?;
+        let missing = crate::sources::missing(result);
         let uri = request.params["textDocument"]["uri"].as_str()?;
+        // A fresh build has no dependency classpath until trust is decided.
+        // Keep unresolved navigation cancellable, even offline. Local hits
+        // such as a definition in the open buffer can return immediately.
+        if (result.is_null() || result.as_array().is_some_and(Vec::is_empty) || missing.is_some())
+            && let Some(folder) = self.world.folder(uri)
+            && folder.needs_trust()
+            && folder.root.trust != Some(true)
+            && let Some(root) = self.roots.iter().find(|r| r.path == folder.root.path)
+        {
+            if root.trust.is_none() && self.prompts.values().any(|p| p == &root.path) {
+                self.delayed.push((r.id.clone(), flag.clone()));
+                return Some(());
+            }
+            if root.trust == Some(true) && (self.active || self.scan_at.is_some()) {
+                // A just-approved import will reissue this request on install.
+                return Some(());
+            }
+        }
+        if self.options["offline"] == true || self.options["downloadSources"] == false {
+            return None;
+        }
+        let archive = missing?;
         if !self.world.libs_at(uri).class_path().any(|p| p == archive) {
             return None;
         }
@@ -966,7 +986,7 @@ impl Server<'_> {
                         .get(&response.id)
                         .is_some_and(|(_, flag)| Arc::ptr_eq(flag, &token)) =>
             {
-                if self.download(&response).is_some() {
+                if self.wait_for_navigation(&response).is_some() {
                     return Ok(());
                 }
                 self.pending.remove(&response.id);

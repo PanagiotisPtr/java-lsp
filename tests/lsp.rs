@@ -832,6 +832,66 @@ fn file_watching_without_client_support() {
 }
 
 #[test]
+fn first_definition_is_cancellable_while_build_trust_is_pending() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("settings.gradle"), "").unwrap();
+    fs::write(root.join("gradlew"), "#!/bin/sh\necho imported > count\n").unwrap();
+    let code = "class Use { Missing missing; Use self; }";
+    let main = uri(&root.join("Use.java"));
+    let mut c = Client::start(json!(uri(root)), json!({"watchFiles":false}));
+    let prompt = loop {
+        match c.rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+            Message::Request(r) => break r,
+            Message::Notification(n) => c.notes.push(n),
+            _ => panic!(),
+        }
+    };
+    c.ready();
+    c.open(&main, code);
+    let response = |c: &mut Client, id: i32| loop {
+        match c.rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+            Message::Response(r) => {
+                assert_eq!(r.id, id.into());
+                break r;
+            }
+            Message::Notification(n) => c.notes.push(n),
+            _ => panic!(),
+        }
+    };
+    for id in [91, 92] {
+        c.send(
+            Request::new(
+                id.into(),
+                "textDocument/definition".into(),
+                at(&main, code, "Missing"),
+            )
+            .into(),
+        );
+        // A local result can still be delivered before the trust decision.
+        let local = c.call("textDocument/definition", at(&main, code, "Use self"));
+        assert_eq!(local["uri"], main);
+        if id == 91 {
+            c.notify("$/cancelRequest", json!({"id":id}));
+            assert_eq!(response(&mut c, id).error.unwrap().code, -32800);
+        } else {
+            c.send(
+                lsp_server::Response::new_ok(
+                    prompt.id.clone(),
+                    json!({"title":"Local analysis only"}),
+                )
+                .into(),
+            );
+            let declined = response(&mut c, id);
+            assert!(declined.error.is_none() && declined.result.is_none_or(|v| v.is_null()));
+        }
+    }
+    assert!(!root.join("count").exists());
+    c.shutdown();
+}
+
+#[test]
 fn trust_and_model_cache_with_failed_refresh() {
     use std::{fs, os::unix::fs::PermissionsExt};
     let root = tempfile::tempdir().unwrap();
