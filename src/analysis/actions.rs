@@ -446,6 +446,12 @@ impl Search<'_> {
             Some(inspections::Fix::Text(title, span, change)) => {
                 let mut patch = refactor::Patch::default();
                 patch.edit(f, span.clone(), change)?;
+                if matches!(
+                    note["code"].as_str(),
+                    Some("UnnecessaryBoxing" | "UnnecessaryUnboxing")
+                ) {
+                    inspections::boxing::check(&mut patch, f, span.clone());
+                }
                 (title, Some(span), patch)
             }
             Some(inspections::Fix::Serial(token)) => {

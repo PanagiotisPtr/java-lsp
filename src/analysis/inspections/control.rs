@@ -1,12 +1,5 @@
 //! Control paths for Java loops and branches.
 use super::*;
-fn unparen(n: Node<'_>) -> Node<'_> {
-    if n.kind() == "parenthesized_expression" {
-        first(n).unwrap_or(n)
-    } else {
-        n
-    }
-}
 
 #[derive(Default)]
 pub(super) struct Loop<'a> {

@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess as sp
 import tempfile
 
-from idea import BASE, SAMPLE, compiled_edits, preferred, write
+from idea import BASE, SAMPLE, compiled_edits, preferred, run_variants
 from lsp import Lsp, apply_edits
 
 
@@ -14,7 +14,6 @@ def exercise(work, release):
     src = SAMPLE / "sample/Patterns.java"
     source = src.read_text()
     expected = json.loads((BASE / "expected.json").read_text())["Patterns"]
-    driver = (BASE / "PatternChecks.java").read_text()
     programs, all_edits = [source], []
     with Lsp(options={"release": release}, caps={"textDocument": {"diagnostic": {}}}) as client:
         client.ready()
@@ -35,15 +34,7 @@ def exercise(work, release):
         assert not client.diagnostics(src.as_uri())
         programs.append(changed)
 
-    checks = []
-    for i, program in enumerate(programs):
-        package = f"case{i}"
-        checks.append(f"{package}.PatternChecks.main(args);")
-        for name, body in (("Patterns", program), ("PatternChecks", driver)):
-            write(work / package / f"{name}.java", body.replace("package sample;", f"package {package};"))
-    write(work / "Main.java", "class Main { public static void main(String[] args) {" + "".join(checks) + "}}")
-    sp.run(["javac", "-proc:none", "--release", str(release), "-d", work, *sorted(work.rglob("*.java"))], check=True)
-    sp.run(["java", "-ea", "-cp", work, "Main"], check=True)
+    run_variants(work, release, "Patterns", "PatternChecks", programs)
     print(f"Java {release} ran the original, {len(problems)} isolated pattern fixes and the combined edit")
 
 

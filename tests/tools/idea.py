@@ -138,7 +138,8 @@ def fixes(server, path, source, diagnostics):
     code = apply_edits(source, edits)
     server.change(path.as_uri(), code, 2)
     remaining = server.diagnostics(path.as_uri())
-    expected = {"Bounds": (3, 3), "Checks": (8, 4), "Flow": (15, 4), "Guards": (16, 3), "Leaks": (8, 2), "Calls": (40, 50),
+    expected = {"Bounds": (3, 3), "Checks": (8, 4), "Flow": (15, 4), "Guards": (16, 3), "Leaks": (8, 2), "Calls": (41, 50),
+                "Boxing": (45, 3),
                 "Patterns": (18, 0), "Serialization": (17, 0)}
     assert (count, len(remaining)) == expected[path.stem], (path, edits, remaining)
     assert all(d["severity"] != 1 for d in remaining), remaining
@@ -189,16 +190,34 @@ def compare(source, classpath, expected_edits):
             print(f"Compiled {total} preferred edits across {len(files)} production files")
             return findings
         annotations = sorted((BASE / "src/org").rglob("*.java"))
-        javac = ["javac", "--release", "21", "-proc:none", "-d", work, *annotations, BASE / "Run.java", BASE / "PatternChecks.java"]
+        javac = ["javac", "--release", "21", "-proc:none", "-d", work, *annotations, BASE / "Run.java", BASE / "PatternChecks.java",
+                 BASE / "BoxingChecks.java"]
         sp.run([*javac, *files], check=True)
-        patterns = ["java", "-ea", "-cp", work, "sample.PatternChecks"]
-        sp.run(patterns, check=True)
+        def check_examples():
+            for driver in ("PatternChecks", "BoxingChecks"):
+                sp.run(["java", "-ea", "-cp", work, "sample." + driver], check=True)
+
+        check_examples()
         sp.run(["java", "-ea", "-cp", work, "sample.Run", "before"], check=True)
         sp.run([*javac, *sorted(Path(work).glob("*.java"))], check=True)
-        sp.run(patterns, check=True)
+        check_examples()
         assert sp.check_output(["java", "-ea", "-cp", work, "sample.Run"], text=True).strip() == "OK"
         print(f"{total} edits compiled and passed runtime assertions")
     return findings
+
+
+def run_variants(work, release, sample, driver_name, programs):
+    """Compile the original, every individual change and the combined edit in separate packages."""
+    driver = (BASE / f"{driver_name}.java").read_text()
+    checks = []
+    for i, program in enumerate(programs):
+        package = f"case{i}"
+        checks.append(f"{package}.{driver_name}.main(args);")
+        for name, body in ((sample, program), (driver_name, driver)):
+            write(work / package / f"{name}.java", body.replace("package sample;", f"package {package};"))
+    write(work / "Main.java", "class Main { public static void main(String[] args) {" + "".join(checks) + "}}")
+    sp.run(["javac", "-proc:none", "--release", str(release), "-d", work, *sorted(work.rglob("*.java"))], check=True)
+    sp.run(["java", "-ea", "-cp", work, "Main"], check=True)
 
 
 def compiled_edits(work, project, inspection):
@@ -252,6 +271,12 @@ def verify(cases, expected, sample, strict):
         # javac -Xlint:serial rejects these as effective callbacks.
         for row, col, width in ((39, 28, 11), (42, 30, 11), (76, 23, 11)):
             delta[0].add(("Serialization", row, col, width, "MissingSerialAnnotation", "WARNING"))
+        # Reboxing to Object/Integer, passing through a generic or varargs
+        # parameter, and concatenation can remove a null check. Other sites
+        # infer a different local type or leave an invalid statement.
+        for row, col, width in ((21, 47, 8), (22, 51, 8), (44, 21, 8), (49, 63, 11),
+                                (49, 80, 8), (51, 53, 8), (77, 22, 8), (81, 14, 8), (90, 65, 8)):
+            delta[0].add(("Boxing", row, col, width, "UnnecessaryUnboxing", "WARNING"))
         # sample.Run reproduces the NPE after modify() writes the field.
         delta[1].add(("Guards", 87, 21, 6, "DataFlowIssue", "WARNING"))
     if strict:
@@ -292,5 +317,5 @@ if __name__ == "__main__":
         if args.idea:
             cases = inspect(args.idea.resolve(), (args.work or Path(tmp)).resolve(), source, cp)
         else:
-            cases = compare(source, cp, 57 if args.spring_core else 147 if args.annotations else 120)
+            cases = compare(source, cp, 73 if args.spring_core else 296 if args.annotations else 269)
     verify(cases, expected, source == SAMPLE, args.strict or bool(args.idea))

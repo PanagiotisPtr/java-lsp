@@ -260,6 +260,29 @@ class Casts {
   assert(content(cast) == casts)
   print("Pattern variable preview, cancellation, navigation and undo passed")
 
+  local wrappers = [[package demo;
+class Wrappers {
+    Integer boxed(int i) { return Integer.valueOf(i); }
+    int number(Integer i) { return i.intValue(); }
+}]]
+  local wrapped = open("demo/Wrappers.java", "java", wrappers)
+  ready(wrapped)
+  for _, case in ipairs({
+    { "valueOf", "Remove explicit boxing", "Integer boxed(int i) { return i; }" },
+    { "intValue", "Remove explicit unboxing", "int number(Integer i) { return i; }" },
+  }) do
+    cursor(wrapped, case[1])
+    -- Separate fixture setup from the next interactive undo block.
+    vim.cmd("let &g:undolevels = &g:undolevels")
+    vim.lsp.buf.code_action({ apply = true, filter = function(action)
+      return action.title == case[2] and action.isPreferred
+    end })
+    until_done(function() return content(wrapped):find(case[3], 1, true) end)
+    vim.cmd("silent undo")
+    assert(content(wrapped) == wrappers, content(wrapped))
+  end
+  print("Primitive conversion quick fixes and undo passed")
+
   local profile = [[package demo;
 class Profile implements java.io.Serializable {
     private static final long serialVersionUID = 1L;

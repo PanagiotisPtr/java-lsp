@@ -23,6 +23,10 @@
       [53, 9, 4, "DataFlowIssue", "WARNING"]
     ],
     "org/springframework/asm/AnnotationWriter.java": [
+      [200, 74, 9, "UnnecessaryUnboxing", "WARNING"],
+      [202, 43, 12, "UnnecessaryUnboxing", "WARNING"],
+      [205, 79, 9, "UnnecessaryUnboxing", "WARNING"],
+      [207, 75, 10, "UnnecessaryUnboxing", "WARNING"],
       [211, 13, 9, "PatternVariableCanBeUsed", "WARNING"],
       [217, 16, 12, "PatternVariableCanBeUsed", "WARNING"],
       [223, 14, 10, "PatternVariableCanBeUsed", "WARNING"],
@@ -47,6 +51,9 @@
     "org/springframework/asm/ConstantDynamic.java": [
       [153, 20, 15, "PatternVariableCanBeUsed", "WARNING"]
     ],
+    "org/springframework/asm/Frame.java": [
+      [286, 46, 8, "UnnecessaryUnboxing", "WARNING"]
+    ],
     "org/springframework/asm/Handle.java": [
       [163, 11, 6, "PatternVariableCanBeUsed", "WARNING"]
     ],
@@ -54,9 +61,16 @@
       [37, 28, 16, "MissingSerialAnnotation", "WARNING"]
     ],
     "org/springframework/asm/MethodWriter.java": [
-      [1729, 4, 21, "DataFlowIssue", "WARNING"]
+      [1729, 4, 21, "DataFlowIssue", "WARNING"],
+      [1977, 52, 8, "UnnecessaryUnboxing", "WARNING"]
     ],
     "org/springframework/asm/SymbolTable.java": [
+      [484, 50, 8, "UnnecessaryUnboxing", "WARNING"],
+      [488, 52, 9, "UnnecessaryUnboxing", "WARNING"],
+      [492, 50, 12, "UnnecessaryUnboxing", "WARNING"],
+      [494, 46, 10, "UnnecessaryUnboxing", "WARNING"],
+      [496, 44, 9, "UnnecessaryUnboxing", "WARNING"],
+      [498, 48, 11, "UnnecessaryUnboxing", "WARNING"],
       [502, 11, 4, "PatternVariableCanBeUsed", "WARNING"],
       [512, 13, 6, "PatternVariableCanBeUsed", "WARNING"],
       [520, 22, 15, "PatternVariableCanBeUsed", "WARNING"]
@@ -96,12 +110,16 @@
     ],
     "org/springframework/cglib/proxy/CallbackHelper.java": [
       [66, 12, 21, "SizeReplaceableByIsEmpty", "WARNING"],
-      [78, 12, 21, "SizeReplaceableByIsEmpty", "WARNING"]
+      [78, 12, 21, "SizeReplaceableByIsEmpty", "WARNING"],
+      [91, 48, 8, "UnnecessaryUnboxing", "WARNING"]
     ],
     "org/springframework/cglib/proxy/Enhancer.java": [
       [754, 6, 24, "SizeReplaceableByIsEmpty", "WARNING"],
       [874, 3, 18, "IgnoreResultOfCall", "WARNING"],
-      [1227, 39, 12, "DataFlowIssue", "WARNING"]
+      [1227, 39, 12, "DataFlowIssue", "WARNING"],
+      [1254, 53, 8, "UnnecessaryUnboxing", "WARNING"],
+      [1259, 43, 8, "UnnecessaryUnboxing", "WARNING"],
+      [1269, 75, 8, "UnnecessaryUnboxing", "WARNING"]
     ],
     "org/springframework/cglib/proxy/Mixin.java": [
       [175, 26, 51, "DataFlowIssue", "WARNING"]

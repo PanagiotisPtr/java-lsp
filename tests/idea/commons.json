@@ -5,6 +5,14 @@
       [52, 34, 16, "MissingSerialAnnotation", "WARNING"]
     ],
     "org/apache/commons/lang3/ArrayUtils.java": [
+      [250, 53, 7, "UnnecessaryBoxing", "WARNING"],
+      [314, 47, 7, "UnnecessaryBoxing", "WARNING"],
+      [379, 52, 7, "UnnecessaryBoxing", "WARNING"],
+      [444, 51, 7, "UnnecessaryBoxing", "WARNING"],
+      [508, 49, 7, "UnnecessaryBoxing", "WARNING"],
+      [572, 49, 7, "UnnecessaryBoxing", "WARNING"],
+      [608, 47, 7, "UnnecessaryBoxing", "WARNING"],
+      [704, 49, 7, "UnnecessaryBoxing", "WARNING"],
       [1158, 35, 5, "ConstantValue", "WEAK WARNING"],
       [1184, 35, 5, "ConstantValue", "WEAK WARNING"],
       [1210, 35, 5, "ConstantValue", "WEAK WARNING"],
@@ -14,15 +22,55 @@
       [1314, 35, 5, "ConstantValue", "WEAK WARNING"],
       [1340, 35, 5, "ConstantValue", "WEAK WARNING"],
       [1371, 35, 5, "ConstantValue", "WEAK WARNING"],
+      [6023, 42, 7, "UnnecessaryBoxing", "WARNING"],
+      [6078, 36, 7, "UnnecessaryBoxing", "WARNING"],
+      [6133, 46, 7, "UnnecessaryBoxing", "WARNING"],
+      [6188, 40, 7, "UnnecessaryBoxing", "WARNING"],
+      [6243, 38, 7, "UnnecessaryBoxing", "WARNING"],
+      [6298, 42, 7, "UnnecessaryBoxing", "WARNING"],
+      [6353, 36, 7, "UnnecessaryBoxing", "WARNING"],
+      [6408, 38, 7, "UnnecessaryBoxing", "WARNING"],
       [8768, 38, 5, "PatternVariableCanBeUsed", "WARNING"],
-      [8771, 31, 5, "PatternVariableCanBeUsed", "WARNING"]
+      [8771, 31, 5, "PatternVariableCanBeUsed", "WARNING"],
+      [8821, 56, 7, "UnnecessaryBoxing", "WARNING"],
+      [8839, 66, 7, "UnnecessaryBoxing", "WARNING"],
+      [8857, 60, 7, "UnnecessaryBoxing", "WARNING"],
+      [8875, 58, 7, "UnnecessaryBoxing", "WARNING"],
+      [8893, 62, 7, "UnnecessaryBoxing", "WARNING"],
+      [8911, 56, 7, "UnnecessaryBoxing", "WARNING"],
+      [8929, 58, 7, "UnnecessaryBoxing", "WARNING"],
+      [8968, 53, 12, "UnnecessaryUnboxing", "WARNING"],
+      [8992, 33, 9, "UnnecessaryUnboxing", "WARNING"],
+      [9017, 53, 9, "UnnecessaryUnboxing", "WARNING"],
+      [9041, 33, 9, "UnnecessaryUnboxing", "WARNING"],
+      [9066, 53, 9, "UnnecessaryUnboxing", "WARNING"],
+      [9090, 33, 11, "UnnecessaryUnboxing", "WARNING"],
+      [9115, 53, 11, "UnnecessaryUnboxing", "WARNING"],
+      [9139, 33, 10, "UnnecessaryUnboxing", "WARNING"],
+      [9164, 53, 10, "UnnecessaryUnboxing", "WARNING"],
+      [9188, 33, 8, "UnnecessaryUnboxing", "WARNING"],
+      [9213, 53, 8, "UnnecessaryUnboxing", "WARNING"],
+      [9237, 33, 9, "UnnecessaryUnboxing", "WARNING"],
+      [9262, 53, 9, "UnnecessaryUnboxing", "WARNING"],
+      [9329, 33, 10, "UnnecessaryUnboxing", "WARNING"],
+      [9354, 53, 10, "UnnecessaryUnboxing", "WARNING"]
     ],
     "org/apache/commons/lang3/BooleanUtils.java": [
+      [266, 20, 12, "UnnecessaryUnboxing", "WARNING"],
+      [314, 23, 7, "UnnecessaryBoxing", "WARNING"],
+      [396, 36, 12, "UnnecessaryUnboxing", "WARNING"],
       [529, 16, 2, "StringEquality", "WARNING"],
       [532, 16, 2, "StringEquality", "WARNING"],
-      [741, 16, 2, "StringEquality", "WARNING"]
+      [566, 20, 12, "UnnecessaryUnboxing", "WARNING"],
+      [648, 21, 8, "UnnecessaryUnboxing", "WARNING"],
+      [741, 16, 2, "StringEquality", "WARNING"],
+      [926, 20, 12, "UnnecessaryUnboxing", "WARNING"],
+      [980, 20, 12, "UnnecessaryUnboxing", "WARNING"],
+      [1002, 20, 12, "UnnecessaryUnboxing", "WARNING"],
+      [1041, 20, 12, "UnnecessaryUnboxing", "WARNING"]
     ],
     "org/apache/commons/lang3/CharRange.java": [
+      [94, 29, 7, "UnnecessaryBoxing", "WARNING"],
       [137, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [287, 24, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
@@ -30,8 +78,18 @@
       [42, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [246, 22, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
+    "org/apache/commons/lang3/CharUtils.java": [
+      [246, 48, 9, "UnnecessaryUnboxing", "WARNING"],
+      [263, 31, 9, "UnnecessaryUnboxing", "WARNING"],
+      [315, 25, 7, "UnnecessaryBoxing", "WARNING"],
+      [336, 59, 7, "UnnecessaryBoxing", "WARNING"]
+    ],
     "org/apache/commons/lang3/DoubleRange.java": [
       [31, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/EnumUtils.java": [
+      [71, 20, 7, "UnnecessaryBoxing", "WARNING"],
+      [71, 82, 7, "UnnecessaryBoxing", "WARNING"]
     ],
     "org/apache/commons/lang3/IntegerRange.java": [
       [31, 30, 16, "MissingSerialAnnotation", "WARNING"]
@@ -71,15 +129,45 @@
       [8973, 12, 16, "SizeReplaceableByIsEmpty", "WARNING"]
     ],
     "org/apache/commons/lang3/Validate.java": [
-      [914, 12, 19, "SizeReplaceableByIsEmpty", "WARNING"]
+      [524, 77, 7, "UnnecessaryBoxing", "WARNING"],
+      [549, 75, 7, "UnnecessaryBoxing", "WARNING"],
+      [673, 75, 7, "UnnecessaryBoxing", "WARNING"],
+      [732, 72, 7, "UnnecessaryBoxing", "WARNING"],
+      [914, 12, 19, "SizeReplaceableByIsEmpty", "WARNING"],
+      [1064, 96, 7, "UnnecessaryBoxing", "WARNING"],
+      [1091, 94, 7, "UnnecessaryBoxing", "WARNING"],
+      [1174, 86, 7, "UnnecessaryBoxing", "WARNING"]
+    ],
+    "org/apache/commons/lang3/builder/CompareToBuilder.java": [
+      [1006, 23, 7, "UnnecessaryBoxing", "WARNING"]
     ],
     "org/apache/commons/lang3/builder/Diff.java": [
       [43, 30, 16, "MissingSerialAnnotation", "WARNING"]
     ],
     "org/apache/commons/lang3/builder/DiffBuilder.java": [
-      [168, 34, 16, "MissingSerialAnnotation", "WARNING"]
+      [168, 34, 16, "MissingSerialAnnotation", "WARNING"],
+      [281, 74, 7, "UnnecessaryBoxing", "WARNING"],
+      [281, 102, 7, "UnnecessaryBoxing", "WARNING"],
+      [307, 71, 7, "UnnecessaryBoxing", "WARNING"],
+      [307, 96, 7, "UnnecessaryBoxing", "WARNING"],
+      [333, 76, 7, "UnnecessaryBoxing", "WARNING"],
+      [333, 106, 7, "UnnecessaryBoxing", "WARNING"],
+      [399, 46, 7, "UnnecessaryBoxing", "WARNING"],
+      [399, 73, 7, "UnnecessaryBoxing", "WARNING"],
+      [426, 45, 7, "UnnecessaryBoxing", "WARNING"],
+      [426, 71, 7, "UnnecessaryBoxing", "WARNING"],
+      [452, 74, 7, "UnnecessaryBoxing", "WARNING"],
+      [452, 102, 7, "UnnecessaryBoxing", "WARNING"],
+      [478, 71, 7, "UnnecessaryBoxing", "WARNING"],
+      [478, 96, 7, "UnnecessaryBoxing", "WARNING"],
+      [563, 72, 7, "UnnecessaryBoxing", "WARNING"],
+      [563, 98, 7, "UnnecessaryBoxing", "WARNING"]
+    ],
+    "org/apache/commons/lang3/builder/EqualsBuilder.java": [
+      [887, 23, 7, "UnnecessaryBoxing", "WARNING"]
     ],
     "org/apache/commons/lang3/builder/HashCodeBuilder.java": [
+      [879, 23, 7, "UnnecessaryBoxing", "WARNING"],
       [895, 30, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
     "org/apache/commons/lang3/builder/IDKey.java": [
@@ -93,6 +181,18 @@
     ],
     "org/apache/commons/lang3/builder/StandardToStringStyle.java": [
       [41, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/builder/ToStringBuilder.java": [
+      [517, 55, 7, "UnnecessaryBoxing", "WARNING"],
+      [562, 55, 7, "UnnecessaryBoxing", "WARNING"],
+      [608, 55, 7, "UnnecessaryBoxing", "WARNING"],
+      [654, 55, 7, "UnnecessaryBoxing", "WARNING"],
+      [700, 55, 7, "UnnecessaryBoxing", "WARNING"],
+      [746, 55, 7, "UnnecessaryBoxing", "WARNING"],
+      [792, 55, 7, "UnnecessaryBoxing", "WARNING"],
+      [820, 53, 7, "UnnecessaryBoxing", "WARNING"],
+      [853, 55, 7, "UnnecessaryBoxing", "WARNING"],
+      [899, 55, 7, "UnnecessaryBoxing", "WARNING"]
     ],
     "org/apache/commons/lang3/builder/ToStringStyle.java": [
       [84, 34, 16, "MissingSerialAnnotation", "WARNING"],
@@ -109,10 +209,18 @@
       [553, 23, 11, "MissingSerialAnnotation", "WARNING"],
       [568, 34, 16, "MissingSerialAnnotation", "WARNING"],
       [587, 23, 11, "MissingSerialAnnotation", "WARNING"],
-      [596, 30, 16, "MissingSerialAnnotation", "WARNING"]
+      [596, 30, 16, "MissingSerialAnnotation", "WARNING"],
+      [2205, 33, 12, "UnnecessaryUnboxing", "WARNING"]
     ],
     "org/apache/commons/lang3/compare/ObjectToStringComparator.java": [
       [42, 30, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/apache/commons/lang3/concurrent/BasicThreadFactory.java": [
+      [150, 34, 7, "UnnecessaryBoxing", "WARNING"],
+      [175, 36, 7, "UnnecessaryBoxing", "WARNING"],
+      [332, 36, 7, "UnnecessaryBoxing", "WARNING"],
+      [339, 45, 8, "UnnecessaryUnboxing", "WARNING"],
+      [342, 45, 12, "UnnecessaryUnboxing", "WARNING"]
     ],
     "org/apache/commons/lang3/concurrent/CircuitBreakingException.java": [
       [29, 30, 16, "MissingSerialAnnotation", "WARNING"]
@@ -124,7 +232,8 @@
       [38, 30, 16, "MissingSerialAnnotation", "WARNING"]
     ],
     "org/apache/commons/lang3/concurrent/ConstantInitializer.java": [
-      [78, 37, 1, "PatternVariableCanBeUsed", "WARNING"]
+      [78, 37, 1, "PatternVariableCanBeUsed", "WARNING"],
+      [136, 52, 7, "UnnecessaryBoxing", "WARNING"]
     ],
     "org/apache/commons/lang3/concurrent/UncheckedExecutionException.java": [
       [30, 30, 16, "MissingSerialAnnotation", "WARNING"]
@@ -166,29 +275,73 @@
       [42, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [630, 23, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
+    "org/apache/commons/lang3/math/NumberUtils.java": [
+      [36, 46, 7, "UnnecessaryBoxing", "WARNING"],
+      [38, 45, 7, "UnnecessaryBoxing", "WARNING"],
+      [40, 51, 7, "UnnecessaryBoxing", "WARNING"],
+      [42, 55, 7, "UnnecessaryBoxing", "WARNING"],
+      [44, 54, 7, "UnnecessaryBoxing", "WARNING"],
+      [46, 54, 7, "UnnecessaryBoxing", "WARNING"],
+      [48, 60, 7, "UnnecessaryBoxing", "WARNING"],
+      [50, 49, 7, "UnnecessaryBoxing", "WARNING"],
+      [52, 48, 7, "UnnecessaryBoxing", "WARNING"],
+      [54, 54, 7, "UnnecessaryBoxing", "WARNING"],
+      [56, 46, 7, "UnnecessaryBoxing", "WARNING"],
+      [58, 45, 7, "UnnecessaryBoxing", "WARNING"],
+      [60, 51, 7, "UnnecessaryBoxing", "WARNING"],
+      [62, 52, 7, "UnnecessaryBoxing", "WARNING"],
+      [64, 51, 7, "UnnecessaryBoxing", "WARNING"],
+      [66, 57, 7, "UnnecessaryBoxing", "WARNING"],
+      [68, 49, 7, "UnnecessaryBoxing", "WARNING"],
+      [70, 48, 7, "UnnecessaryBoxing", "WARNING"],
+      [72, 54, 7, "UnnecessaryBoxing", "WARNING"],
+      [79, 55, 7, "UnnecessaryBoxing", "WARNING"],
+      [86, 55, 7, "UnnecessaryBoxing", "WARNING"],
+      [417, 50, 10, "UnnecessaryUnboxing", "WARNING"],
+      [431, 50, 11, "UnnecessaryUnboxing", "WARNING"],
+      [475, 27, 10, "UnnecessaryUnboxing", "WARNING"],
+      [479, 39, 11, "UnnecessaryUnboxing", "WARNING"],
+      [481, 53, 11, "UnnecessaryUnboxing", "WARNING"]
+    ],
     "org/apache/commons/lang3/mutable/MutableBoolean.java": [
-      [40, 30, 16, "MissingSerialAnnotation", "WARNING"]
+      [40, 30, 16, "MissingSerialAnnotation", "WARNING"],
+      [67, 27, 12, "UnnecessaryUnboxing", "WARNING"],
+      [114, 23, 7, "UnnecessaryBoxing", "WARNING"],
+      [182, 27, 12, "UnnecessaryUnboxing", "WARNING"],
+      [192, 23, 7, "UnnecessaryBoxing", "WARNING"]
     ],
     "org/apache/commons/lang3/mutable/MutableByte.java": [
-      [37, 30, 16, "MissingSerialAnnotation", "WARNING"]
+      [37, 30, 16, "MissingSerialAnnotation", "WARNING"],
+      [267, 20, 7, "UnnecessaryBoxing", "WARNING"],
+      [368, 20, 7, "UnnecessaryBoxing", "WARNING"]
     ],
     "org/apache/commons/lang3/mutable/MutableDouble.java": [
-      [35, 30, 16, "MissingSerialAnnotation", "WARNING"]
+      [35, 30, 16, "MissingSerialAnnotation", "WARNING"],
+      [273, 22, 7, "UnnecessaryBoxing", "WARNING"],
+      [394, 22, 7, "UnnecessaryBoxing", "WARNING"]
     ],
     "org/apache/commons/lang3/mutable/MutableFloat.java": [
-      [35, 30, 16, "MissingSerialAnnotation", "WARNING"]
+      [35, 30, 16, "MissingSerialAnnotation", "WARNING"],
+      [275, 21, 7, "UnnecessaryBoxing", "WARNING"],
+      [395, 21, 7, "UnnecessaryBoxing", "WARNING"]
     ],
     "org/apache/commons/lang3/mutable/MutableInt.java": [
-      [37, 30, 16, "MissingSerialAnnotation", "WARNING"]
+      [37, 30, 16, "MissingSerialAnnotation", "WARNING"],
+      [256, 23, 7, "UnnecessaryBoxing", "WARNING"],
+      [358, 23, 7, "UnnecessaryBoxing", "WARNING"]
     ],
     "org/apache/commons/lang3/mutable/MutableLong.java": [
-      [37, 30, 16, "MissingSerialAnnotation", "WARNING"]
+      [37, 30, 16, "MissingSerialAnnotation", "WARNING"],
+      [256, 20, 7, "UnnecessaryBoxing", "WARNING"],
+      [358, 20, 7, "UnnecessaryBoxing", "WARNING"]
     ],
     "org/apache/commons/lang3/mutable/MutableObject.java": [
       [36, 30, 16, "MissingSerialAnnotation", "WARNING"]
     ],
     "org/apache/commons/lang3/mutable/MutableShort.java": [
-      [37, 30, 16, "MissingSerialAnnotation", "WARNING"]
+      [37, 30, 16, "MissingSerialAnnotation", "WARNING"],
+      [256, 21, 7, "UnnecessaryBoxing", "WARNING"],
+      [368, 21, 7, "UnnecessaryBoxing", "WARNING"]
     ],
     "org/apache/commons/lang3/reflect/MethodUtils.java": [
       [356, 45, 35, "ConstantValue", "WARNING"]
@@ -219,19 +372,34 @@
       [74, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [440, 51, 19, "SizeReplaceableByIsEmpty", "WARNING"]
     ],
+    "org/apache/commons/lang3/text/FormattableUtils.java": [
+      [97, 89, 7, "UnnecessaryBoxing", "WARNING"]
+    ],
     "org/apache/commons/lang3/text/StrBuilder.java": [
       [268, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [2495, 25, 1, "PatternVariableCanBeUsed", "WARNING"],
       [2503, 29, 2, "PatternVariableCanBeUsed", "WARNING"]
     ],
+    "org/apache/commons/lang3/time/AbstractFormatCache.java": [
+      [112, 69, 8, "UnnecessaryUnboxing", "WARNING"],
+      [114, 69, 8, "UnnecessaryUnboxing", "WARNING"],
+      [116, 73, 8, "UnnecessaryUnboxing", "WARNING"],
+      [116, 95, 8, "UnnecessaryUnboxing", "WARNING"],
+      [154, 43, 7, "UnnecessaryBoxing", "WARNING"],
+      [239, 49, 7, "UnnecessaryBoxing", "WARNING"]
+    ],
     "org/apache/commons/lang3/time/DurationFormatUtils.java": [
       [129, 28, 4, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/apache/commons/lang3/time/DurationUtils.java": [
+      [212, 42, 7, "UnnecessaryBoxing", "WARNING"]
     ],
     "org/apache/commons/lang3/time/FastDateFormat.java": [
       [81, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [427, 29, 5, "PatternVariableCanBeUsed", "WARNING"]
     ],
     "org/apache/commons/lang3/time/FastDateParser.java": [
+      [124, 41, 8, "UnnecessaryUnboxing", "WARNING"],
       [617, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [859, 29, 5, "PatternVariableCanBeUsed", "WARNING"],
       [1079, 17, 10, "MissingSerialAnnotation", "WARNING"]
@@ -240,6 +408,7 @@
       [434, 41, 5, "PatternVariableCanBeUsed", "WARNING"],
       [878, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [1105, 30, 5, "PatternVariableCanBeUsed", "WARNING"],
+      [1241, 39, 9, "UnnecessaryUnboxing", "WARNING"],
       [1537, 17, 10, "MissingSerialAnnotation", "WARNING"]
     ],
     "org/apache/commons/lang3/time/GmtTimeZone.java": [

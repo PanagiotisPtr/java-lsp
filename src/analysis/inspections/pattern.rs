@@ -14,13 +14,6 @@ pub(in crate::analysis) struct Pattern {
     repeated: bool,
 }
 
-fn unparen(mut n: Node<'_>) -> Option<Node<'_>> {
-    while n.kind() == "parenthesized_expression" {
-        n = first(n)?;
-    }
-    Some(n)
-}
-
 impl<'a> Inspect<'a> {
     pub(super) fn pattern(&mut self, var: Node<'a>, cast: Node<'a>, tested: usize) -> Option<()> {
         let f = self.r.f;
@@ -33,7 +26,7 @@ impl<'a> Inspect<'a> {
         let name = var.child_by_field_name("name")?;
         let declared = decl.child_by_field_name("type")?;
         let cast_type = cast.child_by_field_name("type")?;
-        let value = unparen(cast.child_by_field_name("value")?)?;
+        let value = unparen(cast.child_by_field_name("value")?);
         let at = t.tokens.get(tested)?.bytes();
         let node = t
             .tree
@@ -41,7 +34,7 @@ impl<'a> Inspect<'a> {
             .root_node()
             .named_descendant_for_byte_range(at.start, at.end)?;
         let test = parents(node).find(|n| n.kind() == "instanceof_expression")?;
-        let left = unparen(test.child_by_field_name("left")?)?;
+        let left = unparen(test.child_by_field_name("left")?);
         let ty = test.child_by_field_name("right")?;
         let resolved = |n| self.r.w.ty_at(f, self.at(n), self.src(n));
         let target = resolved(cast_type);

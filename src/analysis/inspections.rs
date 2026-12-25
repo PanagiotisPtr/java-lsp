@@ -2,6 +2,7 @@
 //! declarations so an assignment through a shadowed name cannot clear a warning.
 mod access;
 mod bounds;
+pub(super) mod boxing;
 mod collections;
 mod contracts;
 mod control;
@@ -293,6 +294,7 @@ impl World {
             primitive: false,
             depth: 0,
         };
+        check.conversions(tree.root_node());
         let mut initial = BTreeMap::<&str, Flow>::new();
         for m in f.methods.iter().filter(|m| m.field()) {
             check
@@ -388,6 +390,14 @@ fn boxed_class(ty: &str) -> bool {
 }
 fn primitive(ty: &str) -> bool {
     types::boxed(ty) != ty && ty != "void"
+}
+fn unparen(mut n: Node<'_>) -> Node<'_> {
+    while n.kind() == "parenthesized_expression"
+        && let Some(inner) = first(n)
+    {
+        n = inner;
+    }
+    n
 }
 fn first(n: Node<'_>) -> Option<Node<'_>> {
     n.named_children(&mut n.walk())
