@@ -50,6 +50,9 @@ impl<'a> Inspect<'a> {
     pub(super) fn iterate(&mut self, n: Node<'a>, env: &mut Flow) -> Option<State> {
         let field = |key| n.child_by_field_name(key);
         let body = field("body")?;
+        if n.kind() == "for_statement" {
+            self.foreach(n);
+        }
         if let Some(init) = field("init") {
             self.eval(init, env);
         }

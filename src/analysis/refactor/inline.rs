@@ -5,7 +5,7 @@ use crate::{syntax::Binding, text::Text};
 use std::ops::Range;
 use tree_sitter::Node;
 
-fn remove(t: &Text, mut span: Range<usize>) -> EditResult<Range<usize>> {
+pub(in crate::analysis) fn remove(t: &Text, mut span: Range<usize>) -> EditResult<Range<usize>> {
     if t.comments.iter().any(|c| span.contains(&c.start())) {
         return Err("Removing the declaration would detach a comment");
     }

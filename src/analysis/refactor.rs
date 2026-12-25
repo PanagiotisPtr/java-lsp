@@ -13,6 +13,7 @@ mod signature;
 use super::*;
 use crate::syntax::property_names;
 pub(super) use extract::{before, indent, writes};
+pub(super) use inline::remove as remove_declaration;
 pub(super) use patch::Patch;
 pub(super) use repair::default_value;
 use resolve::Entity;
@@ -97,7 +98,7 @@ impl java::View {
         m.param_names.clone()
     }
 }
-fn fresh(used: &mut BTreeSet<String>, base: &str) -> String {
+pub(super) fn fresh(used: &mut BTreeSet<String>, base: &str) -> String {
     let mut name = base.to_owned();
     let mut n = 1;
     while !used.insert(name.clone()) {

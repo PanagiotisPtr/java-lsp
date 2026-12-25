@@ -117,9 +117,6 @@ impl<'a> Inspect<'a> {
 impl Pattern {
     pub(in crate::analysis) fn patch(self, f: &File) -> Option<Patch> {
         let t = &f.text;
-        if t.comments.iter().any(|c| self.decl.contains(&c.start())) {
-            return None;
-        }
         let mut patch = Patch::default();
         patch.lexical = true;
         let old = t.name(self.local);
@@ -159,17 +156,9 @@ impl Pattern {
                 }
             }
         }
-        // Remove a whole line if possible. Keep any trailing comment at
-        // its original indentation and preserve CRLF in the surrounding code.
-        let mut span = self.decl;
-        let line = t.line_start(t.row(span.start))..t.line_start(t.row(span.end) + 1);
-        let tail = &t.source[span.end..line.end];
-        if t.source[line.start..span.start].trim().is_empty() && tail.trim().is_empty() {
-            span = line;
-        } else {
-            span.end += tail.len() - tail.trim_start_matches([' ', '\t']).len();
-        }
-        patch.edit(f, span, "").ok()?;
+        patch
+            .edit(f, refactor::remove_declaration(t, self.decl).ok()?, "")
+            .ok()?;
         Some(patch)
     }
 }

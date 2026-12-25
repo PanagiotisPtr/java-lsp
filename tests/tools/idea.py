@@ -139,7 +139,7 @@ def fixes(server, path, source, diagnostics):
     server.change(path.as_uri(), code, 2)
     remaining = server.diagnostics(path.as_uri())
     expected = {"Bounds": (3, 3), "Checks": (8, 4), "Flow": (15, 4), "Guards": (16, 3), "Leaks": (8, 2), "Calls": (41, 53),
-                "Boxing": (45, 3), "Ends": (22, 22),
+                "Boxing": (45, 3), "Ends": (22, 22), "Loops": (20, 6),
                 "Patterns": (18, 0), "Serialization": (17, 0)}
     assert (count, len(remaining)) == expected[path.stem], (path, edits, remaining)
     assert all(d["severity"] != 1 for d in remaining), remaining
@@ -190,11 +190,12 @@ def compare(source, classpath, expected_edits):
             print(f"Compiled {total} preferred edits across {len(files)} production files")
             return findings
         annotations = sorted((BASE / "src/org").rglob("*.java"))
-        javac = ["javac", "--release", "21", "-proc:none", "-d", work, *annotations, BASE / "Run.java", BASE / "PatternChecks.java",
-                 BASE / "BoxingChecks.java", BASE / "EndChecks.java"]
+        drivers = ("PatternChecks", "BoxingChecks", "EndChecks", "LoopChecks")
+        javac = ["javac", "--release", "21", "-proc:none", "-d", work, *annotations,
+                 BASE / "Run.java", *(BASE / f"{name}.java" for name in drivers)]
         sp.run([*javac, *files], check=True)
         def check_examples():
-            for driver in ("PatternChecks", "BoxingChecks", "EndChecks"):
+            for driver in drivers:
                 sp.run(["java", "-ea", "-cp", work, "sample." + driver], check=True)
 
         check_examples()
@@ -253,6 +254,21 @@ def compiled_edits(work, project, inspection, *, level=None, partial=False):
 
     old, new = build(source, work / "before"), build(work / "changed", work / "after")
     return total, old, new
+
+
+def run_production(work, project, code, expected, driver, *, java_args=()):
+    count, old, new = compiled_edits(work, project, code, level=21, partial=True)
+    assert count == expected and old.keys() == new.keys()
+    jars = inputs(argparse.Namespace(commons=project == "commons", spring_core=project == "spring-core",
+                                    annotations=None))[1]
+    src = work / "Replay.java"
+    src.write_text(driver)
+    for build in ("before", "after"):
+        classes = work / build
+        cp = os.pathsep.join(map(str, [classes, *jars]))
+        sp.run(["javac", "-proc:none", "--release", "21", "-d", classes, "-cp", cp, src], check=True)
+        sp.run(["java", *java_args, "-ea", "-cp", cp, "Replay"], check=True)
+    print(f"{project} ran before and after {count} fixes across {len(old)} compiled classes")
 
 
 def findings(data):
@@ -322,5 +338,5 @@ if __name__ == "__main__":
         if args.idea:
             cases = inspect(args.idea.resolve(), (args.work or Path(tmp)).resolve(), source, cp)
         else:
-            cases = compare(source, cp, 93 if args.spring_core else 298 if args.annotations else 271)
+            cases = compare(source, cp, 115 if args.spring_core else 298 if args.annotations else 271)
     verify(cases, expected, source == SAMPLE, args.strict or bool(args.idea))

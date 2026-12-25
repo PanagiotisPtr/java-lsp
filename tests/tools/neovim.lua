@@ -329,6 +329,34 @@ class Casts {
   assert(content(cast) == casts)
   print("Pattern variable preview, cancellation, navigation and undo passed")
 
+  local loops = [[package demo;
+class Lengths {
+    int total(String[] words) {
+        int n = 0;
+        for (int i = 0; i < words.length; i++) {
+            final String word = words[i];
+            n += word.length();
+        }
+        return n;
+    }
+}]]
+  local lengths = open("demo/Lengths.java", "java", loops)
+  ready(lengths)
+  for _, key in ipairs({ "q", "a" }) do
+    choose(lengths, "for (", "Replace with enhanced for loop")
+    includes(0, "for (final String word : words)")
+    includes(0, "-            final String word = words[i];")
+    press(key)
+    if key == "a" then
+      cursor(lengths, "word.length")
+      local decl = query(c, "textDocument/definition", vim.lsp.util.make_position_params(0, "utf-16"), lengths)
+      assert(decl.range.start.line == 4, vim.inspect(decl))
+      vim.cmd("JavaLspUndo")
+    end
+    assert(content(lengths) == loops)
+  end
+  print("Enhanced for loop preview, cancellation, navigation and undo passed")
+
   local wrappers = [[package demo;
 class Wrappers {
     Integer boxed(int i) { return Integer.valueOf(i); }

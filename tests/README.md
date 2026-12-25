@@ -128,6 +128,8 @@ For a specific native JDK, pass `--home /absolute/jdk` to `releases.py` and `bin
 
 The IDE replays compare the server with checked-in results in `tests/idea`. Each enabled inspection in `Profile.xml` has a positive example. The replay compares file, code, severity and UTF-16 range and checks the named exceptions. `Run.java` exercises behavior before and after the preferred edits, including array contents, optional values and output from a modified string. To regenerate independently on Linux, pass `--idea /path/to/idea` to each of `idea.py` and `editor.py`. Each creates a new IDE configuration. Use the [pinned build and profile](../docs/COMPATIBILITY.md) and a JDK 21. An optional `--work` path retains the raw results in a new directory. Review differences against compiler behavior before changing expected outcomes.
 
+`loops.py` exercises the original, every accepted edit and the combined edit using `LoopChecks.java`. It checks overloads, raw casts, side effects, early exits and custom lists. Use `--projects` on JDK 21 to compile Spring Core and exercise its CGLIB classes before and after the edits. Only the test JVM for that library opens `java.lang` to CGLIB. With JDK 25, use `8 11 17 21 25` without `--projects` for all five target releases.
+
 `sequences.py` checks that Java 8 through 20 fixtures keep their original calls. It runs each Java 21 collection fix individually and together, checking iteration order, exact exception types, aliases, side effects and overrides. On JDK 25, pass `21 22 23 24 25` to check every supported release with sequenced collections. The optional `--projects` flag uses the production fixtures to run Commons Lang and Spring Core APIs before and after the applicable collection edits.
 
 `boxing.py` runs the original, every accepted fix in isolation and the combined change with `BoxingChecks.java`. It checks overloads, null exceptions, numeric limits, precedence, Boolean short-circuiting, comments and list removal. Run with JDK 25 and append `25` to the release list to check that API level. Neovim exercises both preferred fixes and ordinary undo.
@@ -143,6 +145,7 @@ python3 tests/tools/idea.py --commons --annotations 13.0
 python3 tests/tools/idea.py --commons --annotations 23.0.0
 python3 tests/tools/idea.py --spring-core
 python3 tests/tools/sequences.py --projects
+python3 tests/tools/loops.py --projects
 python3 tests/tools/boxing.py 8 11 17 21
 python3 tests/tools/idea.py --commons --identical UnnecessaryBoxing
 python3 tests/tools/idea.py --commons --identical UnnecessaryUnboxing

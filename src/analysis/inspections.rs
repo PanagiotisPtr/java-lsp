@@ -6,6 +6,7 @@ pub(super) mod boxing;
 mod collections;
 mod contracts;
 mod control;
+mod foreach;
 mod paths;
 mod pattern;
 mod resources;
@@ -20,6 +21,7 @@ pub(super) enum Fix {
     Text(&'static str, Range<usize>, String),
     Pattern(pattern::Pattern),
     Serial(usize),
+    Enhanced(Box<foreach::Enhanced>),
 }
 pub(super) struct Finding {
     pub note: Value,

@@ -26,4 +26,5 @@
   <inspection_tool class="UnnecessaryBoxing" enabled="true" level="WARNING" enabled_by_default="true"/>
   <inspection_tool class="UnnecessaryUnboxing" enabled="true" level="WARNING" enabled_by_default="true"/>
   <inspection_tool class="SequencedCollectionMethodCanBeUsed" enabled="true" level="WARNING" enabled_by_default="true"/>
+  <inspection_tool class="ForCanBeForeach" enabled="true" level="WARNING" enabled_by_default="true"/>
 </profile>

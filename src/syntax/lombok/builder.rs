@@ -2,28 +2,6 @@
 //! declaration or argument. Nested builders are never separate files.
 use super::*;
 
-fn singular(name: &str) -> Option<String> {
-    // Prefer the annotation's explicit spelling for irregular plurals.
-    let lower = name.to_ascii_lowercase();
-    if lower.ends_with("children") {
-        return Some(name[..name.len() - 3].into());
-    }
-    if let Some(base) = name.strip_suffix("ies") {
-        return Some(format!("{base}y"));
-    }
-    if [
-        "sses", "xes", "ches", "shes", "buses", "statuses", "aliases",
-    ]
-    .iter()
-    .any(|e| lower.ends_with(e))
-    {
-        return Some(name[..name.len() - 2].into());
-    }
-    name.strip_suffix('s')
-        .filter(|v| !v.ends_with('s'))
-        .map(str::to_owned)
-}
-
 struct Builder<'a> {
     owner: &'a str,
     ty: &'a str,

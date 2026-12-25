@@ -1,11 +1,9 @@
 """Check both the result and exception type of Java 21 collection migrations."""
 import argparse
-import os
-import subprocess as sp
 from pathlib import Path
 import tempfile
 
-from idea import SAMPLE, compiled_edits, inputs, preferred, run_variants
+from idea import SAMPLE, preferred, run_production, run_variants
 from lsp import Lsp, apply_edits
 
 CODE = "SequencedCollectionMethodCanBeUsed"
@@ -117,21 +115,6 @@ public class Replay {
 """}
 
 
-def production(work, project):
-    count, old, new = compiled_edits(work, project, CODE, level=21, partial=True)
-    assert count == (2 if project == "commons" else 20) and old.keys() == new.keys()
-    jars = inputs(argparse.Namespace(commons=project == "commons", spring_core=project == "spring-core",
-                                    annotations=None))[1]
-    src = work / "Replay.java"
-    src.write_text(DRIVERS[project])
-    for build in ("before", "after"):
-        classes = work / build
-        cp = os.pathsep.join(map(str, [classes, *jars]))
-        sp.run(["javac", "-proc:none", "--release", "21", "-d", classes, "-cp", cp, src], check=True)
-        sp.run(["java", "-ea", "-cp", cp, "Replay"], check=True)
-    print(f"{project} ran before and after {count} fixes across {len(old)} compiled classes")
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("releases", type=int, nargs="*", default=[8, 11, 17, 20, 21])
@@ -140,7 +123,7 @@ if __name__ == "__main__":
     if args.projects:
         for project in DRIVERS:
             with tempfile.TemporaryDirectory() as tmp:
-                production(Path(tmp), project)
+                run_production(Path(tmp), project, CODE, 2 if project == "commons" else 20, DRIVERS[project])
     for version in args.releases:
         with tempfile.TemporaryDirectory() as tmp:
             exercise(Path(tmp), version)

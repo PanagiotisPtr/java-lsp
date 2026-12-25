@@ -84,9 +84,14 @@
     "org/springframework/asm/TypePath.java": [
       [120, 28, 22, "SizeReplaceableByIsEmpty", "WARNING"]
     ],
+    "org/springframework/cglib/beans/BeanGenerator.java": [
+      [151, 2, 3, "ForCanBeForeach", "WARNING"]
+    ],
     "org/springframework/cglib/beans/BeanMap.java": [
+      [247, 2, 3, "ForCanBeForeach", "WARNING"],
       [312, 12, 8, "NullableProblems", "WARNING"],
-      [321, 19, 6, "NullableProblems", "WARNING"]
+      [321, 19, 6, "NullableProblems", "WARNING"],
+      [324, 2, 3, "ForCanBeForeach", "WARNING"]
     ],
     "org/springframework/cglib/beans/FixedKeySet.java": [
       [36, 17, 8, "NullableProblems", "WARNING"]
@@ -100,12 +105,20 @@
     "org/springframework/cglib/core/ClassesKey.java": [
       [41, 32, 14, "ConstantValue", "WARNING"]
     ],
+    "org/springframework/cglib/core/CodeEmitter.java": [
+      [632, 20, 3, "ForCanBeForeach", "WARNING"]
+    ],
+    "org/springframework/cglib/core/CollectionUtils.java": [
+      [61, 8, 3, "ForCanBeForeach", "WARNING"],
+      [70, 8, 3, "ForCanBeForeach", "WARNING"]
+    ],
     "org/springframework/cglib/core/DebuggingClassWriter.java": [
       [84, 72, 6, "IgnoreResultOfCall", "WARNING"]
     ],
     "org/springframework/cglib/core/EmitUtils.java": [
       [228, 41, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
       [239, 52, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
+      [254, 8, 3, "ForCanBeForeach", "WARNING"],
       [276, 24, 10, "ConstantValue", "WARNING"],
       [279, 48, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
       [801, 52, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
@@ -113,8 +126,17 @@
       [925, 12, 9, "DataFlowIssue", "WARNING"],
       [932, 12, 9, "ConstantValue", "WARNING"]
     ],
+    "org/springframework/cglib/core/MethodWrapper.java": [
+      [47, 8, 3, "ForCanBeForeach", "WARNING"]
+    ],
     "org/springframework/cglib/core/ReflectUtils.java": [
       [285, 26, 4, "ConstantValue", "WEAK WARNING"]
+    ],
+    "org/springframework/cglib/core/TypeUtils.java": [
+      [182, 8, 3, "ForCanBeForeach", "WARNING"]
+    ],
+    "org/springframework/cglib/proxy/BridgeMethodResolver.java": [
+      [60, 8, 3, "ForCanBeForeach", "WARNING"]
     ],
     "org/springframework/cglib/proxy/CallbackHelper.java": [
       [66, 12, 21, "SizeReplaceableByIsEmpty", "WARNING"],
@@ -123,16 +145,46 @@
       [81, 22, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
       [91, 48, 8, "UnnecessaryUnboxing", "WARNING"]
     ],
+    "org/springframework/cglib/proxy/DispatcherGenerator.java": [
+      [52, 8, 3, "ForCanBeForeach", "WARNING"]
+    ],
     "org/springframework/cglib/proxy/Enhancer.java": [
       [754, 6, 24, "SizeReplaceableByIsEmpty", "WARNING"],
       [874, 3, 18, "IgnoreResultOfCall", "WARNING"],
+      [1001, 2, 3, "ForCanBeForeach", "WARNING"],
       [1227, 39, 12, "DataFlowIssue", "WARNING"],
       [1254, 53, 8, "UnnecessaryUnboxing", "WARNING"],
       [1259, 43, 8, "UnnecessaryUnboxing", "WARNING"],
       [1269, 75, 8, "UnnecessaryUnboxing", "WARNING"]
     ],
+    "org/springframework/cglib/proxy/FixedValueGenerator.java": [
+      [38, 8, 3, "ForCanBeForeach", "WARNING"]
+    ],
+    "org/springframework/cglib/proxy/InterfaceMaker.java": [
+      [120, 8, 3, "ForCanBeForeach", "WARNING"]
+    ],
+    "org/springframework/cglib/proxy/InvocationHandlerGenerator.java": [
+      [48, 8, 3, "ForCanBeForeach", "WARNING"],
+      [70, 8, 3, "ForCanBeForeach", "WARNING"]
+    ],
+    "org/springframework/cglib/proxy/LazyLoaderGenerator.java": [
+      [44, 8, 3, "ForCanBeForeach", "WARNING"],
+      [63, 8, 3, "ForCanBeForeach", "WARNING"]
+    ],
+    "org/springframework/cglib/proxy/MethodInterceptorGenerator.java": [
+      [94, 8, 3, "ForCanBeForeach", "WARNING"],
+      [180, 8, 3, "ForCanBeForeach", "WARNING"]
+    ],
     "org/springframework/cglib/proxy/Mixin.java": [
-      [175, 26, 51, "DataFlowIssue", "WARNING"]
+      [175, 26, 51, "DataFlowIssue", "WARNING"],
+      [235, 16, 3, "ForCanBeForeach", "WARNING"],
+      [245, 12, 3, "ForCanBeForeach", "WARNING"]
+    ],
+    "org/springframework/cglib/proxy/NoOpGenerator.java": [
+      [35, 8, 3, "ForCanBeForeach", "WARNING"]
+    ],
+    "org/springframework/cglib/reflect/FastClassEmitter.java": [
+      [223, 12, 3, "ForCanBeForeach", "WARNING"]
     ],
     "org/springframework/core/BridgeMethodResolver.java": [
       [120, 69, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],

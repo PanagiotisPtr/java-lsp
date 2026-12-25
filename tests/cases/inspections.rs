@@ -1127,3 +1127,74 @@ fn serial_annotation_respects_release_scope_and_comments() {
         c.shutdown();
     }
 }
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn enhanced_for_preserves_the_loop_body_and_avoids_moving_an_iterator_read() {
+    let source = r#"package demo;
+import java.util.Iterator;
+class Person {
+    int length(String[] words) {
+        int n = 0;
+        for (int i = 0; i < words.length; i++) {
+            final String word = words[i];
+            n += word.length();
+        }
+        return n;
+    }
+    void assign(int[] slots) {
+        for (int i=0; i<slots.length; ++i) (slots[i])++;
+    }
+    void process(Iterable<String> values, boolean skip) {
+        for (Iterator<String> it = values.iterator(); it.hasNext();) {
+            if (skip) break;
+            System.out.println(it.next());
+        }
+    }
+}"#
+    .replace('\n', "\r\n");
+    let mut c = Client::start(Value::Null, json!({"release": 11}));
+    c.open(J, &source);
+    c.ready();
+    let mut items = c
+        .diag(J)
+        .iter()
+        .filter(|d| d["code"] == "ForCanBeForeach")
+        .cloned()
+        .collect::<Vec<_>>();
+    items.sort_by_key(|d| d["range"]["start"]["line"].as_u64());
+    assert_eq!(warning_lines(&items), [5, 15]);
+    let fix = |c: &mut Client, d: &Value| {
+        let actions = c.call(
+            "textDocument/codeAction",
+            json!({
+                "textDocument":{"uri":J},"range":d["range"],
+                "context":{"only":["quickfix"],"diagnostics":[d]}
+            }),
+        );
+        actions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|action| action["isPreferred"] == true)
+            .cloned()
+    };
+    assert!(fix(&mut c, &items[1]).is_none());
+    let action = fix(&mut c, &items[0]).unwrap();
+    let edited = apply(&source, &action["edit"]["documentChanges"][0]["edits"]);
+    assert_eq!(
+        edited,
+        source
+            .replace(
+                "int i = 0; i < words.length; i++",
+                "final String word : words"
+            )
+            .replace("            final String word = words[i];\r\n", "")
+    );
+    c.change(J, 2, json!([{"text":edited}]));
+    assert_eq!(
+        c.call("textDocument/definition", at(J, &edited, "word.length"))["range"]["start"]["line"],
+        5
+    );
+    c.shutdown();
+}

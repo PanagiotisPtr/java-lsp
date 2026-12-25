@@ -454,6 +454,12 @@ impl Search<'_> {
                 }
                 (title, Some(span), patch)
             }
+            Some(inspections::Fix::Enhanced(loop_)) => {
+                let Some(patch) = loop_.patch(f) else {
+                    return Ok(());
+                };
+                ("Replace with enhanced for loop", None, patch)
+            }
             Some(inspections::Fix::Serial(token)) => {
                 let Some(patch) = inspections::serial::patch(self.w, f, token) else {
                     return Ok(());
