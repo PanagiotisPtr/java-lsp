@@ -32,6 +32,9 @@ local cases = {
   { "new ArrayLi|", "ArrayList", "new ArrayList<>()", nil, "ArrayList" },
   { "new |", "ArrayList", "new ArrayList<>()", nil, "ArrayList", "java.util.List<String>" },
   { "new H|<>(2)", "HashMap", "new HashMap<>(2)", nil, "HashMap", "java.util.Map<String, Long>" },
+  { "s::tri|", "trim", "s::trim", nil, nil, "java.util.function.Supplier<String>" },
+  { "String::le|", "length", "String::length", nil, nil, "java.util.function.ToIntFunction<String>" },
+  { "String[]::|", "new", "String[]::new", nil, nil, "java.util.function.IntFunction<String[]>" },
   { "s.sub|marine(1)", "substring", "s.submarine(1)", "<C-e>" },
 }
 

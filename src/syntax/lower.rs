@@ -915,6 +915,15 @@ impl File {
             receiver,
             ..Method::default()
         };
+        if self.text.lang == Lang::Java
+            && let Some(list) = child(n, "throws")
+        {
+            m.throws = list
+                .named_children(&mut list.walk())
+                .filter(|n| is_type(*n))
+                .map(|n| self.ty(Some(n)))
+                .collect();
+        }
         if self.text.lang == Lang::Scala && !ctor {
             m.encode_scala_name();
         }

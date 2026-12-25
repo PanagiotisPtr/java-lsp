@@ -150,7 +150,7 @@ fn capabilities(caps: &Value) -> Value {
         "workspaceSymbolProvider":true,"signatureHelpProvider":{"triggerCharacters":["(",","]},
         "implementationProvider":true,"typeHierarchyProvider":true,"callHierarchyProvider":true,
         "definitionProvider":true,"typeDefinitionProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"documentSymbolProvider":true,
-        "hoverProvider":true,"completionProvider":{"triggerCharacters":["."]},"renameProvider":{"prepareProvider":true},
+        "hoverProvider":true,"completionProvider":{"triggerCharacters":[".",":"]},"renameProvider":{"prepareProvider":true},
         "executeCommandProvider":{"commands":["javaLsp.trust","javaLsp.reload","javaLsp.offline","javaLsp.showCause","javaLsp.ignoreSizeType"]},
         "workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true}}
     });

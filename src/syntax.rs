@@ -196,6 +196,7 @@ pub struct Method {
     pub args: Vec<String>,
     pub result: String,
     pub generic: Option<(Vec<String>, String)>,
+    pub throws: Box<[String]>,
     pub types: Vec<TypeParam>,
     pub params: Vec<Param>,
     pub span: Range<usize>,

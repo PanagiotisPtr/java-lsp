@@ -12,6 +12,8 @@ Use `sortText` for Java completion order. If the context gives an expected resul
 
 After `new ` the server looks for concrete implementations of the expected type in live files and on the target classpath. For example, `List<String> names = new ` promotes `ArrayList<>()` with an import. While dependency headers load, honor `isIncomplete` and request again as the user types. The search visits up to 256 related types. Constructor placeholders still need values when there is no accessible no-argument overload.
 
+For Java method references, request completion immediately after `::`. A trigger on a single colon returns no items. The server checks the target interface's parameters, result and checked exceptions. Selecting a method or `new` leaves the reference free of parentheses. When no target can be resolved, use the basic method list.
+
 For missing Java types the server tries suitable imports first. It offers nested declarations as ordinary text edits. Creating a top-level class, record, interface, annotation or enum in a new sibling file requires `workspace.workspaceEdit.documentChanges`, `create` in `resourceOperations`, and `transactional` or `undo` failure handling. The create operation precedes a text edit with a null version. Clients must fail if the file appeared since the request.
 
 Clients implementing their own cross-file preview can set `experimental.javaLsp.previewWorkspaceEdits` to `true` in client capabilities. Code actions affecting other files then use a client command named `javaLsp.previewWorkspaceEdit` with arguments `[workspaceEdit, {uri, version}]`. Check the originating document version before showing and applying the preview. The Neovim adapter uses this to guard file creation and grouped undo.

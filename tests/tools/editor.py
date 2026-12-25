@@ -121,11 +121,20 @@ class Lift {
         java.write_text("package probe; class Verify { public static void main(String[] args) {" + calls + "}}")
         sp.run(["javac", "-proc:none", "--release", "21", "-d", work, java, *paths], check=True)
         sp.run(["java", "-ea", "-cp", work, "probe.Verify"], check=True)
-        # One IDE name must be excluded for legal Java access.
+        # javac rejects both calls, even if a static method would accept
+        # the same arguments through a type qualifier.
         java.write_text("class Verify {void f(String[] names) throws Throwable {names.finalize(); }}")
         r = sp.run(["javac", "--release", "21", "-proc:none", "-XDrawDiagnostics", java], capture_output=True, text=True)
         assert r.returncode == 1 and "compiler.err.report.access: finalize(), protected" in r.stderr, r
-    print(f"Compiled and ran {len(samples)+1} accepted completions, confirmed protected access for finalize")
+        java.write_text("""import java.util.List;
+class Verify {
+    java.util.function.Function<List<String>,List<String>> f(List<String> value) {
+        return value::copyOf;
+    }
+}""")
+        r = sp.run(["javac", "--release", "21", "-proc:none", "-XDrawDiagnostics", java], capture_output=True, text=True)
+        assert r.returncode == 1 and "compiler.misc.invalid.mref" in r.stderr and "copyOf" in r.stderr, r
+    print(f"Compiled and ran {len(samples)+1} accepted completions and verified exclusions for finalize and copyOf")
 
 
 def equivalent(idea):
@@ -247,6 +256,8 @@ def smart_completion(server, uri, code):
     differences = {
         "smartConstructor": {"ArrayList"},
         "castOperand": {"pickName", "pickOther"},
+        "refArray": {"new"},
+        "refImplicit": {"new"},
         "ternaryTest": {"pickValid"},
         "typedCall": {"pickName", "pickOther"},
         "equalInt": {"pickCount", "pickLength"},
@@ -338,10 +349,12 @@ def compare():
                     counts["excluded types"] += len(types[key] & illegal)
                 if key == "arrayFind":
                     want.remove("finalize")
+                elif key == "collectionRef":
+                    want.remove("copyOf")
                 elif key == "patternType":
                     want = sorted({name.split(".")[-1] for name in available})
                 assert actual == want, (key, actual, want)
-                if key in ("patternType", "arrayFind"):
+                if key in ("patternType", "arrayFind", "collectionRef"):
                     counts["javac-filtered completion"] += 1
                     continue
             elif kind == "conflict":

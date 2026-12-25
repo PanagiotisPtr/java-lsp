@@ -155,12 +155,14 @@ def local_sources(root, doc):
 
 import java.util.ArrayList;
 import java.io.Closeable;
+import java.io.IOException;
 import java.util.Date;
 import java.util.List;
 
 public final class Values<T> extends ArrayList<T> implements Closeable {
     public Values(int capacity) { super(capacity); }
-    public void close() {}
+    public void close() throws IOException {}
+    public <E extends Exception> void raise(E cause) throws E { throw cause; }
     public void push(long count, double score, String label, List<T> items) {}
     public static void take(Date instant) {}
     public static void take(java.sql.Date day) {}
@@ -177,10 +179,12 @@ public final class Values<T> extends ArrayList<T> implements Closeable {
     doc.write_text("""import demo.Values;
 class Uses {
     Values<String> values = new Values<>(10);
-    void run(java.sql.Date day, java.util.Date instant) {
+    void run(java.sql.Date day, java.util.Date instant) throws java.io.IOException {
         values.push(10L, 3.14, "name", values);
         Values.take(day);
         Values.take(instant);
+        values.close();
+        values.raise(new java.io.IOException());
     }
 }
 """)
@@ -190,9 +194,12 @@ class Uses {
         ["push(", "Values.java", "java", "push(long count, double score, String label, List<T> items)", "push"],
         ["take(day)", "Values.java", "java", "take(java.sql.Date day)", "take"],
         ["take(instant)", "Values.java", "java", "take(Date instant)", "take"],
+        ["close()", "Values.java", "java", "close() throws IOException", "close"],
+        ["raise(", "Values.java", "java", "raise(E cause) throws E", "raise"],
     ]
     paths = session(root, doc, cases, "No published sources", trusted=True)
     assert "Source code is unavailable" in paths[0].read_text()
+    assert "import java.io.IOException;" in paths[0].read_text()
     assert not archives(root)
     with zipfile.ZipFile(doc.parent / "linked-archive.zip", "w") as jar:
         jar.writestr("source-set/demo/Values.java", source)

@@ -110,6 +110,10 @@ fn declaration(owner: &str, m: &Method) -> String {
             }
         }
         s.push(')');
+        if !m.throws.is_empty() {
+            s.push_str(" throws ");
+            s.push_str(&m.throws.join(", "));
+        }
     }
     s.push_str(if ctor { " {}" } else { ";" });
     s

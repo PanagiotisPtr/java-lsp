@@ -47,6 +47,15 @@ impl View {
         f: &File,
         bytes: std::ops::Range<usize>,
     ) -> Option<(Vec<String>, String)> {
+        let goal = self.functional_goal(f, bytes)?;
+        Some((goal.params, goal.ty))
+    }
+
+    pub(super) fn functional_goal(
+        &self,
+        f: &File,
+        bytes: std::ops::Range<usize>,
+    ) -> Option<expected::Goal> {
         let arena = &self.db.unit(self.id)?.arena;
         let sema = self.db.unit_sema(self.id)?;
         let id = arena
@@ -74,7 +83,11 @@ impl View {
             .iter()
             .map(|t| self.display(t))
             .collect();
-        Some((args, self.display(&sam.sam_return_type)))
+        Some(expected::Goal {
+            params: args,
+            ty: self.display(&sam.sam_return_type),
+            throws: sam.sam_throws.iter().map(|t| self.display(t)).collect(),
+        })
     }
 
     pub(super) fn inferred(&self, f: &File, id: ExprId) -> Option<&Type> {

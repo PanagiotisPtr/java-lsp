@@ -1,5 +1,6 @@
 //! Rank visible declarations before reading class files or allocating LSP items.
 mod construct;
+mod reference;
 use super::*;
 use std::collections::HashSet;
 
@@ -482,7 +483,7 @@ impl World {
 struct Expected<'a> {
     world: &'a World,
     file: &'a File,
-    ty: String,
+    goal: java::expected::Goal,
     at: usize,
 }
 
@@ -501,7 +502,7 @@ impl Items<'_> {
         self.expected.as_ref().is_some_and(|e| {
             let actual = e.world.ty_at(e.file, e.at, actual);
             e.world
-                .conversion(e.file, &actual, &e.ty)
+                .conversion(e.file, &actual, &e.goal.ty)
                 .is_some_and(|cost| cost < 40)
         })
     }
@@ -715,10 +716,10 @@ impl World {
             return items.finish(true, false);
         }
         if !line.starts_with("import ") {
-            items.expected = self.completion_goal(f, before.len()).map(|ty| Expected {
+            items.expected = self.completion_goal(f, before.len()).map(|goal| Expected {
                 world: self,
                 file: f,
-                ty,
+                goal,
                 at: t.index(before.len()),
             });
         }
@@ -747,7 +748,9 @@ impl World {
             let rest = rest.strip_suffix('?').unwrap_or(rest).trim_end();
             let n = t.index(rest.len());
             if let Some(end) = n.checked_sub(1) {
-                if !reference
+                if reference && t.lang == Lang::Java {
+                    Resolver::new(self, f).reference_items(end, prefix, &mut items);
+                } else if !reference
                     && let Some(view) = self.java(f)
                     && let Some(rows) = view.complete(self, f, end, prefix)
                 {
@@ -769,21 +772,7 @@ impl World {
                     }
                 } else {
                     let resolver = Resolver::new(self, f);
-                    let generic = || {
-                        if !reference || t.lang != Lang::Java || !t.word(end).ends_with('>') {
-                            return None;
-                        }
-                        let bytes = t.tokens[end].bytes();
-                        let inner = t
-                            .tree
-                            .get()?
-                            .root_node()
-                            .named_descendant_for_byte_range(bytes.start, bytes.end)?;
-                        let ty = java::expected::parents(inner)
-                            .find(|p| p.kind() == "generic_type" && p.end_byte() == bytes.end)?;
-                        Some(Site::class(self.ty_at(f, end, &t.source[ty.byte_range()])))
-                    };
-                    if let Some(site) = generic().or_else(|| resolver.end(end)) {
+                    if let Some(site) = resolver.end(end) {
                         for m in resolver.on_site(n, &site) {
                             items.member(&m, t.lang, prefix, 0)
                         }

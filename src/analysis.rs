@@ -92,13 +92,19 @@ fn display(m: &Method) -> String {
 fn display_from(m: &Method, skip: usize) -> String {
     let (args, ret) = m.signature();
     let args = args.get(skip..).unwrap_or_default();
-    if m.flags.contains(Flags::CTOR) {
-        return format!("{}({})", m.owner, args.join(", "));
-    }
     if m.field() {
         return format!("{} {}.{}", ret, m.owner, m.name);
     }
-    format!("{} {}.{}({})", ret, m.owner, m.name, args.join(", "))
+    let mut label = if m.flags.contains(Flags::CTOR) {
+        format!("{}({})", m.owner, args.join(", "))
+    } else {
+        format!("{} {}.{}({})", ret, m.owner, m.name, args.join(", "))
+    };
+    if !m.throws.is_empty() {
+        label.push_str(" throws ");
+        label.push_str(&m.throws.join(", "));
+    }
+    label
 }
 
 impl World {
@@ -623,6 +629,9 @@ impl World {
             return Ok(Value::Null);
         }
         if method == "textDocument/completion" {
+            if p["context"]["triggerCharacter"] == ":" && !t.source[..offset].ends_with("::") {
+                return Ok(json!({"isIncomplete":false, "items":[]}));
+            }
             return Ok(self.completion(f, offset));
         }
         let Some(i) = t.at(offset) else {

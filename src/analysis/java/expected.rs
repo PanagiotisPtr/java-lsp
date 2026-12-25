@@ -2,6 +2,13 @@
 use super::*;
 use tree_sitter::Node;
 
+#[derive(Default)]
+pub(in crate::analysis) struct Goal {
+    pub ty: String,
+    pub params: Vec<String>,
+    pub throws: Vec<String>,
+}
+
 pub(in crate::analysis) fn parents(n: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     std::iter::successors(Some(n), Node::parent)
 }
@@ -160,11 +167,14 @@ impl World {
     // leaving a nested call or a later statement free of an unrelated goal.
     fn incomplete_goal(&self, f: &File, at: usize) -> Option<String> {
         let t = &f.text;
-        let begin = match t.word(at.checked_sub(1)?) {
+        let mut begin = match t.word(at.checked_sub(1)?) {
             "new" => at - 1,
-            "." => at.checked_sub(2)?,
+            "." | "::" => at.checked_sub(2)?,
             _ => at,
         };
+        while begin >= 2 && t.word(begin - 1) == "." && id(t.word(begin - 2)) {
+            begin -= 2;
+        }
         let op = begin.checked_sub(1)?;
         let root = t.tree.get()?.root_node();
         let node = |i: usize| {
@@ -201,7 +211,9 @@ impl World {
     fn return_goal(&self, f: &File, node: Node<'_>) -> Option<String> {
         let owner = parents(node).find(|p| {
             matches!(p.kind(), "method_declaration" | "lambda_expression")
-                || p.is_error() && p.child_by_field_name("parameters").is_some()
+                || p.is_error()
+                    && p.named_children(&mut p.walk())
+                        .any(|n| n.kind() == "formal_parameters")
         })?;
         if owner.kind() == "lambda_expression" {
             return self
@@ -209,20 +221,43 @@ impl World {
                 .functional_signature(f, owner.byte_range())
                 .map(|s| s.1);
         }
-        let ty = &f.text.source[owner.child_by_field_name("type")?.byte_range()];
+        let declared = if owner.is_error() {
+            let args = owner
+                .named_children(&mut owner.walk())
+                .find(|n| n.kind() == "formal_parameters")?;
+            let ty = args.prev_named_sibling()?.prev_named_sibling()?;
+            (ty.kind().ends_with("_type") || ty.kind().ends_with("type_identifier"))
+                .then_some(ty)?
+        } else {
+            owner.child_by_field_name("type")?
+        };
+        let ty = &f.text.source[declared.byte_range()];
         (ty != "void").then(|| ty.into())
+    }
+
+    // The compiler spells a static nested source type as Outer$Inner.
+    // Re-resolve the source spelling, preserving real binary owners.
+    pub(in crate::analysis) fn reference_type(&self, f: &File, at: usize, ty: String) -> String {
+        if ty.contains('$') {
+            self.ty_at(f, at, &ty.replace('$', "."))
+        } else {
+            ty
+        }
     }
 
     /// Find the expression being completed, including an incomplete member
     /// access where the parser only retained the receiver before the dot.
-    pub(in crate::analysis) fn completion_goal(&self, f: &File, start: usize) -> Option<String> {
+    pub(in crate::analysis) fn completion_goal(&self, f: &File, start: usize) -> Option<Goal> {
         let t = &f.text;
         if t.lang != Lang::Java {
             return None;
         }
         let at = t.index(start);
         let new = t.word(at.checked_sub(1)?) == "new";
-        let token = if t.tokens.get(at).is_some_and(|tok| tok.start() == start)
+        let reference = t.word(at - 1) == "::";
+        let token = if reference {
+            at - 1
+        } else if t.tokens.get(at).is_some_and(|tok| tok.start() == start)
             && t.word(at).starts_with(ident)
         {
             at
@@ -239,6 +274,17 @@ impl World {
             .get()?
             .root_node()
             .named_descendant_for_byte_range(span.start, span.end)?;
+        if reference
+            && node.is_error()
+            && node.start_byte() == span.start
+            && let Some(previous) = node.prev_named_sibling()
+        {
+            node = match previous.kind() {
+                "assignment_expression" => previous.child_by_field_name("right")?,
+                "variable_declarator" => previous.child_by_field_name("value")?,
+                _ => previous,
+            };
+        }
         if new && let Some(generic) = node.parent().filter(|n| n.kind() == "generic_type") {
             node = generic;
         }
@@ -263,18 +309,54 @@ impl World {
         if new && let Some(parent) = node.parent().filter(Node::is_error) {
             node = parent;
         }
-        let expected = if node.kind() == "method_reference" {
-            self.java(f)?.functional_signature(f, node.byte_range())?.1
-        } else {
-            self.expected_java(f, node)
-                .filter(|ty| ty != "void")
-                .or_else(|| {
-                    parents(node)
-                        .any(|p| p.is_error())
-                        .then(|| self.incomplete_goal(f, at))?
-                })?
-        };
+        if reference
+            && node.kind() == "method_reference"
+            && let Some(mut target) = self.java(f)?.functional_goal(f, node.byte_range())
+        {
+            for ty in std::iter::once(&mut target.ty)
+                .chain(&mut target.params)
+                .chain(&mut target.throws)
+            {
+                *ty = self.reference_type(f, at, std::mem::take(ty));
+            }
+            return Some(target);
+        }
+        let expected = self
+            .expected_java(f, node)
+            .filter(|ty| ty != "void")
+            .or_else(|| {
+                (node.has_error() || parents(node).any(|p| p.is_error()))
+                    .then(|| self.incomplete_goal(f, at))?
+            })?;
         let ty = self.ty_at(f, at, &expected);
-        (!matches!(ty.as_str(), "void" | "var" | "" | "?" | "java.lang.Object")).then_some(ty)
+        if reference {
+            // At a bare double colon there may be no reference expression
+            // in the compiler AST yet. Resolve the declared interface.
+            let methods = self.members(f, at, &Site::instance(ty), false, false);
+            let sam = unique(methods.into_iter().filter(|m| {
+                m.m.flags.contains(Flags::ABSTRACT)
+                    && !m.m.static_()
+                    && !matches!(
+                        (m.m.name.as_str(), m.m.args.len()),
+                        ("equals", 1) | ("toString" | "hashCode", 0)
+                    )
+            }))?;
+            let ty = |ty: &str| {
+                sam.source.map_or_else(
+                    || ty.to_owned(),
+                    |s| self.scoped_ty(s, sam.m.token, &sam.m.owner, ty),
+                )
+            };
+            let (params, result) = sam.m.signature();
+            return Some(Goal {
+                ty: ty(result),
+                params: params.iter().map(|p| ty(p)).collect(),
+                throws: sam.m.throws.iter().map(|e| ty(e)).collect(),
+            });
+        }
+        (!matches!(ty.as_str(), "void" | "var" | "" | "?" | "java.lang.Object")).then_some(Goal {
+            ty,
+            ..Default::default()
+        })
     }
 }

@@ -385,6 +385,9 @@ impl Method {
                 *b = replace(b, env);
             }
         }
+        for exception in &mut m.throws {
+            *exception = replace(exception, env);
+        }
         m.generic = Some((
             args.iter().map(|t| replace(t, env)).collect(),
             replace(ret, env),

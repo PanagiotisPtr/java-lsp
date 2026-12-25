@@ -213,6 +213,12 @@ impl<'a> Member<'a> {
     }
 }
 impl Method {
+    pub(super) fn package<'a>(&'a self, src: Option<&'a File>) -> &'a str {
+        src.map_or_else(
+            || self.owner.rsplit_once('.').map_or("", |s| s.0),
+            |src| &src.pkg,
+        )
+    }
     fn remove_at(&self) -> bool {
         self.name == "remove"
             && self.args == ["int"]
@@ -1487,10 +1493,7 @@ impl World {
                             })
                 });
         }
-        let pkg = src.map_or_else(
-            || m.owner.rsplit_once('.').map_or("", |x| x.0),
-            |s| s.pkg.as_str(),
-        );
+        let pkg = m.package(src);
         let protected = m.flags.contains(Flags::PROTECTED);
         let kotlin = f.text.lang == Lang::Kotlin
             && (src.is_some_and(|s| s.text.lang == Lang::Kotlin)

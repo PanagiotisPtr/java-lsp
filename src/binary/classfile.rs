@@ -216,6 +216,7 @@ struct Attributes<'a> {
     locals: Option<&'a [u8]>,
     flags: Flags,
     params: Vec<Param>,
+    throws: Vec<String>,
     metadata: Metadata,
 }
 impl<'a> Attributes<'a> {
@@ -292,6 +293,14 @@ impl<'a> Attributes<'a> {
                 }
                 "Signature" => attrs.signature = cp.text(field.u16()?),
                 "SourceFile" => attrs.source = cp.text(field.u16()?),
+                "Exceptions" => {
+                    let mut budget = 65536usize;
+                    for _ in 0..field.u16()? {
+                        let name = cp.reference(field.u16()?)?;
+                        budget = budget.checked_sub(name.len() + 1)?;
+                        attrs.throws.push(name.replace('/', "."));
+                    }
+                }
                 "InnerClasses" if class != 0 => {
                     for _ in 0..field.u16()? {
                         let inner = field.u16()?;
@@ -706,6 +715,17 @@ pub(super) fn parse(bytes: &[u8], owner: &str) -> Option<BinaryClass> {
             };
             let (args, ret) = decode(desc)?;
             let generic = attrs.signature.and_then(decode);
+            // The Exceptions attribute gives erased classes. A generic
+            // signature can preserve a type variable in the throws clause.
+            if let Some((_, list)) = attrs.signature.and_then(|s| s.split_once('^'))
+                && let Some(throws) = list
+                    .split('^')
+                    .map(|ty| Bytes(ty.as_bytes()).ty(0))
+                    .collect::<Option<Vec<_>>>()
+                && throws.len() == attrs.throws.len()
+            {
+                attrs.throws = throws;
+            }
             let types = attrs
                 .signature
                 .and_then(|s| Bytes(s.as_bytes()).type_parameters())
@@ -750,6 +770,7 @@ pub(super) fn parse(bytes: &[u8], owner: &str) -> Option<BinaryClass> {
                 flags,
                 token: usize::MAX,
                 params: attrs.params,
+                throws: attrs.throws.into_boxed_slice(),
                 contract: attrs.metadata.contract,
                 ..Method::default()
             });

@@ -348,6 +348,102 @@ fn targets_survive_incomplete_declarations_returns_and_arguments() {
 }
 
 #[test]
+#[ignore = "uses the installed JDK"]
+fn method_references_check_receiver_arguments_overloads_and_thrown_types() {
+    let source = r#"import java.io.IOException;
+import java.nio.file.*;
+import java.util.concurrent.Callable;
+import java.util.function.*;
+class RefTest {
+    interface Read { String read(Path p) throws IOException; }
+    String findName() { return ""; }
+    String findIndex(int i) { return ""; }
+    static String findStatic(int i) { return ""; }
+    String findField;
+    String fetch() throws IOException { return ""; }
+    String fetchSafe() throws IllegalArgumentException { return ""; }
+    RefTest() throws IOException {}
+    Function<Integer,String> a = this::/*bare*/;
+    IntFunction<String> b = this::find/*bound*/;
+    BiFunction<RefTest,Integer,String> c = RefTest::find/*type*/;
+    Function<Path,String> d = Files::readStr/*checked*/;
+    Read e = Files::readStr/*declared*/;
+    Supplier<String> f = this::fetch/*unchecked*/;
+    Callable<String> g = this::fetch/*callable*/;
+    String display() { return ""; }
+    static int display(RefTest receiver) { return 1; }
+    Function<RefTest,String> conflict = RefTest::display/*sameName*/;
+    Supplier<RefTest> h = RefTest::ne/*badCtor*/;
+    Callable<RefTest> i = RefTest::ne/*ctor*/;
+    IntFunction<int[][]> j = int[][]::ne/*array*/;
+    LongFunction<int[][]> k = int[][]::ne/*arrayLong*/;
+    Function<Integer,String> l = Integer::toString/*ambiguous*/;
+    IntFunction<String> m = Integer::toString/*primitive*/;
+    void take(Consumer<String> op) {}
+    void call() { take(System.out::/*print*/); }
+    int choose(boolean flag) { return flag ? 1 :/*single*/ 0; }
+}"#;
+    let mut c = Client::init(json!({"capabilities":{"textDocument":{"completion":{
+        "completionItem":{"snippetSupport":true}}}}}));
+    c.ready();
+    c.open(J, source);
+    for (marker, expected) in [
+        ("bare", "findIndex"),
+        ("bound", "findIndex"),
+        ("type", "findIndex"),
+        ("checked", ""),
+        ("declared", "readString"),
+        ("unchecked", "fetchSafe"),
+        ("callable", "fetch fetchSafe"),
+        ("badCtor", ""),
+        ("ctor", "new"),
+        ("array", "new"),
+        ("arrayLong", ""),
+        ("ambiguous", ""),
+        ("sameName", ""),
+        ("primitive", "toString"),
+        ("print", "print printf println"),
+        ("single", ""),
+    ] {
+        let mut query = at(J, source, &format!("/*{marker}*/"));
+        if matches!(marker, "bare" | "print" | "single") {
+            query["context"] = json!({"triggerKind":2,"triggerCharacter":":"});
+        }
+        let result = c.call("textDocument/completion", query);
+        let rows = result["items"].as_array().unwrap();
+        if marker == "single" {
+            assert!(rows.is_empty());
+        }
+        if marker == "bound" {
+            assert!(
+                rows.iter()
+                    .all(|r| r["label"] != "findField" && r["label"] != "findStatic")
+            );
+        }
+        let mut names = vec![];
+        for row in rows {
+            assert!(row["insertTextFormat"].is_null(), "{marker} {row}");
+            let label = row["label"].as_str().unwrap();
+            if row["sortText"].as_str().unwrap().starts_with('0')
+                && (marker != "print" || label.starts_with("print"))
+                && (!matches!(marker, "ambiguous" | "primitive") || label == "toString")
+            {
+                names.push(label);
+            }
+        }
+        assert_eq!(names.join(" "), expected, "{marker}");
+    }
+    let partial = "import java.util.function.*; class RefTest { Function<String, String> run() { return String::/*end*/ } }";
+    c.change(J, 2, json!([{"text":partial}]));
+    assert!(
+        complete(&mut c, J, partial, "/*end*/")
+            .iter()
+            .any(|r| r["label"] == "trim" && r["sortText"].as_str().unwrap().starts_with('0'))
+    );
+    c.shutdown();
+}
+
+#[test]
 fn completion_replaces_only_the_identifier_at_a_utf16_cursor() {
     for snippets in [false, true] {
         let mut c = Client::init(json!({"capabilities":{"textDocument":{"completion":{

@@ -284,4 +284,42 @@ final class SmartValues {
     String assigned = new Box<String>().pick/*~fieldAssignment*/;
     boolean compare(Box<String> b) {return b.pick/*~equalInt*/ == 3;}
     java.util.function.Function<String, String> fn(java.util.function.Supplier<String> s) {return it -> it.sub/*~lambdaSub*/;}
+    static class RefBox<T> {
+        T loadValue;
+        T loadSingle() { return null; }
+        T loadIndex(int n) { return null; }
+        T loadWide(long n) { return null; }
+        T loadKey(String s) { return null; }
+        boolean loadValid() { return true; }
+        void loadClear() { }
+        static String loadExample() { return ""; }
+        static String loadStatic(RefBox<String> box) { return ""; }
+        static <E> E loadId(E value) { return value; }
+    }
+    java.util.function.Supplier<String> refZero(RefBox<String> b) { return b::load/*~refZero*/; }
+    java.util.function.IntFunction<String> refInt(RefBox<String> b) { return b::load/*~refInt*/; }
+    java.util.function.Function<Integer,String> refBoxed(RefBox<String> b) { return b::load/*~refBoxed*/; }
+    java.util.function.Function<String,String> refKey(RefBox<String> b) { return b::load/*~refKey*/; }
+    java.util.function.Function<String,String> refStatic() { return RefBox::load/*~refStatic*/; }
+    java.util.function.Function<RefBox<String>,String> refUnbound() { return RefBox::load/*~refUnbound*/; }
+    java.util.function.BiFunction<RefBox<String>,Integer,String> refUnboundIndex() { return RefBox<String>::load/*~refUnboundIndex*/; }
+    Runnable refAction(RefBox<String> b) { return b::load/*~refAction*/; }
+    java.util.function.Consumer<RefBox<String>> refConsumer() { return RefBox::load/*~refConsumer*/; }
+    java.util.function.Function<String,List<String>> refSingleton() { return java.util.Collections::sin/*~refSingleton*/; }
+    java.util.function.BiFunction<String,Integer,String> refSlice() { return String::sub/*~refSlice*/; }
+    java.util.function.Function<String,Integer> refInteger() { return Integer::par/*~refInteger*/; }
+    java.util.function.Supplier<List<String>> refList() { return java.util.ArrayList::ne/*~refList*/; }
+    java.util.function.IntFunction<List<String>> refCapacity() { return java.util.ArrayList<String>::ne/*~refCapacity*/; }
+    java.util.function.IntFunction<String[]> refArray() { return String[]::ne/*~refArray*/; }
+    java.util.function.Supplier<RefBox<String>> refImplicit() { return RefBox<String>::ne/*~refImplicit*/; }
+    String openFile() throws java.io.IOException { return ""; }
+    String openText() { return ""; }
+    String openUnchecked() throws IllegalArgumentException { return ""; }
+    java.util.function.Supplier<String> refSafe() {return this::open/*~refSafe*/;}
+    java.util.concurrent.Callable<String> refThrowing() {return this::open/*~refThrowing*/;}
+    java.util.function.IntFunction<String> refPrimitive() {return Integer::toS/*~refPrimitive*/;}
+    java.util.function.Consumer<String> refOverloads() {return System.out::print/*~refOverloads*/;}
+    java.util.function.Function<String,String> refTrim() {return String::tri/*~refTrim*/;}
+    java.util.function.BiFunction<List<String>,Integer,String> refListItem() {return List::ge/*~refListItem*/;}
+    java.util.function.Supplier<String> refReceiver(String x) {return x::str/*~refReceiver*/;}
 }

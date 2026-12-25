@@ -10,7 +10,7 @@ impl Expected<'_> {
     // They pass through the same resolution and accessibility checks as any
     // other implementation, including on reduced JDK classpaths.
     fn standard(&self) -> Option<&'static str> {
-        Some(match types::base(&self.ty) {
+        Some(match types::base(&self.goal.ty) {
             "java.util.List" | "java.util.Collection" | "java.lang.Iterable" => {
                 "java.util.ArrayList"
             }
@@ -40,7 +40,7 @@ impl Expected<'_> {
             }
         }
         let libs = self.world.libraries(self.file);
-        let mut names = vec![types::base(&self.ty)];
+        let mut names = vec![types::base(&self.goal.ty)];
         names.extend(self.standard());
         let mut seen: HashSet<_> = names.iter().copied().collect();
         let mut i = 0;
@@ -59,24 +59,24 @@ impl Expected<'_> {
         names
     }
 
-    fn accepts(&self, name: &str) -> bool {
+    pub(super) fn accepts(&self, name: &str) -> bool {
         let w = self.world;
         let f = self.file;
-        let target = types::base(&self.ty);
+        let target = types::base(&self.goal.ty);
         if name == target {
             return true;
         }
         let Some(mut parent) = w.supertype(f, name, target) else {
             return false;
         };
-        if !self.ty.contains('<') {
+        if !self.goal.ty.contains('<') {
             return true;
         }
         let params = w.parameters(f, name);
         if !params.is_empty() {
             let vars = params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>();
             let mut env = types::Substitutions::new();
-            Resolver::outline(w, f).infer(&parent, &self.ty, &vars, &mut env, 0);
+            Resolver::outline(w, f).infer(&parent, &self.goal.ty, &vars, &mut env, 0);
             let src = w.source(f, name).map(|s| s.1);
             for param in &params {
                 let Some(actual) = env.get(&param.name) else {
@@ -93,7 +93,7 @@ impl Expected<'_> {
             }
             parent = types::replace(&parent, &env);
         }
-        w.conversion(f, &parent, &self.ty).is_some()
+        w.conversion(f, &parent, &self.goal.ty).is_some()
     }
 }
 
@@ -128,7 +128,7 @@ impl World {
                 && !flags.intersects(Flags::INTERFACE | Flags::ABSTRACT)
                 && e.accepts(name)
             {
-                let priority = if name == types::base(&e.ty) {
+                let priority = if name == types::base(&e.goal.ty) {
                     0
                 } else if Some(name) == e.standard() {
                     1
@@ -141,14 +141,27 @@ impl World {
         }
     }
 
-    fn constructor(
+    pub(super) fn constructor_access(
+        &self,
+        f: &File,
+        at: usize,
+        source: Option<&File>,
+        m: &Method,
+        anonymous: bool,
+    ) -> bool {
+        if m.flags.contains(Flags::PROTECTED) {
+            return anonymous || m.package(source) == f.pkg;
+        }
+        self.accessible(f, at, source, m)
+    }
+
+    pub(super) fn construction(
         &self,
         f: &File,
         at: usize,
         name: &str,
         flags: Flags,
-        insert: bool,
-    ) -> Option<(Value, bool)> {
+    ) -> Option<(bool, bool)> {
         if flags.intersects(Flags::ANNOTATION | Flags::ENUM | Flags::FACADE) {
             return None;
         }
@@ -191,8 +204,7 @@ impl World {
             .filter(|m| m.owner == name && m.flags.contains(Flags::CTOR))
         {
             implicit = false;
-            if self.accessible(f, at, source, m) || anonymous && m.flags.contains(Flags::PROTECTED)
-            {
+            if self.constructor_access(f, at, source, m, anonymous) {
                 available = true;
                 no_args |= m.signature().0.is_empty();
             }
@@ -200,22 +212,35 @@ impl World {
         if !implicit && !available {
             return None;
         }
+        Some((generic, implicit || no_args))
+    }
+
+    fn constructor(
+        &self,
+        f: &File,
+        at: usize,
+        name: &str,
+        flags: Flags,
+        insert: bool,
+    ) -> Option<(Value, bool)> {
+        let (generic, empty) = self.construction(f, at, name, flags)?;
         let mut item = f.completion_type(at, name, flags);
         if self.snippets && insert {
             let class = item["insertText"]
                 .as_str()
                 .or_else(|| item["label"].as_str())?
                 .replace('$', "\\$");
+            let anonymous = flags.intersects(Flags::INTERFACE | Flags::ABSTRACT);
             let diamond = if generic && (!anonymous || self.libraries(f).release >= 9) {
                 "<>"
             } else {
                 ""
             };
-            let args = if implicit || no_args { "" } else { "$1" };
+            let args = if empty { "" } else { "$1" };
             let end = if anonymous { " { $0 }" } else { "$0" };
             item["insertText"] = json!(format!("{class}{diamond}({args}){end}"));
             item["insertTextFormat"] = json!(2);
         }
-        Some((item, implicit || no_args))
+        Some((item, empty))
     }
 }
