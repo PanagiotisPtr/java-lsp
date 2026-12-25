@@ -135,6 +135,48 @@ local function eclipse()
   print("Eclipse shared workspace and live cross-project definition passed")
 end
 
+local function directory_link()
+  local checkout = root .. "/physical"
+  vim.fn.mkdir(checkout .. "/.git", "p")
+  -- Neovim resolves the buffer path. A workspace supplied by the editor
+  -- can still use the directory symlink.
+  opts.root_dir = root .. "/alias"
+  assert(vim.uv.fs_symlink(checkout, opts.root_dir))
+  local disk = "public class Service { public int old() {return 1;} }"
+  local live = "public class Service { public int sum() {return 2;} }"
+  local source = open("alias/Service.java", "java", live, disk)
+  local c = ready(source)
+  assert(c.config.root_dir == opts.root_dir, c.config.root_dir)
+  local caller = open("physical/Client.java", "java", "class Client { int n = new Service().sum(); }")
+  assert(ready(caller).id == c.id)
+  local function definition(path)
+    cursor(caller, "sum")
+    local loc = query(c, "textDocument/definition", vim.lsp.util.make_position_params(0, "utf-16"), caller)
+    assert(vim.uri_to_fname(loc.uri) == path and api.nvim_buf_get_name(source) == path, vim.inspect(loc))
+  end
+  local path = checkout .. "/Service.java"
+  definition(path)
+  local model = query(c, "javaLsp/projectModel", vim.lsp.util.make_position_params(0, "utf-16"), caller)
+  assert(vim.uri_to_fname(model.localRoot) == opts.root_dir .. "/", vim.inspect(model))
+  cursor(source, "Service")
+  preview("JavaLspRename Provider")
+  press("a")
+  local renamed = checkout .. "/Provider.java"
+  until_done(function() return api.nvim_buf_get_name(source) == renamed end)
+  includes(caller, "new Provider().sum()")
+  assert(vim.fn.readfile(renamed)[1] == disk and not vim.uv.fs_stat(path))
+  definition(renamed)
+  cursor(source, "Provider")
+  vim.cmd("JavaLspUndo")
+  until_done(function() return api.nvim_buf_get_name(source) == path end)
+  assert(content(source) == live)
+  includes(caller, "new Service().sum()")
+  definition(path)
+  stop(c)
+  opts.root_dir = nil
+  print("Symlinked project, live definition, class rename and undo passed")
+end
+
 local function trust()
   local wrapper = root .. "/build/gradlew"
   vim.fn.mkdir(root .. "/build", "p")
@@ -639,6 +681,7 @@ local function main()
   stop(c)
   settings()
   eclipse()
+  directory_link()
   trust()
   spark()
 end

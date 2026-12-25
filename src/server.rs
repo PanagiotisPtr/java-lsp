@@ -115,6 +115,7 @@ struct Server<'c> {
     disk: std::collections::BTreeMap<String, Arc<File>>,
     versions: HashMap<String, i32>,
     invalid: HashSet<String>,
+    documents: crate::uri::Documents,
     rev: u64,
     pending: HashMap<RequestId, (Request, Flag)>,
     check: Flag,
@@ -191,7 +192,7 @@ pub fn serve(conn: &Connection) -> Result<()> {
         roots.push(root)
     }
     let mut seen = HashSet::new();
-    roots.retain(|r| seen.insert(r.path.clone()));
+    roots.retain(|r| seen.insert(r.physical.clone()));
     Root::separate(&mut roots);
     let caps = &init["capabilities"];
     let edit = &caps["workspace"]["workspaceEdit"];
@@ -240,6 +241,7 @@ pub fn serve(conn: &Connection) -> Result<()> {
         disk: Default::default(),
         versions: HashMap::new(),
         invalid: HashSet::new(),
+        documents: Default::default(),
         rev: 0,
         pending: HashMap::new(),
         check: Flag::default(),
@@ -274,7 +276,17 @@ pub fn serve(conn: &Connection) -> Result<()> {
 
 impl Server<'_> {
     fn send(&self, m: impl Into<Message>) -> Result<()> {
-        Ok(self.conn.sender.send(m.into())?)
+        let mut message = m.into();
+        match &mut message {
+            Message::Response(r) => {
+                if let Some(v) = &mut r.result {
+                    self.documents.output(v)
+                }
+            }
+            Message::Request(r) => self.documents.output(&mut r.params),
+            Message::Notification(n) => self.documents.output(&mut n.params),
+        }
+        Ok(self.conn.sender.send(message)?)
     }
     fn notify(&self, method: &str, params: Value) -> Result<()> {
         self.send(Notification::new(method.into(), params))
@@ -429,6 +441,9 @@ impl Server<'_> {
             return Ok(());
         }
         if imported.is_none() {
+            if view.folders.len() < self.roots.len() {
+                self.log(2, "A workspace path changed or became unavailable. Reopen the folder to index its current location.")?;
+            }
             for folder in &view.folders {
                 let root = &folder.root;
                 if root.trust.is_none()
@@ -505,7 +520,7 @@ impl Server<'_> {
         self.send(Response::new_err(id, code, message.into()))
     }
 
-    fn request(&mut self, r: Request) -> Result<()> {
+    fn request(&mut self, mut r: Request) -> Result<()> {
         // Neovim can defer snippet expansion until resolve returns. Items
         // without documentation work, including stale items after didChange,
         // should never wait behind diagnostics for that same edit.
@@ -594,6 +609,17 @@ impl Server<'_> {
                 | "javaLsp/generate"
                 | "workspace/willRenameFiles"
         );
+        if !self.documents.request(
+            &mut r.params,
+            refactor || r.method == "textDocument/codeAction",
+            &self.roots,
+        ) {
+            return self.reply_error(
+                r.id,
+                -32801,
+                "Conflicting file paths. Close duplicate buffers or reopen the workspace.",
+            );
+        }
         if !self.invalid.is_empty()
             && (refactor
                 || r.params["textDocument"]["uri"]
@@ -833,7 +859,7 @@ impl Server<'_> {
                         .as_str()
                         .and_then(file_path)
                         .and_then(|p| Root::new(p, &self.options))
-                        && !self.roots.iter().any(|r| r.path == root.path)
+                        && !self.roots.iter().any(|r| r.physical == root.physical)
                     {
                         self.roots.push(root)
                     }
@@ -846,7 +872,20 @@ impl Server<'_> {
             }
             _ => {
                 if let Some(uri) = p["textDocument"]["uri"].as_str() {
-                    self.document(&n.method, p, uri)?
+                    if n.method == "textDocument/didOpen"
+                        && !self
+                            .documents
+                            .open(&self.roots, uri, |key| self.versions.contains_key(key))
+                    {
+                        return self.log(2, "File open through another path. Close the duplicate before refactoring.");
+                    }
+                    if !self.documents.conflicting(uri) {
+                        let key = self.documents.key(uri).map(str::to_owned);
+                        self.document(&n.method, p, key.as_deref().unwrap_or(uri))?;
+                    }
+                    if n.method == "textDocument/didClose" {
+                        self.documents.close(uri);
+                    }
                 }
             }
         }
@@ -947,7 +986,7 @@ impl Server<'_> {
                 self.delayed.push(waiting);
                 return Some(());
             }
-            if root.trust != Some(true) || folder.stale(uri) {
+            if root.trust != Some(true) || !root.current() || folder.stale(uri) {
                 return None;
             }
             folder.target(uri).cloned()

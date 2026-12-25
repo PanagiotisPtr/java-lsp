@@ -20,6 +20,7 @@ use url::Url;
 #[derive(Clone, Debug)]
 pub struct Root {
     pub path: PathBuf,
+    pub(crate) physical: PathBuf,
     pub uri: String,
     pub trust: Option<bool>,
     pub classpath: Vec<PathBuf>,
@@ -31,10 +32,8 @@ pub struct Root {
 
 impl Root {
     pub fn new(path: PathBuf, options: &Value) -> Option<Self> {
-        if !path.is_absolute()
-            || path.parent().is_none()
-            || path.canonicalize().is_ok_and(|p| p.parent().is_none())
-        {
+        let physical = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if !path.is_absolute() || path.parent().is_none() || physical.parent().is_none() {
             return None;
         }
         let uri = crate::dir_uri(&path)?;
@@ -63,6 +62,7 @@ impl Root {
             .map(PathBuf::from)
             .filter(|p| p.is_absolute());
         Some(Self {
+            physical,
             path,
             uri,
             trust,
@@ -74,16 +74,21 @@ impl Root {
         })
     }
 
+    // A path selected at startup must not authorize imports from a different
+    // checkout after a workspace symlink is replaced.
+    pub fn current(&self) -> bool {
+        self.path
+            .canonicalize()
+            .is_ok_and(|path| path == self.physical)
+    }
+
     // A folder that the client opened separately owns its build execution.
     // Keep that boundary after removal so closing it cannot grant trust.
     pub fn separate(roots: &mut [Self]) {
         if roots.len() < 2 {
             return;
         }
-        let paths = roots
-            .iter()
-            .map(|r| r.path.canonicalize().unwrap_or_else(|_| r.path.clone()))
-            .collect::<Vec<_>>();
+        let paths = roots.iter().map(|r| r.physical.clone()).collect::<Vec<_>>();
         for (root, base) in roots.iter_mut().zip(&paths) {
             for other in &paths {
                 if other != base && !root.peers.contains(other) {
@@ -259,6 +264,9 @@ impl Snapshot {
         let mut view = Self::default();
         let mut work = vec![];
         for root in roots {
+            if !root.current() {
+                continue;
+            }
             let access = crate::project::Access {
                 explicit: !root.classpath.is_empty(),
                 trusted: root.trust == Some(true) && root.classpath.is_empty(),
@@ -327,6 +335,11 @@ impl Snapshot {
             for plan in plans.iter().filter(|p| folder.builds.contains(&p.root)) {
                 if folder.included_by(plan).is_some() {
                     continue;
+                }
+                if !folder.root.current() {
+                    self.failed += 1;
+                    folder.stale.insert(plan.root.clone());
+                    break;
                 }
                 match plan.import(offline) {
                     Ok((targets, received)) => {
