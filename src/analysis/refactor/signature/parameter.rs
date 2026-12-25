@@ -96,9 +96,13 @@ impl Search<'_> {
         view: &java::View,
         node: Node<'_>,
         name: &str,
-        ty: &str,
+        delegate: bool,
     ) -> EditResult<Value> {
         let t = &f.text;
+        let ty = view
+            .selection(node.byte_range())
+            .ok_or("Select an expression with a denotable type")?;
+        let ty = ty.as_str();
         if callable(f, m.token).is_none()
             || m.params.len() != m.args.len()
             || m.params.len() >= 255
@@ -206,13 +210,17 @@ impl Search<'_> {
             }
             inputs.sort_unstable_by_key(|(_, span)| span.start);
         }
+        let ty = self.w.java_spelling(f, ty);
+        if delegate {
+            return self.delegate_parameter(f, m, node, name, &ty);
+        }
         let value = &t.source[span.clone()];
         let mut parameters = unchanged(m);
         parameters.insert(
             fixed_len(m),
             Parameter {
                 name: Some(name.into()),
-                ty: Some(self.w.java_spelling(f, ty)),
+                ty: Some(ty),
                 default_value: Some(value.into()),
                 extracted: Some(Expression {
                     constant: view

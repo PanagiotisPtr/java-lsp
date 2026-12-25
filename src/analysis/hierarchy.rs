@@ -85,13 +85,27 @@ impl World {
         context: &File,
         base: &Member,
     ) -> bool {
+        !m.flags.intersects(Flags::STATIC | Flags::PRIVATE)
+            && !base.m.flags.intersects(Flags::STATIC | Flags::FINAL)
+            && self.inherits_signature(child, m, context, base)
+    }
+
+    // A proposed overload can also hide a static method or clash with an
+    // inherited final method. Neither relationship is a valid override.
+    pub(super) fn inherits_signature(
+        &self,
+        child: &File,
+        m: &Method,
+        context: &File,
+        base: &Member,
+    ) -> bool {
         let b = &base.m;
-        let excluded = Flags::FIELD | Flags::CTOR | Flags::STATIC | Flags::PRIVATE | Flags::LOCAL;
+        let excluded = Flags::FIELD | Flags::CTOR | Flags::LOCAL;
         if m.name != b.name
             || m.owner == b.owner
             || m.args.len() != b.args.len()
             || m.flags.intersects(excluded)
-            || b.flags.intersects(excluded | Flags::FINAL)
+            || b.flags.intersects(excluded | Flags::PRIVATE)
             || !self.same_type(child, context, &b.owner)
         {
             return false;

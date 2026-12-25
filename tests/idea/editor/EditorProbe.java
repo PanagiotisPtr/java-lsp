@@ -39,12 +39,14 @@ public final class EditorProbe implements ApplicationStarter {
             var app = ApplicationManager.getApplication();
             var lines = new ArrayList<String>();
             Path parameters = root.resolve("src/sample/Parameters.java");
-            if (Files.exists(root.resolve("parameter-checks.txt"))) {
+            Path mode = root.resolve("parameter-checks.txt");
+            if (Files.exists(mode)) {
+                boolean delegate = Files.readString(mode).equals("delegate");
                 PsiJavaFile file = javaFile(project, parameters);
                 for (String line : Files.readAllLines(parameters)) {
                     if (!line.strip().startsWith("// ")) continue;
                     String[] spec = line.strip().substring(3).split("\\|", 3);
-                    app.invokeAndWait(() -> extractParameter(project, file, spec));
+                    app.invokeAndWait(() -> extractParameter(project, file, spec, delegate));
                 }
                 app.invokeAndWait(() -> {
                     for (PsiMethod m : file.getClasses()[0].getMethods()) {
@@ -114,7 +116,7 @@ public final class EditorProbe implements ApplicationStarter {
         }
     }
 
-    private static void extractParameter(Project project, PsiJavaFile file, String[] spec) {
+    private static void extractParameter(Project project, PsiJavaFile file, String[] spec, boolean delegate) {
         PsiMethod m = file.getClasses()[0].findMethodsByName(spec[0], false)[0];
         PsiCodeBlock body = m.getBody();
         int start = body.getTextOffset() + body.getText().indexOf(spec[2]);
@@ -123,7 +125,7 @@ public final class EditorProbe implements ApplicationStarter {
         var processor = new com.intellij.refactoring.introduceParameter.IntroduceParameterProcessor(
             project, m, m, expression, expression, null, false, spec[1],
             com.intellij.refactoring.introduceVariable.IntroduceVariableBase.JavaReplaceChoice.NO,
-            0, false, false, false, expression.getType(), it.unimi.dsi.fastutil.ints.IntList.of());
+            0, false, delegate, false, expression.getType(), it.unimi.dsi.fastutil.ints.IntList.of());
         processor.setPreviewUsages(false);
         processor.run();
         PsiDocumentManager.getInstance(project).commitAllDocuments();

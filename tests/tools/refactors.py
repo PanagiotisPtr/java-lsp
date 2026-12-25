@@ -22,6 +22,7 @@ public class Book implements Api<String> {
     public String read(String item) {return "R" + item;}
     public int read(int n) {return n + 010;}
     public String currency() {return "$key\\040";}
+    public final int fee(int quantity) {return quantity * 3;}
     public double rate() {return 1.25D;}
     public String format(String name, int num) {return name + num;}
     public int pack(int tens, int ones, int... rest) {
@@ -38,6 +39,7 @@ import demo.Book.say as speak
 class K : Api<String> {
     override fun read(item: String): String = "K" + item
     fun format(name: String, num: Int): String = name + num
+    fun fee(b: B): Int = b.fee(2)
     fun price(b: B): String = b.currency() + b.rate()
     fun digits(b: B, tail: IntArray): Int = b.pack(1, 2, 3, 4) + b.pack(5, 6) + b.pack(7, 8, *tail)
     fun text(b: B): String = b.name + b.read("x") + b.read(1) + speak("k") +
@@ -49,6 +51,7 @@ import demo.{Api, Book => B}
 class S extends Api[String] {
     override def read(item: String): String = "S" + item
     def format(name: String, num: Int): String = name + num
+    def fee(b: B): Int = b.fee(3)
     def price(b: B): String = b.currency() + b.rate()
     def digits(b: B, tail: Array[Int]): Int = b.pack(1, 2, 3, 4) + b.pack(5, 6) + b.pack(7, 8, tail: _*)
     def text(b: B): String = b.getName() + b.read("x") + b.read(1) +
@@ -70,6 +73,7 @@ class App {
         Api<String> model = b;
         if (b.pack(1,2,new int[]{3,4}) != 1234 || k.digits(b, new int[]{9}) != 2079 || s.digits(b, new int[]{9}) != 2079)
             throw new AssertionError();
+        if (k.fee(b) != 6 || s.fee(b) != 9 || b.fee(4) != 12) throw new AssertionError();
         if (!k.price(b).equals("$key 1.25") || !s.price(b).equals("$key 1.25")) throw new AssertionError();
         String book = b.format(label(), number());
         String kotlin = k.format(label(), number());
@@ -104,11 +108,14 @@ def replay(scala3=False):
         buffers = Buffers(client, sources)
         for uri in buffers.docs:
             assert not client.diagnostics(uri), uri
-        for literal, name in [("010", "increment"), ('"$key\\040"', "currencyName"), ("1.25D", "exchange")]:
+        for literal, name in [("010", "increment"), ('"$key\\040"', "currencyName"), ("1.25D", "exchange"), ("quantity * 3", "amount")]:
             text = buffers.docs[book]
             start = text.index(literal)
-            buffers.refactor("javaLsp/extract", book, literal, kind="parameter", name=name,
+            buffers.refactor("javaLsp/extract", book, literal, kind="parameter", name=name, delegate=name == "amount",
                              range={"start": position(text, start), "end": position(text, start+len(literal))})
+        assert "return fee(quantity, quantity * 3);" in buffers.docs[book]
+        for uri, arg in ((k, 2), (s, 3), (app, 4)):
+            assert f"b.fee({arg})" in buffers.docs[uri]
         assert "int read(int n, int increment) {return n + increment;}" in buffers.docs[book]
         assert "b.read(6, 010)" in buffers.docs[app]
         assert 'b.currency("\\$key ")' in buffers.docs[k] and 'b.currency("$key ")' in buffers.docs[s]
@@ -149,7 +156,7 @@ def replay(scala3=False):
         for uri in buffers.docs:
             diagnostics = client.diagnostics(uri)
             assert not diagnostics, (uri,diagnostics,buffers.docs[uri])
-        print(f"Seventeen mixed-language edits applied to six unsaved documents with Scala {options['scalaVersion']}",flush=True)
+        print(f"Eighteen mixed-language edits applied to six unsaved documents with Scala {options['scalaVersion']}",flush=True)
         return {ROOT + path.removeprefix(root):text for path,text in buffers.docs.items()}
 
 

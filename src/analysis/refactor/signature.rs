@@ -1,5 +1,6 @@
 //! Parameter mappings are by original index. Never evaluate an argument
 //! twice, silently discard a side effect, or guess a method reference target.
+mod delegate;
 mod parameter;
 mod reference;
 use super::*;
@@ -545,21 +546,7 @@ impl Plan {
                 }
             }
         }
-        let erased = |method: &Method, args: &[String]| {
-            args.iter()
-                .map(|ty| search.w.erased_parameter(f, method, ty))
-                .collect::<Vec<_>>()
-        };
-        let target = self.rename.as_ref().unwrap_or(&m.name);
-        if f.methods.iter().any(|x| {
-            x.token != m.token
-                && x.owner == m.owner
-                && x.name == *target
-                && !x.field()
-                && erased(x, &x.args) == erased(m, &types)
-        }) {
-            return Err("The new parameter list conflicts with another overload");
-        }
+        search.check_overload(f, m, self.rename.as_ref().unwrap_or(&m.name), &types)?;
         for (i, param) in m.params.iter().enumerate() {
             let dest = self
                 .parameters
@@ -755,6 +742,30 @@ impl Plan {
 }
 
 impl Search<'_> {
+    fn check_overload(
+        &self,
+        f: &File,
+        m: &Method,
+        target: &str,
+        types: &[String],
+    ) -> Result<(), &'static str> {
+        let erased = |method: &Method, args: &[String]| {
+            args.iter()
+                .map(|ty| self.w.erased_parameter(f, method, ty))
+                .collect::<Vec<_>>()
+        };
+        if f.methods.iter().any(|x| {
+            x.token != m.token
+                && x.owner == m.owner
+                && x.name == target
+                && !x.field()
+                && erased(x, &x.args) == erased(m, types)
+        }) {
+            return Err("The new parameter list conflicts with another overload");
+        }
+        Ok(())
+    }
+
     pub(in crate::analysis) fn change_signature(
         &self,
         e: &Entity,

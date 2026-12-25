@@ -336,7 +336,18 @@ class Wrappers {
     end
     assert(content(area) == original and content(shop) == caller)
   end
-  print("Visual parameter extraction, cross-file preview, cancellation and undo passed")
+  cursor(area, "n * n")
+  vim.cmd("normal! v4l\027")
+  local forwarded = preview("'<,'>JavaLspExtract! parameter total")
+  assert(forwarded:find("return cost(n, n * n);", 1, true) and not forwarded:find("Shop.java", 1, true), forwarded)
+  press("a")
+  includes(area, "int n, int total")
+  includes(area, "return cost(n, n * n);")
+  includes(area, "return total + 1")
+  assert(content(shop) == caller)
+  vim.cmd("JavaLspUndo")
+  assert(content(area) == original and content(shop) == caller)
+  print("Visual parameter extraction, forwarding overload, cross-file preview, cancellation and undo passed")
 
   local profile = [[package demo;
 class Profile implements java.io.Serializable {

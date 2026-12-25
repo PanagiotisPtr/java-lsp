@@ -218,9 +218,13 @@ local function attach(c, buf)
     if #arg.fargs > 2 then return report("Expected an extraction kind and optional name") end
     local params = vim.lsp.util.make_given_range_params(first, last, buf, "utf-16")
     params.kind, params.name = arg.fargs[1], arg.fargs[2]
+    if arg.bang then
+      if params.kind ~= "parameter" then return report("Only parameter extraction supports a forwarding overload") end
+      params.delegate = true
+    end
     params.version = vim.lsp.util.buf_versions[buf]
     request(buf, "javaLsp/extract", params)
-  end, { range = true, nargs = "+", force = true, complete = function(lead)
+  end, { range = true, bang = true, nargs = "+", force = true, complete = function(lead)
     return vim.tbl_filter(function(s) return vim.startswith(s, lead) end, { "variable", "constant", "method", "parameter" })
   end })
   cmd("ExtractInterface", function(arg)

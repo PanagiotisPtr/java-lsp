@@ -1,0 +1,25 @@
+greet	()	{ return greet("Hello"); }
+greet	(String text)	{ return text; }
+retry	(int count)	{ return retry(count, 3); }
+retry	(int count, int limit)	{ return count < limit; }
+mark	(String name)	{ return mark(name, ':'); }
+mark	(String name, char separator)	{ return name + separator; }
+enable	(boolean first)	{ return enable(first, false); }
+enable	(boolean first, boolean fallback)	{ return first ? first : fallback; }
+price	(int units, int cost)	{ return price(units, cost, units * cost); }
+price	(int units, int cost, int subtotal)	{ return subtotal + cost; }
+mask	(int bits)	{ return mask(bits, bits & 255); }
+mask	(int bits, int low)	{ return low; }
+square	(int side)	{ return square(side, side * side); }
+square	(int side, int area)	{ return area; }
+scale	(double amount)	{ return scale(amount, 1.5); }
+scale	(double amount, double factor)	{ return amount * factor; }
+positive	(int value)	{ return positive(value, value > 0); }
+positive	(int value, boolean test)	{ return test ? value : 0; }
+names	(String... values)	{ return names("@", values); }
+names	(String start, String... values)	{ return start + values[0]; }
+repeat	(int value)	{ return repeat(value, 4); }
+repeat	(int value, int extra)	{ return value + extra + 4; }
+threshold	(long value)	{ return threshold(value, 100L); }
+threshold	(long value, long limit)	{ return Math.min(value, limit); }
+main	(String[] args)	{ int n = 7, c = 5; assert greet().equals("Hello"); assert retry(2) && !retry(3); assert mark("key").equals("key:"); assert !enable(false); assert price(n, c) == 40; assert mask(258) == 2; assert square(n) == 49; assert scale(20) == 30; assert positive(n) == 7; assert names("one", "two").equals("@one"); assert repeat(2) == 10; assert threshold(101) == 100; }

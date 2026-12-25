@@ -261,20 +261,18 @@ impl Search<'_> {
         }
         let view = self.java_edit(f, p)?;
         let n = node(f, &bytes)?;
-        let ty = view.selection(bytes.clone());
         if kind == "parameter" {
             if n.byte_range() != bytes {
                 return Err("Select one complete expression");
             }
-            return self.extract_parameter(
-                f,
-                m,
-                &view,
-                n,
-                name,
-                &ty.ok_or("Select an expression with a denotable type")?,
-            );
+            let delegate = match p.get("delegate") {
+                Some(Value::Bool(v)) => *v,
+                None => false,
+                _ => return Err("The delegate option must be a boolean"),
+            };
+            return self.extract_parameter(f, m, &view, n, name, delegate);
         }
+        let ty = view.selection(bytes.clone());
         let src = &t.source[bytes.clone()];
         let nl = t.line_ending();
         let mut patch = Patch::default();

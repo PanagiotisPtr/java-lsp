@@ -30,6 +30,7 @@ Place the cursor on a declaration or use. Review the diff, then press `a` to app
 | `:JavaLspRename getDisplayName` | Rename a symbol, including linked property accesses. Neovim's standard rename also opens a preview. |
 | `:JavaLspMove example.services` | Move the current source file within its source root and update affected references. |
 | `:'<,'>JavaLspExtract parameter total` | Select an expression with `v` and type `:JavaLspExtract parameter total`. Neovim supplies the range. Preview the new parameter and updated callers together. Use `variable`, `constant` or `method` for other extractions. |
+| `:'<,'>JavaLspExtract! parameter total` | Keep the old Java signature and have it call a new overload. Existing callers stay unchanged. |
 | `:JavaLspExtractInterface Reader` | Extract the method under the cursor. On a type declaration, extract all declared public instance methods. |
 | `:JavaLspExtractInterface Reader read close` | Extract all declared public instance overloads of the named methods. |
 | `:JavaLspInline` | Inline a local, private constant or supported private method. |
