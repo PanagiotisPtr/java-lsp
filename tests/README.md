@@ -38,7 +38,7 @@ nvim --headless -i NONE -u NONE -l tests/tools/neovim.lua
 python3 tests/tools/navigation.py
 ```
 
-`discovery.py` uses the installed Gradle offline. It imports a clean three-build composite with separate releases, test fixtures and a custom source root. It tests navigation and a live producer edit, restarts from cache, breaks the included build and then recovers with a changed Java release. A separate case checks production diagnostics and test navigation when test artifacts are missing, automatic recovery using a local Maven repository and isolation from a broken nested build.
+`discovery.py` checks three sibling projects with same-named Java classes, different local JAR APIs and separate version pins. It also uses the installed Gradle offline. It imports a clean three-build composite with separate releases, test fixtures and a custom source root. It tests navigation and a live producer edit, restarts from cache, breaks the included build and then recovers with a changed Java release. A separate case checks production diagnostics and test navigation when test artifacts are missing, automatic recovery using a local Maven repository and isolation from a broken nested build.
 
 To repeat the completion stress test on another project, set `SPARK_PROJECT` to the absolute path of an unmanaged workspace with Spark SQL dependencies in `lib` or `.classpath`. Otherwise it uses the pinned Spark 4 classpath. Neovim runs without a user configuration. Its test includes Spark when those dependencies are present.
 

@@ -95,9 +95,12 @@ fn main() -> Result<()> {
                     extra.push(PathBuf::from(a))
                 }
             }
-            let release = release.or_else(|| project::release_hint(&root));
+            let primary = project.primary(&root);
+            let release = release.or_else(|| project::release_hint(primary));
             let home = jdk.or_else(|| project::select_home(release));
-            let libs = project.libraries_for(&extra, home.clone(), release);
+            let default = project::LocalClasspath::default();
+            let classpath = project.classpaths.get(primary).unwrap_or(&default);
+            let libs = classpath.libraries_for(&extra, home.clone(), release);
             let mut methods = serde_json::Map::new();
             let mut details = serde_json::Map::new();
             for name in probes {
@@ -128,7 +131,7 @@ fn main() -> Result<()> {
                 json!({"sources":project.files.len(),"reused":project.reused,"parseErrors":errors,
                 "declaredClasses": project.files.values().map(|f|f.classes.len()).sum::<usize>(),
                 "members": project.files.values().map(|f|f.methods.len()).sum::<usize>(),"buildFiles":project.builds,"javaHome":home,"release":libs.release,
-                "classes":libs.count(),"localJars":project.jars.len(),"incomplete":project.incomplete,"elapsedMs":start.elapsed().as_millis(),"methods":methods,"details":details})
+                "classes":libs.count(),"localJars":classpath.jars.len(),"incomplete":project.incomplete,"elapsedMs":start.elapsed().as_millis(),"methods":methods,"details":details})
             );
         }
         None | Some("--stdio") => {

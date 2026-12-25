@@ -114,15 +114,48 @@ tasks.withType(JavaCompile).configureEach { options.release=11 }
     print("Gradle composite passed on clean import, live edit, cached restart, failed sync and recovery")
 
 
-def library(jar, name):
+def library(jar, name, members=""):
     """Compile one dependency outside of the workspace."""
     with tempfile.TemporaryDirectory() as work:
-        source = write(Path(work) / f"{name}.java", f"package dep; public class {name} {{}}")
+        source = write(Path(work) / f"{name}.java", f"package dep; public class {name} {{{members}}}")
         subprocess.run(["javac", "-proc:none", "--release", "11", "-d", work, source], check=True)
         jar.parent.mkdir(parents=True, exist_ok=True)
         entry = f"dep/{name}.class"
         with zipfile.ZipFile(jar, "w") as archive:
             archive.write(Path(work) / entry, entry)
+
+
+def unmanaged(root, cache):
+    cases = []
+    for name, folder, release in [("one", "lib", 11), ("two", "libs", 17), ("three", "jars", 21)]:
+        area = root / name
+        jar = area / folder / "data.jar"
+        library(jar, "Thing", f"public int {name}() {{return {release};}}")
+        write(area / ".java-version", str(release))
+        src = area / "src/main/java/p"
+        helper = write(src / "Helper.java", "package p; class Helper { String name(){return null;} }")
+        app = write(src / "Main.java", "package p; class Main { dep.Thing data; Helper h; "
+                    f"int run() {{ return data.{name}(); }} }}")
+        cases.append((area, release, app, helper, jar))
+
+    for with_build in False, True:
+        if with_build:
+            write(root / "broken/settings.gradle", "rootProject.name='broken'")
+        with Lsp(root=root, cache=cache, options={"trusted": False, "watchFiles": False}) as client:
+            client.ready()
+            for area, release, app, helper, jar in cases:
+                status = model(client, app, "dep.Thing")
+                assert status["release"] == release and status["origin"] == "unmanaged", status
+                assert status["localRoot"].rstrip("/") == area.as_uri(), status
+                assert Path(status["archive"]) == jar and not status["incomplete"], status
+                locate(client, app, "Helper", helper)
+                assert not [d for d in client.diagnostics(app.as_uri()) if d["severity"] == 1]
+                code = app.read_text()
+                items = client.call("textDocument/completion",
+                                    at(app.as_uri(), code, code.index("data.") + len("data.")))["items"]
+                labels = {item["label"] for item in items}
+                assert labels.intersection({"one", "two", "three"}) == {area.name}, labels
+    print("Independent unmanaged projects passed with duplicate classes, distinct JAR APIs and Java versions")
 
 
 def partial(root, cache):
@@ -185,5 +218,6 @@ dependencies {
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp).resolve()
+        unmanaged(base / "unmanaged", base / "cache")
         composite(base / "app", base / "cache")
         partial(base / "partial", base / "cache")

@@ -308,6 +308,11 @@ impl World {
         if a.is_some() || b.is_some() {
             return false;
         }
+        if let Some(folder) = self.folder(&from.uri).or_else(|| self.folder(uri))
+            && folder.local_root(&from.uri) != folder.local_root(uri)
+        {
+            return false;
+        }
         if let Some((module, _)) = uri.split_once("/src/test/") {
             return from
                 .uri
@@ -354,6 +359,7 @@ impl World {
         json!({
            "scalaVersion":scala, "kotlinVersion":kotlin,"kotlinModule":self.kotlin_module(uri),
            "stale":folder.is_some_and(|s|s.stale(uri)),
+           "localRoot":folder.map(|s|s.local_root(uri)),
            "unresolved":target.map(|t|&t.set.unresolved),
            "target":target.map(|t|&t.set.id),"build":target.map(|t|t.build),
            "scope":target.map(|t|&t.set.scope),"release":libs.release, "preview": self.preview_enabled(uri),

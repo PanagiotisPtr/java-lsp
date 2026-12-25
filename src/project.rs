@@ -19,15 +19,21 @@ use url::Url;
 #[derive(Default)]
 pub struct Project {
     pub files: BTreeMap<String, Arc<File>>,
-    pub jars: Vec<PathBuf>,
+    pub classpaths: BTreeMap<PathBuf, LocalClasspath>,
     pub builds: Vec<PathBuf>,
-    sources: BTreeMap<PathBuf, PathBuf>,
     pub inputs: Vec<PathBuf>,
     pub incomplete: bool,
     pub reused: usize,
     paths: Vec<PathBuf>,
     bytes: u64,
 }
+#[derive(Default)]
+pub struct LocalClasspath {
+    pub jars: Vec<PathBuf>,
+    sources: BTreeMap<PathBuf, PathBuf>,
+    declared: bool,
+}
+
 fn entries(dir: &Path) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     if let Ok(read) = dir.read_dir() {
@@ -57,10 +63,25 @@ impl Project {
             }
             p.scan(&real, root, 0, excluded);
             p.load_sources(&real);
-            let mut seen = std::collections::HashSet::new();
-            p.jars.retain(|p| seen.insert(p.clone()));
+            // The build model is authoritative within a managed project.
+            for path in p.builds.iter().filter_map(|p| p.parent()) {
+                p.classpaths
+                    .insert(path.to_owned(), LocalClasspath::default());
+            }
+            for cp in p.classpaths.values_mut() {
+                let mut seen = std::collections::HashSet::new();
+                cp.jars.retain(|p| seen.insert(p.clone()));
+            }
         }
         p
+    }
+    pub fn primary<'a>(&'a self, root: &'a Path) -> &'a Path {
+        // A single unmanaged project may be opened from a containing folder.
+        if self.classpaths.len() == 1 && self.builds.is_empty() {
+            self.classpaths.first_key_value().unwrap().0.as_path()
+        } else {
+            root
+        }
     }
     pub fn generated(root: &Path, targets: &[crate::import::Target], excluded: &[PathBuf]) -> Self {
         let mut p = Self::default();
@@ -102,18 +123,27 @@ impl Project {
             self.incomplete = true;
             return;
         }
-        let mut local = crate::eclipse::libraries(root, dir, &mut self.sources);
-        local.extend(crate::eclipse::libraries(
-            root,
-            &dir.join(".jdtls"),
-            &mut self.sources,
-        ));
+        let mut local = LocalClasspath::default();
+        for base in [dir.to_owned(), dir.join(".jdtls")] {
+            local
+                .jars
+                .extend(crate::eclipse::libraries(root, &base, &mut local.sources));
+        }
+        if !local.jars.is_empty() {
+            local.declared = true;
+            self.classpaths.insert(dir.to_owned(), local);
+        }
         for path in entries(dir) {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
             if !path.is_symlink() && crate::import::input(&path) && path.is_file() {
                 self.inputs.push(path.clone());
+                if name == ".classpath"
+                    || VERSION_FILES.contains(&name) && release_hint(dir).is_some()
+                {
+                    self.classpaths.entry(dir.to_owned()).or_default();
+                }
             }
             if path.is_symlink() || name.starts_with('.') {
                 continue;
@@ -160,9 +190,21 @@ impl Project {
                 }
                 self.builds.push(path);
             } else if name.ends_with(".jar")
-                && dir.file_name().is_some_and(|n| n == "lib" || n == "libs")
+                && !name.ends_with("-sources.jar")
+                && !name.ends_with("-javadoc.jar")
+                && dir
+                    .file_name()
+                    .is_some_and(|n| n == "lib" || n == "libs" || n == "jars")
             {
-                local.push(path);
+                let owner = if depth == 0 {
+                    dir
+                } else {
+                    dir.parent().unwrap_or(dir)
+                };
+                let cp = self.classpaths.entry(owner.to_owned()).or_default();
+                if !cp.declared {
+                    cp.jars.push(path);
+                }
             } else if Lang::from_uri(name).is_some() && !name.ends_with(".kts") {
                 if self.paths.len() >= 80000 || self.bytes > 224 * 1024 * 1024 {
                     self.incomplete = true;
@@ -180,7 +222,6 @@ impl Project {
                 self.paths.push(path);
             }
         }
-        self.jars.extend(local);
     }
     fn load_sources(&mut self, root: &Path) {
         let cache_dir = cache::subdir(&format!("outlines-v1/{:016x}", cache::hash(root)));
@@ -210,7 +251,8 @@ impl Project {
                 .extend(files.into_iter().map(|(_, f)| (f.uri.clone(), Arc::new(f))))
         }
     }
-
+}
+impl LocalClasspath {
     pub fn libraries_for(
         &self,
         extra: &[PathBuf],
@@ -222,9 +264,7 @@ impl Project {
             .unwrap_or(21);
         let mut cp = home.as_deref().map_or(Vec::new(), |p| platform(p, release));
         if extra.is_empty() {
-            if self.builds.is_empty() {
-                cp.extend(self.jars.iter().cloned())
-            }
+            cp.extend(self.jars.iter().cloned())
         } else {
             for p in extra {
                 if p.is_dir() {

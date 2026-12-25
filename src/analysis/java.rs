@@ -453,7 +453,7 @@ impl World {
     }
     pub(crate) fn library_arc(&self, uri: &str) -> &Arc<Libraries> {
         if let Some(folder) = self.folder(uri) {
-            folder.target(uri).map_or(&folder.libs, |t| &t.libraries)
+            folder.libraries(uri)
         } else {
             &self.libs
         }
@@ -725,7 +725,7 @@ mod tests {
     fn world() -> World {
         World {
             ready: true,
-            libs: Arc::new(project::Project::default().libraries_for(
+            libs: Arc::new(project::LocalClasspath::default().libraries_for(
                 &[],
                 project::select_home(None),
                 None,

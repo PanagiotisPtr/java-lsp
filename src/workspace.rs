@@ -3,7 +3,7 @@
 use crate::{
     binary::Libraries,
     import::{self, Plan, Target},
-    project::Project,
+    project::{LocalClasspath, Project},
     syntax::File,
 };
 use serde_json::Value;
@@ -107,12 +107,26 @@ impl Root {
 pub struct Folder {
     pub root: Root,
     pub libs: Arc<Libraries>,
+    locals: Vec<(String, Arc<Libraries>)>,
+    primary: String,
     pub targets: Vec<Target>,
     pub builds: Vec<PathBuf>,
     stale: BTreeSet<PathBuf>,
     pub incomplete: bool,
 }
 impl Folder {
+    fn local(&self, uri: &str) -> Option<&(String, Arc<Libraries>)> {
+        self.locals.iter().find(|(root, _)| uri.starts_with(root))
+    }
+    pub fn local_root(&self, uri: &str) -> &str {
+        self.local(uri).map_or(&self.primary, |(root, _)| root)
+    }
+    pub fn libraries(&self, uri: &str) -> &Arc<Libraries> {
+        if let Some(t) = self.target(uri) {
+            return &t.libraries;
+        }
+        self.local(uri).map_or(&self.libs, |(_, libs)| libs)
+    }
     fn included_by(&self, plan: &Plan) -> Option<&PathBuf> {
         self.targets
             .iter()
@@ -141,7 +155,7 @@ impl Folder {
     pub fn incomplete_for_edit(&self, uri: &str) -> bool {
         // An edit can change callers in another source set of the build.
         self.incomplete(uri)
-            || self.target(uri).map_or(!self.stale.is_empty(), |t| {
+            || self.target(uri).is_some_and(|t| {
                 self.targets
                     .iter()
                     .any(|other| other.root == t.root && other.incomplete)
@@ -168,31 +182,21 @@ pub struct Snapshot {
     pub model_received: Option<std::time::Instant>,
 }
 
-fn platform(root: Option<&Root>, project: &Project, options: &Value) -> Arc<Libraries> {
-    let Some(root) = root else {
-        let cp = options["classpath"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|s| s.as_str().map(PathBuf::from))
-            .collect::<Vec<_>>();
-        let release = options["release"]
-            .as_u64()
-            .and_then(|n| u8::try_from(n).ok());
-        let home = options["javaHome"]
-            .as_str()
-            .map(PathBuf::from)
-            .or_else(|| crate::project::select_home(release));
-        return Arc::new(project.libraries_for(&cp, home, release));
-    };
-    let release = root
-        .release
-        .or_else(|| crate::project::release_hint(&root.path));
-    let home = root
-        .jdk
-        .clone()
+fn fallback(options: &Value) -> Arc<Libraries> {
+    let cp = options["classpath"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str().map(PathBuf::from))
+        .collect::<Vec<_>>();
+    let release = options["release"]
+        .as_u64()
+        .and_then(|n| u8::try_from(n).ok());
+    let home = options["javaHome"]
+        .as_str()
+        .map(PathBuf::from)
         .or_else(|| crate::project::select_home(release));
-    Arc::new(project.libraries_for(&root.classpath, home, release))
+    Arc::new(LocalClasspath::default().libraries_for(&cp, home, release))
 }
 
 impl Snapshot {
@@ -206,12 +210,47 @@ impl Snapshot {
             } else {
                 vec![]
             };
-            let libs = platform(Some(root), &project, options);
-            view.count += libs.count();
+            let primary = project.primary(&root.path);
+            let default = LocalClasspath::default();
+            let mut platforms = BTreeMap::new();
+            let mut index = |dir: &Path| {
+                let local = project.classpaths.get(dir).unwrap_or(&default);
+                let release = root.release.or_else(|| crate::project::release_hint(dir));
+                let mut build = || {
+                    let home = root
+                        .jdk
+                        .clone()
+                        .or_else(|| crate::project::select_home(release));
+                    let libs = Arc::new(local.libraries_for(&root.classpath, home, release));
+                    view.count += libs.count();
+                    libs
+                };
+                if local.jars.is_empty() {
+                    platforms.entry(release).or_insert_with(build).clone()
+                } else {
+                    build()
+                }
+            };
+            let libs = index(primary);
+            let mut locals = vec![];
+            if root.classpath.is_empty() {
+                for dir in project.classpaths.keys().rev() {
+                    if dir != primary
+                        && let Ok(uri) = Url::from_directory_path(dir)
+                    {
+                        locals.push((String::from(uri), index(dir)))
+                    }
+                }
+            }
+            let primary = Url::from_directory_path(primary)
+                .map(String::from)
+                .unwrap_or_else(|_| root.uri.clone());
             view.files.extend(project.files);
             let mut folder = Folder {
                 root: root.clone(),
                 libs,
+                locals,
+                primary,
                 builds: plans.iter().map(|p| p.root.clone()).collect(),
                 targets: vec![],
                 stale: BTreeSet::new(),
@@ -247,7 +286,7 @@ impl Snapshot {
         view.fallback = if view.folders.len() == 1 {
             view.folders[0].libs.clone()
         } else {
-            platform(None, &Project::default(), options)
+            fallback(options)
         };
         if roots.is_empty() {
             view.count = view.fallback.count()
