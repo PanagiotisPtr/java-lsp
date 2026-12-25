@@ -273,8 +273,8 @@ impl Server<'_> {
     fn watch(&mut self) -> Result<()> {
         if self.dynamic {
             let watchers = json!([
-              {"globPattern":"**/*.{java,kt,scala,jar,sbt,gradle,gradle.kts,lockfile,versions.toml}"},
-              {"globPattern":"**/{pom.xml,gradle.properties,gradle-wrapper.properties,maven-wrapper.properties,build.properties,maven.config,.classpath,.project,.java-version,.sdkmanrc,sbt.json}"}
+              {"globPattern":"**/*.{java,kt,scala,jar,sbt,groovy,gradle,gradle.kts,lockfile,toml}"},
+              {"globPattern":"**/{pom.xml,settings.xml,gradle.properties,gradle-wrapper.properties,maven-wrapper.properties,build.properties,maven.config,jvm.config,extensions.xml,gradlew,mvnw,verification-metadata.xml,.classpath,.project,.java-version,.sdkmanrc,sbt.json}"}
             ]);
             self.send(Request::new("java-lsp/register".to_owned().into(),"client/registerCapability".into(),
                 json!({"registrations":[{"id":"java-lsp/watch","method":"workspace/didChangeWatchedFiles","registerOptions":{"watchers":watchers}}]})))?;

@@ -59,7 +59,7 @@ For an installed executable on `PATH`, point the runtime path at the extracted `
 
 | Project | Automatic import |
 | --- | --- |
-| Gradle, Groovy or Kotlin DSL | Evaluates an init script to read source sets, compiler settings, toolchains and ordered classpaths. |
+| Gradle, Groovy or Kotlin DSL | Exports source sets, compiler settings, toolchains and ordered classpaths. Links outputs from included builds to live source sets on clean checkouts, including test fixtures. |
 | Maven | Reads the effective project model and dependency trees. Resolves external JARs and connects reactor modules through source dependencies. |
 | sbt | Queries build targets and classpaths over BSP using an existing descriptor or `sbt -bsp`. Falls back to exported compile and test classpaths. |
 

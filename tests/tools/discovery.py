@@ -1,0 +1,118 @@
+"""Import clean projects over stdio. Keep the workspace, model and user tooling separate."""
+import tempfile
+from pathlib import Path
+
+from lsp import Lsp, at
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def model(client, path, name=None):
+    return client.call("javaLsp/projectModel", {"textDocument": {"uri": path.as_uri()}, "className": name})
+
+
+def imported(client, expected="Imported "):
+    message = client.wait("window/logMessage", lambda p: p["message"].startswith(
+        ("Build import failed", "Imported ")))["message"]
+    assert message.startswith(expected), message
+
+
+def locate(client, path, needle, dest, token=None):
+    result = client.call("textDocument/definition", at(path.as_uri(), path.read_text(), needle))
+    assert result and result["uri"] == dest.as_uri(), (needle, result, dest)
+    assert result["range"]["start"] == at("", dest.read_text(), token or needle)["position"], result
+
+
+def composite(root, cache):
+    lib = root / "library"
+    engine = lib / "engine"
+    write(root / "settings.gradle", "rootProject.name='app'\nincludeBuild('library')\n")
+    write(root / "build.gradle", """plugins { id 'java' }
+dependencies {
+    implementation 'demo:tool:1.0'
+    testImplementation(testFixtures('demo:tool:1.0'))
+}
+tasks.withType(JavaCompile).configureEach { options.release=17 }
+""")
+    write(lib / "settings.gradle", "rootProject.name='tool'\nincludeBuild('engine')\n")
+    config = write(lib / "build.gradle", """plugins { id 'java-library'; id 'java-test-fixtures' }
+group='demo'
+version='1.0'
+dependencies { api 'demo:engine:1.0' }
+tasks.withType(JavaCompile).configureEach { options.release=11 }
+sourceSets.main.java.srcDir('gen/custom')
+""")
+    write(engine / "settings.gradle", "rootProject.name='engine'\n")
+    write(engine / "build.gradle", """plugins { id 'java-library' }
+group='demo'
+version='1.0'
+tasks.withType(JavaCompile).configureEach { options.release=11 }
+""")
+    api = write(engine / "src/main/java/api/Engine.java", "package api; public class Engine {}")
+    helper = write(lib / "src/main/java/lib/Helper.java",
+                   'package lib; public class Helper { public static String label() {return "ok";} }')
+    generated = write(lib / "gen/custom/lib/Generated.java", "package lib; public class Generated {}")
+    fixture = write(lib / "src/testFixtures/java/lib/Fixture.java", "package lib; public class Fixture {}")
+    write(lib / "src/test/java/lib/Private.java", "package lib; public class Private {}")
+    app = write(root / "src/main/java/app/Use.java",
+                "package app; import lib.Helper; class Use { api.Engine e; lib.Generated g; "
+                "String get() {return Helper.label();}}")
+    test = write(root / "src/test/java/app/Check.java",
+                 "package app; import lib.Helper; class Check { lib.Fixture f; String get(){return Helper.label();}}")
+
+    def start(trusted=True):
+        return Lsp(root=root, cache=cache, options={"trusted": trusted, "offline": True, "watchFiles": False})
+
+    def check(client, release=11):
+        library = model(client, helper)
+        assert Path(library["buildRoot"]) == lib and library["release"] == release, library
+        for path in app, test:
+            status = model(client, path, "lib.Helper")
+            assert status["release"] == 17 and status["origin"] == "source", status
+            assert status["dependencyTarget"] == library["target"] in status["sourceDependencies"]
+            assert status["source"]["uri"] == helper.as_uri() and not status["archive"]
+            assert not status["stale"] and not status["incomplete"], status
+            assert model(client, path, "lib.Private")["source"] is None
+            assert model(client, path, "java.lang.String")["origin"] == "jdk"
+            locate(client, path, "label", helper)
+            errors = [d for d in client.diagnostics(path.as_uri()) if d["severity"] == 1]
+            assert not errors, errors
+        assert model(client, app, "lib.Fixture")["source"] is None
+        locate(client, test, "Fixture", fixture)
+        locate(client, app, "Engine", api)
+        locate(client, app, "Generated", generated)
+
+    with start() as client:
+        client.open(app.as_uri(), app.read_text())
+        imported(client, "Imported 7 ")
+        check(client)
+        client.open(helper.as_uri(), helper.read_text())
+        client.change(helper.as_uri(), helper.read_text().replace("label()", "other()"), 2)
+        assert any("label" in d["message"] for d in client.diagnostics(app.as_uri()))
+    with start(False) as client:
+        assert "7 cached" in client.ready()["message"]
+        check(client)
+    # Changing a producer invalidates its consumer. Preserve the last working graph on failure.
+    original = config.read_text()
+    config.write_text("throw new GradleException('intentionally invalid')\n")
+    with start() as client:
+        imported(client, "Build import failed")
+        status = model(client, app, "lib.Helper")
+        assert status["stale"] and status["incomplete"], status
+        locate(client, app, "label", helper)
+    config.write_text(original.replace("release=11", "release=17"))
+    with start() as client:
+        imported(client, "Imported 7 ")
+        check(client, 17)
+    assert not list(root.rglob("*.class"))
+    print("Gradle composite passed on clean import, live edit, cached restart, failed sync and recovery")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        composite(base / "app", base / "cache")

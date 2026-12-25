@@ -230,6 +230,9 @@ impl Project {
                 for extra in [
                     ".mvn/wrapper/maven-wrapper.properties",
                     ".mvn/maven.config",
+                    ".mvn/settings.xml",
+                    ".mvn/jvm.config",
+                    ".mvn/wrapper/maven-wrapper.jar",
                     ".mvn/extensions.xml",
                     ".bsp/sbt.json",
                     ".java-version",

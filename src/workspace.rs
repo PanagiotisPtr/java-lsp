@@ -75,6 +75,13 @@ pub struct Folder {
     pub incomplete: bool,
 }
 impl Folder {
+    fn includes(&self, plan: &Plan) -> bool {
+        plan.kind == import::Build::Gradle
+            && self
+                .targets
+                .iter()
+                .any(|t| t.root != plan.root && t.set.build_root.as_ref() == Some(&plan.root))
+    }
     pub fn target(&self, uri: &str) -> Option<&Target> {
         self.targets
             .iter()
@@ -143,8 +150,9 @@ impl Snapshot {
                 incomplete: project.incomplete,
             };
             for plan in plans {
-                let mut refresh = true;
-                if let Some((targets, stale)) = plan.cached() {
+                let included = folder.includes(&plan);
+                let mut refresh = !included || folder.stale;
+                if !included && let Some((targets, stale)) = plan.cached() {
                     refresh = stale;
                     view.cached += targets.len();
                     folder.targets.extend(targets);
@@ -180,11 +188,19 @@ impl Snapshot {
             let mut updated = false;
             let mut failed = false;
             for plan in plans.iter().filter(|p| folder.builds.contains(&p.root)) {
+                if folder.includes(plan) {
+                    continue;
+                }
                 match plan.import(offline) {
                     Ok((targets, received)) => {
                         self.model_received = Some(received);
                         count += targets.len();
-                        folder.targets.retain(|t| t.root != plan.root);
+                        folder.targets.retain(|t| {
+                            t.root != plan.root
+                                && !targets
+                                    .iter()
+                                    .any(|new| new.set.build_root.as_ref() == Some(&t.root))
+                        });
                         folder.targets.extend(targets);
                         updated = true;
                     }

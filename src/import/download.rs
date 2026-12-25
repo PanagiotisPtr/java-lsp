@@ -48,7 +48,10 @@ pub fn fetch(target: Option<&Target>, archive: &Path) -> Result<()> {
             let dir = tempfile::tempdir()?;
             let script = dir.path().join("sources.gradle");
             fs::write(&script, GRADLE)?;
+            // An included project has its own repositories, but the
+            // composite's wrapper still selects the Gradle distribution.
             run(tool(root, "gradle", "gradlew", false)
+                .current_dir(target.set.build_root.as_ref().unwrap_or(root))
                 .args(["-q", "--no-configuration-cache", "--init-script"])
                 .arg(script)
                 .arg(format!("-DjavaLsp.module={}", target.set.dir.display()))

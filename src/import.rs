@@ -58,6 +58,7 @@ pub fn detect(root: &Path) -> Option<Build> {
 pub struct SourceSet {
     pub id: String,
     pub dir: PathBuf,
+    pub build_root: Option<PathBuf>,
     pub scope: String,
     pub roots: Vec<PathBuf>,
     pub generated: Vec<PathBuf>,
@@ -98,6 +99,7 @@ fn targets(root: &Path, kind: Build, mut sets: Model) -> Result<Vec<Target>> {
             .chain(&mut set.outputs)
             .chain(&mut set.classpath)
             .chain(std::iter::once(&mut set.dir))
+            .chain(set.build_root.iter_mut())
         {
             if let Ok(local) = p.strip_prefix(&real) {
                 *p = root.join(local)

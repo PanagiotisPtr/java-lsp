@@ -1,7 +1,7 @@
 use super::*;
 use crate::{cache, project::Project};
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     time::Instant,
 };
 
@@ -25,7 +25,10 @@ pub fn input(path: &Path) -> bool {
             | "gradle.properties"
             | "build.properties"
             | "gradle-wrapper.properties"
+            | "gradle-wrapper.jar"
+            | "verification-metadata.xml"
             | "maven-wrapper.properties"
+            | "maven-wrapper.jar"
             | "sbt.json"
             | "plugins.sbt"
             | "build.sbt"
@@ -34,6 +37,11 @@ pub fn input(path: &Path) -> bool {
         || name.ends_with(".gradle.kts")
         || name.ends_with(".lockfile")
         || name.ends_with(".versions.toml")
+        || name.ends_with(".toml") && path.iter().any(|c| c == "gradle")
+        || matches!(
+            path.extension().and_then(|s| s.to_str()),
+            Some("groovy" | "java" | "kt")
+        ) && path.iter().any(|s| s == "buildSrc" || s == "build-logic")
         || name.ends_with(".sbt")
         || name.ends_with(".scala") && path.parent().is_some_and(|p| p.ends_with("project"))
 }
@@ -42,7 +50,7 @@ pub fn input(path: &Path) -> bool {
 pub struct Plan {
     pub root: PathBuf,
     pub kind: Build,
-    inputs: Vec<PathBuf>,
+    inputs: Arc<BTreeMap<PathBuf, BTreeSet<PathBuf>>>,
 }
 
 // A checkout can hold multiple builds. A module served by an aggregator must
@@ -97,14 +105,22 @@ pub fn plans(project: &Project) -> Vec<Plan> {
             builds.push(Plan {
                 root: dir.into(),
                 kind,
-                inputs: vec![],
+                inputs: Arc::default(),
             })
         }
     }
+    let mut inputs = BTreeMap::<_, BTreeSet<_>>::new();
     for file in &project.inputs {
-        if let Some(b) = builds.iter_mut().rev().find(|p| file.starts_with(&p.root)) {
-            b.inputs.push(file.clone())
+        if let Some(b) = builds.iter().rev().find(|p| file.starts_with(&p.root)) {
+            inputs
+                .entry(b.root.clone())
+                .or_default()
+                .insert(file.clone());
         }
+    }
+    let inputs = Arc::new(inputs);
+    for b in &mut builds {
+        b.inputs = inputs.clone()
     }
     builds
 }
@@ -117,10 +133,28 @@ struct Stored {
 }
 
 impl Plan {
-    fn fingerprint(&self) -> [u8; 32] {
+    fn fingerprint(&self, model: Option<&Model>) -> [u8; 32] {
         let mut hash = blake3::Hasher::new();
         hash.update(&cache::hash(std::env::var_os("JAVA_HOME")).to_le_bytes());
-        for path in &self.inputs {
+        // A composite has one dependency graph. Changes in included builds
+        // invalidate its snapshot, but unrelated nested builds stay independent.
+        let included = model
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.build_root.as_ref())
+            .collect::<BTreeSet<_>>();
+        let inputs = self.inputs.iter().filter(|(root, _)| {
+            **root == self.root
+                || self.kind == Build::Gradle
+                    && (model.is_none() && root.starts_with(&self.root)
+                        || root
+                            .strip_prefix(&self.root)
+                            .is_ok_and(|p| p.starts_with("buildSrc"))
+                        || included.contains(root)
+                        || !included.is_empty()
+                            && root.canonicalize().is_ok_and(|r| included.contains(&r)))
+        });
+        for path in inputs.flat_map(|(_, paths)| paths) {
             hash.update(path.as_os_str().as_encoded_bytes());
             if let Ok(meta) = path.metadata()
                 && meta.len() <= 8 * 1024 * 1024
@@ -138,7 +172,7 @@ impl Plan {
     fn location(&self) -> Option<(PathBuf, u64)> {
         let key = cache::hash((&self.root, self.kind));
         Some((
-            cache::subdir("models-v2")?.join(format!("{key:016x}.idx")),
+            cache::subdir("models-v3")?.join(format!("{key:016x}.idx")),
             key,
         ))
     }
@@ -146,7 +180,7 @@ impl Plan {
     pub fn cached(&self) -> Option<(Vec<Target>, bool)> {
         let (path, key) = self.location()?;
         let stored: Stored = cache::read(&path, key)?;
-        let stale = stored.fingerprint != self.fingerprint()
+        let stale = stored.fingerprint != self.fingerprint(Some(&stored.model))
             || stored
                 .archives
                 .iter()
@@ -161,10 +195,10 @@ impl Plan {
     }
 
     pub fn import(&self, offline: bool) -> Result<(Vec<Target>, Instant)> {
-        let fingerprint = self.fingerprint();
+        let fingerprint = self.fingerprint(None);
         let model = resolve(&self.root, self.kind, offline)?;
         let received = Instant::now();
-        if fingerprint != self.fingerprint() {
+        if fingerprint != self.fingerprint(None) {
             return Err("Build inputs changed during import".into());
         }
         let result = targets(&self.root, self.kind, model.clone())?;
@@ -181,7 +215,7 @@ impl Plan {
                 &path,
                 key,
                 &Stored {
-                    fingerprint,
+                    fingerprint: self.fingerprint(Some(&model)),
                     model,
                     archives,
                 },

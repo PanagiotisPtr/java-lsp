@@ -335,18 +335,40 @@ impl World {
         let target = self.target(uri);
         let libs = self.libs_at(uri);
         let (scala, kotlin) = self.languages(uri);
+        let source = name.and_then(|n| self.source(self.files.get(uri)?, n));
+        let dependency = source.and_then(|(uri, _, _)| self.target(uri));
+        let archive = name
+            .filter(|_| source.is_none())
+            .and_then(|n| libs.archive(n));
+        let folder = self.folder(uri);
+        let origin = source.map(|_| "source").or_else(|| {
+            archive.map(|p| {
+                if libs.home.as_ref().is_some_and(|home| p.starts_with(home)) {
+                    "jdk"
+                } else if target.is_some() {
+                    "build"
+                } else if folder.is_none_or(|f| !f.root.classpath.is_empty()) {
+                    "classpath"
+                } else {
+                    "unmanaged"
+                }
+            })
+        });
         json!({
            "scalaVersion":scala, "kotlinVersion":kotlin,"kotlinModule":self.kotlin_module(uri),
            "stale":self.folder(uri).is_some_and(|s|s.stale),
            "target":target.map(|t|&t.set.id),"build":target.map(|t|t.build),
            "scope":target.map(|t|&t.set.scope),"release":libs.release, "preview": self.preview_enabled(uri),
-           "jdk":target.and_then(|t|t.set.jdk.as_ref()),
+           "jdk":libs.home,
+           "buildRoot":target.map(|t|t.set.build_root.as_ref().unwrap_or(&t.root)),
            "sourceRoots":target.map(|t|&t.roots),
            "sourceDependencies":target.map(|t|&t.set.deps),
            "module":self.module(uri).map(|m|&m.name),
-           "dependencyModule":name.and_then(|s|libs.module(s)).map(|m|&m.name),
-           "archive":name.and_then(|s|libs.archive(s)),
-           "coordinates":name.and_then(|s|libs.archive(s)).and_then(crate::import::download::coordinates),
+           "origin":origin, "dependencyTarget":dependency.map(|t| &t.set.id),
+           "source":source.map(|(uri,f,i)|json!({"uri":uri,"range":f.text.range(i)})),
+           "dependencyModule":source.and_then(|(uri,_,_)|self.module(uri))
+               .or_else(||name.filter(|_|archive.is_some()).and_then(|s|libs.module(s))).map(|m|&m.name),
+           "archive":archive, "coordinates":archive.and_then(crate::import::download::coordinates),
            "incomplete":self.incomplete||target.is_some_and(|t|t.incomplete),
         })
     }

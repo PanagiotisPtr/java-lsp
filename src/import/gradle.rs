@@ -5,6 +5,9 @@ const GRADLE: &str = r#"
 gradle.projectsEvaluated {
     def root = gradle.rootProject
     root.tasks.register('javaLspExportModel') {
+        // An included project may export only a future classes directory on
+        // a clean checkout. Export its source model using this same wrapper.
+        dependsOn gradle.includedBuilds.collect { it.task(':javaLspExportModel') }
         doLast {
             def model = []
             root.allprojects.each { module ->
@@ -38,7 +41,7 @@ gradle.projectsEvaluated {
                         kotlinModule = task?.compilerOptions?.moduleName?.orNull
                     } catch (Exception ignored) {}
                     def paths = { files -> files.collect { it.absolutePath } }
-                    model.add([dir:module.projectDir.absolutePath, scope:s.name,
+                    model.add([dir:module.projectDir.absolutePath, buildRoot:root.projectDir.absolutePath, scope:s.name,
                         roots:paths(s.allSource.srcDirs), generated:paths(generated), outputs:paths(classes),
                         classpath:paths(cp), jdk:home, release:release ?: (target?.isInteger()?target.toInteger():null),
                         preview:compile?.options?.compilerArgs?.contains('--enable-preview') ?: false,
@@ -46,7 +49,9 @@ gradle.projectsEvaluated {
                         kotlin:kotlin, kotlinModule:kotlinModule, kotlinFlags:kotlinFlags])
                 }
             }
-            new File(System.getProperty('javaLsp.model')).text = groovy.json.JsonOutput.toJson(model)
+            def base = new File(System.getProperty('javaLsp.model'))
+            def dest = gradle.parent == null ? base : File.createTempFile("included-", ".json", base.parentFile)
+            dest.setText(groovy.json.JsonOutput.toJson(model), 'UTF-8')
         }
     }
 }
@@ -68,5 +73,19 @@ pub(super) fn gradle(root: &Path, tmp: &Path, offline: bool) -> Result<Model> {
         .arg(script)
         .arg(format!("-DjavaLsp.model={}", output.display()))
         .arg(":javaLspExportModel"))?;
-    Ok(serde_json::from_slice(&fs::read(output)?)?)
+    let mut model: Model = serde_json::from_slice(&fs::read(output)?)?;
+    let mut included = vec![];
+    for file in tmp.read_dir()? {
+        let file = file?;
+        if file
+            .file_name()
+            .to_str()
+            .is_some_and(|s| s.starts_with("included-") && s.ends_with(".json"))
+        {
+            included.extend(serde_json::from_slice::<Model>(&fs::read(file.path())?)?);
+        }
+    }
+    included.sort_by(|a, b| (&a.dir, &a.scope).cmp(&(&b.dir, &b.scope)));
+    model.extend(included);
+    Ok(model)
 }
