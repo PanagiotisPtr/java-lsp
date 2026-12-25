@@ -97,9 +97,10 @@ public final class EditorProbe implements ApplicationStarter {
     }
 
     private static void completion(List<String> out, Project project, PsiJavaFile file, Editor editor) {
-        var marks = java.util.regex.Pattern.compile("(\\w+)/\\*\\?(\\w+)\\*/").matcher(file.getText());
+        var marks = java.util.regex.Pattern.compile("(\\w+)/\\*([?~])(\\w+)\\*/").matcher(file.getText());
         while (marks.find()) {
-            String prefix = marks.group(1), key = marks.group(2);
+            String prefix = marks.group(1), key = marks.group(3);
+            boolean smart = marks.group(2).equals("~");
             int offset = marks.end(1);
             // Include the completion suffix the IDE supplies while parsing
             // an unfinished identifier, e.g. the keyword in number.int|.
@@ -108,7 +109,7 @@ public final class EditorProbe implements ApplicationStarter {
                     text.substring(0, offset) + CompletionUtilCore.DUMMY_IDENTIFIER_TRIMMED + text.substring(offset), file);
             var position = Objects.requireNonNull(copy.findElementAt(offset - 1));
             try (var session = new Session(editor, file, offset)) {
-                var params = new CompletionParameters(position, file, CompletionType.BASIC, offset, 1, editor, session);
+                var params = new CompletionParameters(position, file, smart ? CompletionType.SMART : CompletionType.BASIC, offset, 1, editor, session);
                 session.setParameters(params);
                 var results = new TreeSet<String>();
                 var types = new TreeSet<String>();
@@ -121,8 +122,9 @@ public final class EditorProbe implements ApplicationStarter {
                         types.add(cls.getQualifiedName());
                     }
                 });
-                for (String type : types) out.add("type\t" + key + "\t" + type);
-                out.add("completion\t" + key + "\t" + String.join(",", results));
+                for (String type : types) out.add((smart ? "smartType\t" : "type\t") + key + "\t" + type);
+                String labels = smart && results.isEmpty() ? "-" : String.join(",", results);
+                out.add((smart ? "smart\t" : "completion\t") + key + "\t" + labels);
             }
         }
     }

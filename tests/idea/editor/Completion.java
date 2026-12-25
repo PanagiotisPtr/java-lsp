@@ -210,3 +210,78 @@ class Scope<TargetType extends Number> {
     boolean no() {return fal/*?false*/;}
 }
 
+final class SmartValues {
+    static final class Box<T> {
+        Integer pickCount;
+        int pickLength() { return 1; }
+        StringBuilder pickBuilder() { return new StringBuilder(); }
+        T pickName() { return null; }
+        T pickOther;
+        boolean pickValid() { return true; }
+        T[] pickArray() { return null; }
+        List<T> pickList() { return null; }
+        List<Integer> pickNumbers() { return null; }
+    }
+
+    String text(String s) { return s.sub/*~substring*/; }
+    String first(Box<String> b) { return b.pick/*~stringResult*/; }
+    int number(Box<String> b) { return b.pick/*~intResult*/; }
+    boolean test(Box<String> b) { return b.pick/*~booleanResult*/; }
+    CharSequence chars(Box<String> b) { return b.pick/*~interfaceResult*/; }
+    List<String> names(Box<String> b) { return b.pick/*~listResult*/; }
+    String[] array(Box<String> b) { return b.pick/*~arrayResult*/; }
+    String selected(Box<String> b) { return b.pickValid() ? b.pick/*~conditional*/ : ""; }
+    String left(Box<String> b) { String value = b.pick/*~initializerResult*/; return value; }
+    void assign(Box<String> b) { String value; value = b.pick/*~assignment*/; }
+    void cond(Box<String> b) { if (b.pick/*~ifTest*/) { } }
+    boolean and(boolean flag, Box<String> b) { return flag && b.pick/*~booleanAnd*/; }
+    void consume(String s) {}
+    void call(Box<String> b) { consume(b.pick/*~callArgument*/); }
+    java.util.function.Supplier<String> lambda(Box<String> b) { return () -> b.pick/*~lambdaBody*/; }
+    String local(int entryCount, String entryName) { return entry/*~localString*/; }
+    int localNumber(int entryCount, String entryName) { return entry/*~localNumber*/; }
+    static String answerText() { return ""; }
+    static int answerCount() { return 1; }
+    String own() { return answer/*~ownMethod*/; }
+    int index(int[] values, Box<String> b) {return values[b.pick/*~arrayIndex*/];}
+    String of(String[] values) { return values[0].to/*~toString*/; }
+    String get(java.util.Map.Entry<String, Integer> entry) { return entry.get/*~getKey*/; }
+    java.util.function.Function<String,Integer> length() { return String::le/*~methodReference*/; }
+    String inferred(Box<String> b) {
+        var entryCount = 1;
+        var entryName = b.pickName();
+        return entry/*~varName*/;
+    }
+    List<String> create() {return new Arr/*~smartConstructor*/;}
+    java.util.Set<String> set() {return new Hash/*~smartSet*/;}
+    CharSequence make() {return new String/*~smartBuilder*/;}
+    String inArray(Box<String> b) {return new String[] {b.pick/*~inArray*/}[0];}
+    String cast(Box<String> b) {return (String)b.pick/*~castOperand*/;}
+    int[] numbers(Box<String> b) {int[] v={b.pick/*~numbers*/}; return v;}
+    boolean negate(Box<String> b) {return !b.pick/*~negate*/;}
+    int conditionalTest(Box<String> b) {return b.pick/*~ternaryTest*/ ? 1 : 0;}
+    void whileTest(Box<String> b) {while (b.pick/*~whileTest*/) {}}
+    void doTest(Box<String> b) {do {} while(b.pick/*~doTest*/);}
+    void forTest(Box<String> b) {for (;b.pick/*~forTest*/;) {}}
+    void argument(int n, String s) {}
+    void argument(String s, int n) {}
+    void overload(Box<String> b) {argument(5,b.pick/*~overload*/);}
+    void reverse(Box<String> b) {argument("",b.pick/*~reverse*/);}
+    void many(String... args) {}
+    void multiple(Box<String> b) {many("",b.pick/*~varargs*/);}
+    void typed(List<String> strings, Box<String> b) {strings.add(b.pick/*~typedCall*/);}
+    String choose(Box<String> b,int v) {return switch(v){case 0 -> b.pick/*~switchValue*/; default -> "";};}
+    String nested(Box<String> b) {return switch(1){default -> {yield b.pick/*~yieldValue*/;}};}
+    java.util.function.Supplier<String> inLambda(Box<String> b) {return () -> {return b.pick/*~lambdaReturn*/;};}
+    java.util.function.Predicate<String> filter() { return String::is/*~functionTest*/; }
+    java.util.function.Function<Box<String>,String> reference() { return Box<String>::pick/*~smartReference*/; }
+    boolean[] flags(Box<String> b) {return new boolean[] {b.pick/*~flagArray*/};}
+    String select(List<String> names) {return names.get/*~getOnList*/;}
+    long widen(Box<String> b) {return b.pick/*~widen*/;}
+    Integer boxed(Box<String> b) {return b.pick/*~boxed*/;}
+    Number supertype(Box<String> b) {return b.pick/*~supertype*/;}
+    List<? extends Number> created(Box<String> b) {return b.pick/*~wildcard*/;}
+    String assigned = new Box<String>().pick/*~fieldAssignment*/;
+    boolean compare(Box<String> b) {return b.pick/*~equalInt*/ == 3;}
+    java.util.function.Function<String, String> fn(java.util.function.Supplier<String> s) {return it -> it.sub/*~lambdaSub*/;}
+}

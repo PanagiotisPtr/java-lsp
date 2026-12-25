@@ -9,21 +9,14 @@ mod new_type;
 mod statics;
 use super::{extract::node, *};
 use crate::syntax::Class;
+use java::expected::{arguments, parents};
 use std::ops::Range;
 use tree_sitter::Node;
 
 type Fix = (String, Patch);
 
-fn parents(n: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    std::iter::successors(Some(n), Node::parent)
-}
 fn child<'t>(n: Node<'t>, kind: &str) -> Option<Node<'t>> {
     n.named_children(&mut n.walk()).find(|c| c.kind() == kind)
-}
-fn arguments(list: Node<'_>) -> Vec<Node<'_>> {
-    list.named_children(&mut list.walk())
-        .filter(|n| !n.kind().ends_with("comment"))
-        .collect()
 }
 fn exception(d: &Value) -> Option<&str> {
     let (name, _) = d["message"]
@@ -434,108 +427,6 @@ impl<'a> Repairs<'a> {
     fn source_type(&self, dest: &File, ty: &str) -> String {
         self.w.java_spelling(dest, ty)
     }
-    fn expected(&self, n: Node<'_>, view: &java::View) -> Option<String> {
-        let t = &self.f.text;
-        let mut current = n;
-        while let Some(p) = current.parent() {
-            if p.child_by_field_name("condition") == Some(current) {
-                return Some("boolean".into());
-            }
-            let value = match p.kind() {
-                "parenthesized_expression" | "ternary_expression" => {
-                    current = p;
-                    continue;
-                }
-                "binary_expression"
-                    if matches!(
-                        p.child_by_field_name("operator")
-                            .map(|op| &t.source[op.byte_range()]),
-                        Some("&&" | "||")
-                    ) =>
-                {
-                    return Some("boolean".into());
-                }
-                "unary_expression" if t.source[p.byte_range()].starts_with('!') => {
-                    return Some("boolean".into());
-                }
-                "binary_expression" => {
-                    let other = if p.child_by_field_name("left") == Some(current) {
-                        "right"
-                    } else {
-                        "left"
-                    };
-                    let ty = view.selection(p.child_by_field_name(other)?.byte_range())?;
-                    if matches!(
-                        ty.as_str(),
-                        "int"
-                            | "byte"
-                            | "short"
-                            | "char"
-                            | "long"
-                            | "boolean"
-                            | "float"
-                            | "double"
-                            | "java.lang.String"
-                    ) || p
-                        .child_by_field_name("operator")
-                        .is_some_and(|op| matches!(&t.source[op.byte_range()], "==" | "!="))
-                    {
-                        return Some(ty);
-                    }
-                    return None;
-                }
-                "array_access" if p.child_by_field_name("index") == Some(current) => {
-                    return Some("int".into());
-                }
-                "array_initializer" => {
-                    let decl = p.parent()?;
-                    if decl.kind() == "array_creation_expression" {
-                        return Some(
-                            t.source[decl.child_by_field_name("type")?.byte_range()].into(),
-                        );
-                    }
-                    let ty = decl.parent()?.child_by_field_name("type")?;
-                    return Some(t.source[ty.byte_range()].strip_suffix("[]")?.trim().into());
-                }
-                "lambda_expression" => {
-                    return view
-                        .functional_signature(self.f, p.byte_range())
-                        .map(|s| s.1);
-                }
-                "argument_list" => {
-                    let args = arguments(p);
-                    let index = args.iter().position(|a| *a == current)?;
-                    return self.target(p.parent()?, args.len())?.1.get(index).cloned();
-                }
-                "return_statement" => {
-                    let owner = parents(p)
-                        .find(|a| matches!(a.kind(), "method_declaration" | "lambda_expression"))?;
-                    if owner.kind() == "lambda_expression" {
-                        return view
-                            .functional_signature(self.f, owner.byte_range())
-                            .map(|s| s.1);
-                    }
-                    owner.child_by_field_name("type")?
-                }
-                "variable_declarator" => p.parent()?.child_by_field_name("type")?,
-                "assignment_expression" => {
-                    let other = if p.child_by_field_name("left") == Some(current) {
-                        "right"
-                    } else {
-                        "left"
-                    };
-                    return view.selection(p.child_by_field_name(other)?.byte_range());
-                }
-                "expression_statement" => return Some("void".into()),
-                "cast_expression" => p.child_by_field_name("type")?,
-                _ => return None,
-            };
-            let ty = &t.source[value.byte_range()];
-            return (!matches!(ty, "void" | "var")).then(|| ty.into());
-        }
-        None
-    }
-
     fn target(&self, call: Node<'_>, count: usize) -> Option<(Member<'a>, Vec<String>)> {
         let name = call.child_by_field_name("name")?;
         let i = self.f.text.index(name.start_byte());
@@ -667,7 +558,7 @@ impl<'a> Repairs<'a> {
         let ty = if let Some((_, ty)) = &sam {
             ty.clone()
         } else {
-            self.expected(node, &view)?
+            Resolver::new(self.w, self.f).expected_java(node)?
         };
         // An unresolved mapper often leaves Object as the sole inferred
         // argument of the returned collection. Its assignment still carries

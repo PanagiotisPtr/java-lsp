@@ -225,6 +225,51 @@ fn quick_fixes_and_imports_are_versioned_and_conservative() {
 }
 
 #[test]
+fn compatible_results_lead_completion_without_hiding_other_members() {
+    let source = r#"class Choice {
+        int getCount(){ return 1; }
+        boolean getActive(){ return true; }
+        String getName(){ return ""; }
+        int read() { return 1; }
+        String read(int i) { return ""; }
+    }
+    class Caller {
+        void take(int i, String s) {}
+        void take(String s, int i) {}
+        int length(Choice c) { return c.ge/*return*/; }
+        void run(Choice c) {
+            if(c.ge/*if*/) take(1, c.ge/*second*/);
+            take("", c.ge/*other*/);
+            String n = c./*dot*/;
+            String value = c.re/*name*/;
+            int index = c.re/*number*/;
+        }
+    }"#;
+    let mut c = Client::init(json!({"capabilities":{"textDocument":{"completion":{
+        "completionItem":{"snippetSupport":true}}}}}));
+    c.open(J, source);
+    c.ready();
+    for (mark, wanted) in [
+        ("return", "getCount"),
+        ("if", "getActive"),
+        ("second", "getName"),
+        ("other", "getCount"),
+        ("dot", "getName"),
+    ] {
+        let rows = complete(&mut c, J, source, &format!("/*{mark}*/"));
+        assert_eq!(rows[0]["label"], wanted, "{mark} {rows:?}");
+        for label in ["getCount", "getActive", "getName"] {
+            assert!(rows.iter().any(|r| r["label"] == label));
+        }
+    }
+    for (mark, insert) in [("/*name*/", "read($1)$0"), ("/*number*/", "read()$0")] {
+        let rows = complete(&mut c, J, source, mark);
+        assert_eq!(rows[0]["insertText"], insert, "{rows:?}");
+    }
+    c.shutdown();
+}
+
+#[test]
 fn completion_replaces_only_the_identifier_at_a_utf16_cursor() {
     for snippets in [false, true] {
         let mut c = Client::init(json!({"capabilities":{"textDocument":{"completion":{

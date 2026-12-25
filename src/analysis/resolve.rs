@@ -1096,7 +1096,7 @@ impl<'a> Resolver<'a> {
         };
         Some(item.into())
     }
-    fn binding(&self, b: &'a Binding, i: usize) -> Entity<'a> {
+    pub(super) fn binding(&self, b: &'a Binding, i: usize) -> Entity<'a> {
         let f = self.f;
         let mut ty = if f.text.lang != Lang::Java
             && let Some((_, _, name)) = self.w.type_alias(f, b.token, &b.ty)

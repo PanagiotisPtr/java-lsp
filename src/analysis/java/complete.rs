@@ -64,9 +64,13 @@ impl View {
                 }
             });
         }
-        // The compiler groups overloads. Completion inserts one name,
-        // leaving overload selection to signature help.
-        rows.dedup_by(|a, b| a.kind == b.kind && a.label == b.label);
+        // Keep overloads with distinct result types until the assignment
+        // context is known. A no-argument overload also changes the snippet.
+        fn shape(m: &CompletionItem) -> (bool, &str) {
+            let detail = m.detail.as_deref().unwrap_or("");
+            (detail.starts_with("()"), completion::output(detail))
+        }
+        rows.dedup_by(|a, b| a.kind == b.kind && a.label == b.label && shape(a) == shape(b));
         let entries: Arc<[_]> = rows.into();
         let bytes = std::mem::size_of_val(&*entries)
             + entries
@@ -203,7 +207,8 @@ impl View {
                     locale["insertText"] = json!(format!("{}({actual}.ROOT)", item.label));
                     locale["kind"] = json!(2);
                     locale["label"] = json!(label);
-                    locale["detail"] = json!("Use the language-neutral locale");
+                    locale["detail"] = json!("(java.util.Locale) -> java.lang.String");
+                    locale["documentation"] = json!("Use the language-neutral locale.");
                     rows.push(locale);
                 }
             }

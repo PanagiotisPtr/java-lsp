@@ -4,6 +4,11 @@ use std::collections::HashSet;
 
 const LIMIT: usize = 96;
 
+// Native compiler details use a field type or (args) -> result.
+pub(super) fn output(detail: &str) -> &str {
+    detail.rsplit_once(" -> ").map_or(detail, |(_, ty)| ty)
+}
+
 // Prefixes and camel humps, including mixed forms such as ArrL and HMap.
 pub(super) fn quality(label: &str, prefix: &str) -> Option<u8> {
     if label == prefix {
@@ -447,7 +452,7 @@ impl World {
             }
         }
         for name in classes {
-            if items.0.len() > LIMIT {
+            if items.rows.len() > LIMIT {
                 break;
             }
             if let Some(flags) = self.class_flags(f, name) {
@@ -460,17 +465,41 @@ impl World {
     }
 }
 
+struct Expected<'a> {
+    world: &'a World,
+    file: &'a File,
+    ty: String,
+    at: usize,
+}
+
 #[derive(Default)]
-struct Items(Vec<(u8, Value)>);
-impl Items {
+struct Items<'a> {
+    rows: Vec<((bool, u8), Value)>,
+    expected: Option<Expected<'a>>,
+}
+impl Items<'_> {
     fn push(&mut self, rank: u8, item: Value) {
-        self.0.push((rank, item))
+        self.rows.push(((true, rank), item))
+    }
+    // A compatible result belongs in the leading group. Preserve the full
+    // basic completion list for chains and expressions still being typed.
+    fn prefers(&self, actual: &str) -> bool {
+        self.expected.as_ref().is_some_and(|e| {
+            let actual = e.world.ty_at(e.file, e.at, actual);
+            e.world
+                .conversion(e.file, &actual, &e.ty)
+                .is_some_and(|cost| cost < 40)
+        })
+    }
+    fn typed(&mut self, rank: u8, actual: &str, item: Value) {
+        self.rows.push(((!self.prefers(actual), rank), item));
     }
     fn member(&mut self, m: &Member, lang: Lang, prefix: &str, rank: u8) {
         let mut add = |name: &str, kind: u8| {
             if let Some(q) = quality(name, prefix) {
-                self.push(
+                self.typed(
                     rank + q,
+                    m.m.signature().1,
                     json!({"label":name,"kind":kind,"detail":m.display(lang)}),
                 )
             }
@@ -481,13 +510,22 @@ impl Items {
         add(m.exposed(lang), if m.m.field() { 5 } else { 2 })
     }
     fn finish(mut self, ready: bool, snippets: bool) -> Value {
-        self.0.sort_by(|(a, x), (b, y)| {
+        let nullary = |row: &Value| {
+            row["kind"] == 2
+                && row["detail"]
+                    .as_str()
+                    .is_some_and(|s| s.trim_start_matches("stream().").contains("()"))
+        };
+        self.rows.sort_by(|(a, x), (b, y)| {
             a.cmp(b)
                 .then_with(|| x["label"].as_str().cmp(&y["label"].as_str()))
+                // A label shared by overloads needs no placeholder if an
+                // equally suitable overload can be called without arguments.
+                .then_with(|| nullary(y).cmp(&nullary(x)))
         });
         let mut seen = HashSet::new();
         let mut rows = Vec::new();
-        for (_, mut item) in self.0 {
+        for ((basic, _), mut item) in self.rows {
             let Some(label) = item["label"].as_str() else {
                 continue;
             };
@@ -505,20 +543,13 @@ impl Items {
                     .as_str()
                     .is_some_and(|s| s.ends_with(")"))
             {
-                let args = if item["detail"]
-                    .as_str()
-                    .is_some_and(|s| s.trim_start_matches("stream().").contains("()"))
-                {
-                    ""
-                } else {
-                    "$1"
-                };
+                let args = if nullary(&item) { "" } else { "$1" };
                 let text = item["insertText"].as_str().unwrap_or(label);
                 let insert = format!("{}({args})$0", text.replace('$', "\\$"));
                 item["insertText"] = json!(insert);
                 item["insertTextFormat"] = json!(2);
             }
-            item["sortText"] = json!(format!("{:03}", rows.len()));
+            item["sortText"] = json!(format!("{}{:02}", u8::from(basic), rows.len()));
             rows.push(item);
             if rows.len() == LIMIT {
                 break;
@@ -544,7 +575,14 @@ impl World {
                 continue;
             };
             if b.scope.contains(&at) && (t.lang != Lang::Java || !b.value.contains(&at)) {
-                items.push(q, json!({"label":name,"kind":6,"detail":b.ty}));
+                let inferred;
+                let ty = if b.ty == "var" && items.expected.is_some() {
+                    inferred = Resolver::new(self, f).binding(b, b.token).site.ty;
+                    &inferred
+                } else {
+                    &b.ty
+                };
+                items.typed(q, ty, json!({"label":name,"kind":6,"detail":ty}));
             } else if !prefix.is_empty()
                 && let Some(edits) = f.bring_into_scope(b, at)
             {
@@ -733,6 +771,14 @@ impl World {
         }) {
             return items.finish(true, false);
         }
+        if !line.starts_with("import ") {
+            items.expected = self.completion_goal(f, before.len()).map(|ty| Expected {
+                world: self,
+                file: f,
+                ty,
+                at: t.index(before.len()),
+            });
+        }
         let tail = t.source[offset..].trim_start_matches(ident);
         let end = t.source.len() - tail.len();
         // Token lookup also skips comments between the name and argument list.
@@ -774,11 +820,27 @@ impl World {
                             .is_some_and(|s| s.starts_with("stream()."));
                         let rank = quality(row["label"].as_str().unwrap_or(""), prefix)
                             .unwrap_or_default();
-                        items.push(rank + u8::from(via_stream), row);
+                        let result = output(row["detail"].as_str().unwrap_or(""));
+                        let key = (!items.prefers(result), rank + u8::from(via_stream));
+                        items.rows.push((key, row));
                     }
                 } else {
                     let resolver = Resolver::new(self, f);
-                    if let Some(site) = resolver.end(end) {
+                    let generic = || {
+                        if !reference || t.lang != Lang::Java || !t.word(end).ends_with('>') {
+                            return None;
+                        }
+                        let bytes = t.tokens[end].bytes();
+                        let inner = t
+                            .tree
+                            .get()?
+                            .root_node()
+                            .named_descendant_for_byte_range(bytes.start, bytes.end)?;
+                        let ty = java::expected::parents(inner)
+                            .find(|p| p.kind() == "generic_type" && p.end_byte() == bytes.end)?;
+                        Some(Site::class(self.ty_at(f, end, &t.source[ty.byte_range()])))
+                    };
+                    if let Some(site) = generic().or_else(|| resolver.end(end)) {
                         for m in resolver.on_site(n, &site) {
                             items.member(&m, t.lang, prefix, 0)
                         }
@@ -814,7 +876,11 @@ impl World {
                 let item = f.completion_type(at, name, flags);
                 if new && !matches!(next, "[" | "<" | "(") {
                     if let Some(item) = self.constructor(f, at, name, flags, item) {
-                        items.push(rank + 4, item)
+                        let preferred = items
+                            .expected
+                            .as_ref()
+                            .is_some_and(|e| self.supertype(f, name, types::base(&e.ty)).is_some());
+                        items.rows.push(((!preferred, rank + 4), item));
                     }
                 } else {
                     items.push(rank + 4, item);

@@ -628,6 +628,7 @@ use ristretto_compiler::{
 };
 mod binding;
 mod complete;
+pub(super) mod expected;
 mod inference;
 mod preview;
 mod recovery;

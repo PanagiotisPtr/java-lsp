@@ -232,6 +232,86 @@ def type_candidates():
     return candidates, invalid
 
 
+def smart_completion(server, uri, code):
+    """Compare the promoted group with IDEA SMART, then type-check every insertion."""
+    expected = {}
+    types = collections.defaultdict(set)
+    for line in EXPECTED:
+        kind, key, value, *_ = line.split("\t")
+        if kind == "smart":
+            expected[key] = set() if value == "-" else set(value.split(","))
+        if kind == "smartType":
+            types[key].add(value)
+    # javac rejects these IDE candidates, checked separately below. The IDE
+    # returns no candidates in a cast operand where two String values fit.
+    differences = {
+        "smartConstructor": {"ArrayList"},
+        "castOperand": {"pickName", "pickOther"},
+        "ternaryTest": {"pickValid"},
+        "typedCall": {"pickName", "pickOther"},
+        "equalInt": {"pickCount", "pickLength"},
+    }
+    marker = re.compile(r"(\w+)/\*~(\w+)\*/")
+    choices = {}
+    for mark in marker.finditer(code):
+        prefix, key = mark.groups()
+        rows = server.call("textDocument/completion", at(uri, code, mark.end(1)))["items"]
+        assert rows == sorted(rows, key=lambda x: x["sortText"])
+        selected = [r for r in rows if r["label"].startswith(prefix) and r["sortText"].startswith("0")]
+        labels = {r["label"] for r in selected}
+        assert labels == differences.get(key, expected[key]), (key, labels, expected[key])
+        assert (key in differences) == (expected[key] != labels)
+        if key in types:
+            assert {r["detail"] for r in selected} == types[key] - {"com.sun.jmx.remote.internal.ArrayQueue"}
+        choices[key] = selected
+    assert set(choices) == set(expected)
+
+    with tempfile.TemporaryDirectory() as work:
+        paths = []
+        # Compile independent versions of the fixture. The column index visits
+        # every promoted choice without a Cartesian product of unrelated sites.
+        for col in range(max(map(len, choices.values()))):
+            imports = {"import java.util.List;"}
+
+            def insert(mark):
+                rows = choices[mark[2]]
+                row = rows[col % len(rows)]
+                for edit in row.get("additionalTextEdits", []):
+                    imports.update(line.strip() for line in edit["newText"].splitlines() if line.strip())
+                snippet = row.get("insertText", row["label"])
+                return snippet.replace("$1", "0").replace("$0", "")
+
+            template = code[code.index("final class SmartValues"):]
+            body = marker.sub(insert, template).replace("class SmartValues", f"class SmartValues{col}")
+            path = Path(work) / f"SmartValues{col}.java"
+            path.write_text("package sample;\n" + "\n".join(sorted(imports)) + "\n" + body)
+            paths.append(path)
+        cmd = ["javac", "-proc:none", "--release", "21", "-d", work]
+        sp.run([*cmd, *paths], check=True)
+        invalid = Path(work) / "Invalid.java"
+        invalid.write_text("""import java.util.List;
+class Invalid {
+    int count;
+    Integer size;
+    boolean valid;
+    List<String> list = new com.sun.jmx.remote.internal.ArrayQueue<String>(1);
+    int left = count ? 1 : 0;
+    int right = size ? 1 : 0;
+    boolean result = valid == 3;
+    void append(List<String> xs) {
+        xs.add(count);
+        xs.add(size);
+    }
+}""")
+        r = sp.run([*cmd, "-XDrawDiagnostics", invalid], text=True, capture_output=True)
+        errors = re.findall(r"Invalid.java:(\d+):\d+: compiler.err.([\w.]+)", r.stderr)
+        assert r.returncode and errors == [
+            ("6", "package.not.visible"), ("7", "prob.found.req"), ("8", "prob.found.req"),
+            ("9", "incomparable.types"), ("11", "cant.apply.symbols"), ("12", "cant.apply.symbols")], r.stderr
+    print(f"Matched {len(choices)-len(differences)}/{len(choices)} IDEA SMART sets, "
+          f"compiled {sum(map(len, choices.values()))} promoted candidates and verified 6 rejected alternatives")
+
+
 def compare():
     types, illegal = type_candidates()
     counts = collections.Counter()
@@ -271,6 +351,7 @@ def compare():
             else:
                 continue
             counts[kind] += 1
+        smart_completion(server,uri,code)
         insertion_probes(server)
     print("IntelliJ comparison", dict(counts))
 
