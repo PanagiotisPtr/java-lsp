@@ -1,0 +1,466 @@
+//! Parameter mappings are by original index. Never evaluate an argument
+//! twice, silently discard a side effect, or guess a method reference target.
+use super::*;
+use std::ops::Range;
+
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Parameter {
+    index: Option<usize>,
+    name: Option<String>,
+    #[serde(rename = "type")]
+    ty: Option<String>,
+    default_value: Option<String>,
+}
+fn source_type(ty: &str, lang: Lang) -> Result<String, &'static str> {
+    if ty.len() > 512
+        || !id(ty)
+        || !ty.chars().all(|c| ident(c) || ".<>[], ?".contains(c))
+        || ty == "void"
+    {
+        return Err("Invalid parameter type");
+    }
+    let base = ty.trim_end_matches("[]");
+    let mut name = match (lang, base) {
+        (Lang::Java, _) => base,
+        (_, "int") => "Int",
+        (_, "long") => "Long",
+        (_, "short") => "Short",
+        (_, "byte") => "Byte",
+        (_, "boolean") => "Boolean",
+        (_, "char") => "Char",
+        (_, "double") => "Double",
+        (_, "float") => "Float",
+        (_, "java.lang.String") => "String",
+        _ => base,
+    }
+    .to_owned();
+    if lang == Lang::Scala {
+        name = name.replace('<', "[").replace('>', "]")
+    }
+    for _ in 0..(ty.len() - base.len()) / 2 {
+        name = match lang {
+            Lang::Java => name + "[]",
+            Lang::Kotlin => format!("Array<{name}>"),
+            Lang::Scala => format!("Array[{name}]"),
+        };
+    }
+    Ok(name)
+}
+// Source constructors have individual signatures even though the
+// public rename operation groups all overloads with the class.
+fn callable(f: &File, i: usize) -> Option<&Method> {
+    f.declared_method(i).filter(|m| {
+        m.origin == Origin::Declared
+            && !m.field()
+            && (!m.flags.contains(Flags::CTOR)
+                || f.text.lang == Lang::Java
+                    && f.text.word(i + 1) == "("
+                    && !f.classes.iter().any(|c| {
+                        c.token == i
+                            || c.name == m.owner && c.flags.intersects(Flags::ENUM | Flags::RECORD)
+                    }))
+    })
+}
+fn parameter<'a>(f: &'a File, m: &Method, index: usize) -> &'a str {
+    f.text.word(m.params[index].token)
+}
+fn list(
+    f: &File,
+    open: usize,
+    decl: bool,
+) -> Result<(Range<usize>, Vec<Range<usize>>), &'static str> {
+    let close = f.pair(open).ok_or("Unclosed argument list")?;
+    let t = &f.text;
+    let bytes = t.tokens[open].end()..t.tokens[close].start();
+    if t.comments.iter().any(|c| bytes.contains(&c.start())) {
+        return Err("Moving these arguments could detach a comment");
+    }
+    Ok((
+        bytes,
+        f.arguments(open, decl).ok_or("Incomplete argument list")?,
+    ))
+}
+fn pure(f: &File, r: &Range<usize>) -> bool {
+    let t = &f.text;
+    let i = r.start;
+    let word = t.word(i);
+    r.len() == 1 && (literal_type(word).is_some() || word == "this" || f.binding(i).is_some())
+        || r.len() == 2 && matches!(word, "+" | "-") && literal_type(t.word(i + 1)).is_some()
+}
+fn default_argument(value: &str, lang: Lang) -> Result<&str, &'static str> {
+    if value.len() <= 2048 && !value.is_empty() {
+        let t = crate::text::Text::new(value.to_owned(), lang);
+        if t.tokens.len() == 1
+            && t.word(0) == value
+            && literal_type(value).is_some()
+            && !(lang == Lang::Kotlin && value.contains('$'))
+        {
+            return Ok(value);
+        }
+    }
+    Err("A new parameter needs a literal defaultValue for existing calls")
+}
+
+struct Plan {
+    parameters: Vec<Parameter>,
+    rename: Option<String>,
+}
+impl Plan {
+    fn parse(f: &File, method: &Method, p: &Value) -> Result<Self, &'static str> {
+        let mut parameters = vec![];
+        let mut indices = BTreeSet::new();
+        let data = p["parameters"]
+            .as_array()
+            .filter(|v| v.len() <= 255)
+            .ok_or("Expected parameters in the new order")?;
+        for entry in data {
+            let mut item = if let Some(n) = entry.as_u64() {
+                Parameter {
+                    index: Some(n as usize),
+                    ..Default::default()
+                }
+            } else {
+                serde_json::from_value::<Parameter>(entry.clone())
+                    .map_err(|_| "Invalid parameter")?
+            };
+            if let Some(i) = item.index {
+                if i >= method.params.len() || !indices.insert(i) {
+                    return Err("Invalid or repeated parameter index");
+                }
+                if item.name.as_deref() == Some(parameter(f, method, i)) {
+                    item.name = None
+                }
+                if item.ty.as_ref() == method.args.get(i) {
+                    item.ty = None
+                }
+            } else if item.name.is_none() || item.ty.is_none() || item.default_value.is_none() {
+                return Err("A new parameter needs name, type and defaultValue");
+            }
+            parameters.push(item)
+        }
+        let rename = p["newName"]
+            .as_str()
+            .filter(|s| *s != method.name)
+            .map(str::to_owned);
+        Ok(Self { parameters, rename })
+    }
+    fn name<'a>(&'a self, f: &'a File, m: &Method, p: &'a Parameter) -> &'a str {
+        p.name
+            .as_deref()
+            .unwrap_or_else(|| parameter(f, m, p.index.unwrap()))
+    }
+
+    fn declaration(
+        &self,
+        search: &Search,
+        f: &File,
+        m: &Method,
+        patch: &mut Patch,
+    ) -> Result<(), &'static str> {
+        let t = &f.text;
+        if m.flags.intersects(Flags::VARARGS | Flags::FIELD)
+            || m.receiver.is_some()
+            || m.params
+                .iter()
+                .any(|v| v.implicit || v.passing != crate::syntax::Passing::Value)
+        {
+            return Err("This signature uses a special calling convention");
+        }
+        if let Some(name) = &self.rename {
+            search.conflicts(f, m.token, name, patch)?
+        }
+        let open = (m.token + 1..m.span.end)
+            .find(|&j| t.word(j) == "(")
+            .ok_or("Missing parameter list")?;
+        let (bytes, ranges) = list(f, open, true)?;
+        if ranges.len() != m.params.len() || t.word(f.pair(open).unwrap() + 1) == "(" {
+            return Err("Expected one parameter list");
+        }
+        // Preserve bindings inside the body too. A type change can pick a
+        // different overload even if the body and every caller still compile.
+        if self
+            .parameters
+            .iter()
+            .any(|spec| spec.index.is_some() && spec.ty.is_some())
+        {
+            let resolver = Resolver::new(search.w, f);
+            for j in m.body.clone() {
+                if id(t.word(j))
+                    && (t.word(j + 1) == "("
+                        || matches!(t.word(j.wrapping_sub(1)), "." | "::" | "?."))
+                    && resolver.at(j).is_some_and(|e| e.member.is_some())
+                {
+                    patch.check(f, j);
+                }
+            }
+        }
+        let mut names = BTreeSet::new();
+        let mut text = String::new();
+        let mut types = vec![];
+        for spec in &self.parameters {
+            let name = self.name(f, m, spec);
+            if spec.name.is_some()
+                && f.vars
+                    .iter()
+                    .any(|v| m.body.contains(&v.token) && t.word(v.token) == name)
+            {
+                return Err("A local already has this name");
+            }
+            if !identifier(name, t.lang) || !names.insert(name) {
+                return Err("Invalid or duplicate parameter name");
+            }
+            if !text.is_empty() {
+                text.push_str(", ")
+            }
+            let ty = spec
+                .ty
+                .as_deref()
+                .map(|s| source_type(s, t.lang))
+                .transpose()?;
+            if let Some(i) = spec.index {
+                let token = m.params[i].token;
+                let range = &ranges[i];
+                let pos = t.tokens[token];
+                let raw = t
+                    .token_bytes(range)
+                    .filter(|r| r.contains(&pos.start()))
+                    .ok_or("Parameter is missing")?;
+                let mut prefix = t.source[raw.start..pos.start()].to_owned();
+                let mut suffix = t.source[pos.end()..raw.end].to_owned();
+                if let Some(replace) = &ty {
+                    let part = if t.lang == Lang::Java {
+                        &mut prefix
+                    } else {
+                        &mut suffix
+                    };
+                    let start = part
+                        .find(&m.args[i])
+                        .ok_or("Cannot safely rewrite this type syntax")?;
+                    part.replace_range(start..start + m.args[i].len(), replace)
+                }
+                types.push(ty.unwrap_or_else(|| m.args[i].clone()));
+                text.push_str(&prefix);
+                patch.anchor(f, token, bytes.start, text.len());
+                patch.check(f, token);
+                text.push_str(name);
+                text.push_str(&suffix)
+            } else {
+                let ty = ty.ok_or("Missing parameter type")?;
+                default_argument(spec.default_value.as_deref().unwrap(), t.lang)?;
+                text.push_str(&if t.lang == Lang::Java {
+                    format!("{ty} {name}")
+                } else {
+                    format!("{name}: {ty}")
+                });
+                types.push(ty)
+            }
+        }
+        let erased = |args: &[String]| {
+            args.iter()
+                .map(|ty| types::erase(&search.w.ty(f, ty)))
+                .collect::<Vec<_>>()
+        };
+        let target = self.rename.as_ref().unwrap_or(&m.name);
+        if f.methods.iter().any(|x| {
+            x.token != m.token
+                && x.owner == m.owner
+                && x.name == *target
+                && !x.field()
+                && erased(&x.args) == erased(&types)
+        }) {
+            return Err("The new parameter list conflicts with another overload");
+        }
+        for (i, param) in m.params.iter().enumerate() {
+            let dest = self
+                .parameters
+                .iter()
+                .find(|p| p.index == Some(i))
+                .map(|p| self.name(f, m, p));
+            let old = parameter(f, m, i);
+            if dest == Some(old) && self.parameters.get(i).and_then(|p| p.index) == Some(i) {
+                continue;
+            }
+            let key = Symbol::Source(f.uri.clone(), param.token);
+            for hit in search.hits(&BTreeSet::from([key]), Some(f), true)? {
+                if hit.declaration || !m.span.contains(&hit.token) {
+                    continue;
+                }
+                let name = dest.ok_or("Cannot drop a parameter still used by the body")?;
+                if hit.token <= f.pair(open).unwrap() {
+                    return Err("A parameter default depends on this parameter");
+                }
+                patch.check(f, hit.token);
+                patch.edit(f, t.tokens[hit.token].bytes(), name)?;
+            }
+        }
+        patch.edit(f, bytes, text)
+    }
+
+    fn call(&self, r: &Resolver, at: usize, patch: &mut Patch) -> Result<(), &'static str> {
+        let f = r.f;
+        let t = &f.text;
+        if f.imports.iter().any(|imp| imp.span.contains(&at)) {
+            return Ok(());
+        }
+        let ent = r.at(at).ok_or("Unresolved call")?;
+        let (src, token) = ent.decl.ok_or("Missing source for a call")?;
+        let m = callable(src, token).ok_or("Missing source signature")?;
+        let open = r
+            .open(at)
+            .0
+            .ok_or("A callable reference cannot be safely rewritten as a call")?;
+        let (bytes, ranges) = list(f, open, false)?;
+        let mut args = BTreeMap::new();
+        let mut named = false;
+        for (i, mut range) in ranges.into_iter().enumerate() {
+            let idx = if t.lang != Lang::Java && t.word(range.start + 1) == "=" {
+                named = true;
+                let label = t.word(range.start);
+                range.start += 2;
+                (0..m.params.len())
+                    .find(|&j| parameter(src, m, j) == label)
+                    .ok_or("Unknown named argument")?
+            } else {
+                i
+            };
+            if idx >= m.params.len() || range.is_empty() || args.insert(idx, (i, range)).is_some() {
+                return Err("Unverified argument mapping");
+            }
+        }
+        let mut text = String::new();
+        let mut kept = BTreeSet::new();
+        let mut order = vec![];
+        let mut gap = false;
+        for spec in &self.parameters {
+            let value = if let Some(i) = spec.index {
+                let Some((pos, range)) = args.get(&i) else {
+                    if !m.params[i].optional {
+                        return Err("A caller omits a required argument");
+                    }
+                    gap = true;
+                    continue;
+                };
+                kept.insert(i);
+                order.push(*pos);
+                t.code(range)
+            } else {
+                default_argument(spec.default_value.as_deref().unwrap(), t.lang)?
+            };
+            if !text.is_empty() {
+                text.push_str(", ")
+            }
+            if named || gap {
+                if t.lang == Lang::Java || t.lang != src.text.lang {
+                    return Err("The new order cannot preserve an omitted default");
+                }
+                text.push_str(self.name(src, m, spec));
+                text.push_str(" = ");
+            }
+            text.push_str(value)
+        }
+        let changed_order = !order.is_sorted();
+        if args
+            .iter()
+            .any(|(i, (_, r))| (changed_order || !kept.contains(i)) && !pure(f, r))
+        {
+            return Err("Reordering or dropping an argument could change evaluation side effects");
+        }
+        patch.edit(f, bytes, text)
+    }
+}
+
+impl Search<'_> {
+    pub(in crate::analysis) fn change_signature(
+        &self,
+        e: &Entity,
+        p: &Value,
+        prepare: bool,
+    ) -> Result<Value, &'static str> {
+        let (src, token) = e
+            .decl
+            .filter(|_| e.precise)
+            .ok_or("Choose a resolved source method")?;
+        self.ready(src)?;
+        let m = callable(src, token)
+            .filter(|m| m.params.len() == m.args.len())
+            .ok_or("A source method is required")?;
+        if m.flags.intersects(Flags::OPERATOR | Flags::INFIX) {
+            return Err("Changing the signature could invalidate Kotlin operator or infix calls");
+        }
+        if prepare {
+            let params:Vec<_>=m.params.iter().enumerate().map(|(i,param)|json!({"index":i,"name":parameter(src,m,i),"type":m.args[i],"optional":param.optional})).collect();
+            return Ok(
+                json!({"name":m.name,"parameters":params,"returnType":m.result,"owner":m.owner,"version":src.ver}),
+            );
+        }
+        if p.get("version").is_some() && p["version"] != json!(src.ver) {
+            return Err("The signature has changed");
+        }
+        let plan = Plan::parse(src, m, p)?;
+        if m.flags.contains(Flags::CTOR) {
+            if plan.rename.is_some() {
+                return Err("Use rename on the class to change its name");
+            }
+            if m.params.is_empty() && !plan.parameters.is_empty() {
+                // Implicit super() has no editable token. If a subclass
+                // relies on it, leaving the call implicit would break it.
+                for f in self.w.files.values() {
+                    self.checkpoint()?;
+                    for c in f.classes.iter().filter(|c| {
+                        !c.parents.is_empty()
+                            && self.w.visible(f, &src.uri)
+                            && self
+                                .w
+                                .parents(f, &c.name)
+                                .iter()
+                                .any(|t| types::base(t) == m.owner)
+                    }) {
+                        let mut constructors = f
+                            .methods
+                            .iter()
+                            .filter(|v| v.owner == c.name && v.flags.contains(Flags::CTOR))
+                            .peekable();
+                        if constructors.peek().is_none()
+                            || !constructors.all(|v| {
+                                v.body.clone().any(|i| {
+                                    matches!(f.text.word(i), "this" | "super")
+                                        && f.text.word(i + 1) == "("
+                                })
+                            })
+                        {
+                            return Err("A subclass may rely on the implicit no-argument call");
+                        }
+                    }
+                }
+            }
+        }
+        let keys = self.family(Symbol::Source(src.uri.clone(), token))?;
+        let mut patch = Patch::default();
+        patch.watch.insert(m.name.clone());
+        if let Some(name) = &plan.rename {
+            patch.watch.insert(name.clone());
+        }
+        for key in &keys {
+            let (f, token) = key.source(self.w).unwrap();
+            let method = callable(f, token)
+                .filter(|x| x.params.len() == m.params.len())
+                .ok_or("Incompatible override")?;
+            plan.declaration(self, f, method, &mut patch)?
+        }
+        for hit in self.hits(&keys, None, true)? {
+            let f = hit.file;
+            patch.check(f, hit.token);
+            if let Some(name) = &plan.rename
+                && hit.alias.is_none()
+            {
+                let next = replacement(src, token, f, hit.token, name)?;
+                patch.edit(f, f.text.tokens[hit.token].bytes(), next)?;
+            }
+            if !hit.declaration {
+                plan.call(&Resolver::new(self.w, f), hit.token, &mut patch)?
+            }
+        }
+        patch.finish(self)
+    }
+}

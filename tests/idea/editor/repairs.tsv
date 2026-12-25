@@ -1,0 +1,43 @@
+repair	9	Create method 'deliver' in 'Repairs'
+repair	10	Create method 'calculate' in 'Repairs'
+repair	11	Create method 'format' in 'Repairs'
+repair	12	Import static method 'java.lang.StringTemplate.combine()'
+repair	12	Qualify static call 'java.lang.StringTemplate.combine()'
+repair	12	Create method 'combine' in 'Repairs'
+repair	13	Create method 'accepts' in 'Repairs'
+repair	14	Create method 'total' in 'Repairs'
+repair	17	Add exception to method signature
+repair	17	Surround with try/catch
+repair	18	Add exception to method signature
+repair	18	Surround with try/catch
+repair	19	Add exception to method signature
+repair	19	Surround with try/catch
+repair	20	Add exception to method signature
+repair	20	Surround with try/catch
+repair	21	Wrap using 'String.valueOf()'
+repair	21	Change variable 'value' type to 'int'
+repair	22	Change parameter 'number' type to 'String'
+repair	22	Wrap using 'String.valueOf()'
+repair	22	Make 'convert()' return 'int'
+repair	23	Change parameter 'number' type to 'int'
+repair	23	Adapt using 'Math.toIntExact()'
+repair	23	Cast expression to 'int'
+repair	23	Make 'narrow()' return 'long'
+repair	24	Surround with try/catch
+repair	26	Surround with try/catch
+repair	29	Add exception to method signature
+repair	29	Surround with try/catch
+repair	30	Delete catch for 'java.io.IOException'
+repair	32	Change 'new ArrayList<>()' to 'new ArrayList<String>()'
+repair	32	Change variable 'names' type to 'ArrayList'
+repair	33	Change parameter 'input' type to 'int'
+repair	33	Wrap using 'Integer.parseInt()'
+repair	33	Change variable 'value' type to 'String'
+repair	34	Replace '=' with '=='
+repair	34	Make 'compare()' return 'int'
+repair	36	Cast argument to 'int'
+repair	36	Adapt argument using 'Math.toIntExact()'
+repair	36	Change 1st parameter of method 'take' from 'int' to 'long'
+repair	36	Change parameter 'n' type to 'int'
+repair	36	Create method 'take' in 'Repairs'
+repair	37	Create method 'process' in 'Helper in Repairs'

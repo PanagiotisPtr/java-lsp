@@ -1,0 +1,303 @@
+//! Refactoring is an optimistic transaction. Build a private revision, rebind
+//! usages there, and check disk inputs before handing one edit to the client.
+//! The server never writes to the workspace.
+use super::*;
+use crate::text::Text;
+use std::ops::Range;
+
+#[derive(Default)]
+struct Change {
+    end: usize,
+    text: String,
+}
+#[derive(Default)]
+struct Draft {
+    changes: BTreeMap<usize, Change>,
+    destination: Option<String>,
+    checked: BTreeSet<usize>,
+    repaired: Option<Value>,
+    anchors: BTreeMap<usize, (usize, usize)>,
+}
+impl Draft {
+    fn mapped(&self, offset: usize) -> Option<usize> {
+        let mut delta = 0isize;
+        for (&start, c) in self.changes.range(..=offset) {
+            if offset < c.end {
+                if start != offset || c.text.is_empty() {
+                    return None;
+                }
+                break;
+            }
+            delta += c.text.len() as isize - (c.end - start) as isize;
+        }
+        offset.checked_add_signed(delta)
+    }
+    fn apply(&self, f: &File, uri: &str) -> Result<Arc<File>, &'static str> {
+        let mut code = String::new();
+        let mut prev = 0;
+        for (&start, c) in &self.changes {
+            code.push_str(f.text.source.get(prev..start).ok_or("Overlapping edits")?);
+            code.push_str(&c.text);
+            prev = c.end
+        }
+        code.push_str(&f.text.source[prev..]);
+        let out = File::parse(uri, Text::new(code, f.text.lang), f.ver);
+        if out.text.errors.len() > f.text.errors.len() {
+            return Err("The edit introduces a syntax error");
+        }
+        Ok(Arc::new(out))
+    }
+}
+#[derive(Default)]
+pub(in crate::analysis) struct Patch {
+    docs: BTreeMap<String, Draft>,
+    pub watch: BTreeSet<String>,
+    pub lexical: bool,
+    external_move: bool,
+}
+impl Patch {
+    pub fn moving(external_move: bool) -> Self {
+        Self {
+            external_move,
+            ..Self::default()
+        }
+    }
+    pub fn edit(
+        &mut self,
+        f: &File,
+        r: Range<usize>,
+        new: impl Into<String>,
+    ) -> Result<(), &'static str> {
+        let text = new.into();
+        let old = f.text.source.get(r.clone()).ok_or("Invalid edit range")?;
+        if text == old {
+            return Ok(());
+        }
+        let doc = self.docs.entry(f.uri.clone()).or_default();
+        if let Some(prev) = doc.changes.get(&r.start) {
+            if prev.end == r.end && prev.text == text {
+                return Ok(());
+            }
+            return Err("Two edits have the same location");
+        }
+        doc.changes.insert(r.start, Change { end: r.end, text });
+        Ok(())
+    }
+    // A replacement may move a parameter or an argument to a different
+    // position. Record where to check its binding in the new text.
+    pub fn anchor(&mut self, f: &File, token: usize, base: usize, relative: usize) {
+        self.docs
+            .entry(f.uri.clone())
+            .or_default()
+            .anchors
+            .insert(token, (base, relative));
+    }
+    // The target error must disappear. Even an unrelated error with
+    // the same code and text is accounted for exactly once.
+    pub fn repair(&mut self, f: &File, diagnostic: &Value) {
+        self.docs.entry(f.uri.clone()).or_default().repaired = Some(diagnostic.clone());
+    }
+    pub fn check(&mut self, f: &File, i: usize) {
+        self.docs
+            .entry(f.uri.clone())
+            .or_default()
+            .checked
+            .insert(i);
+    }
+    pub fn move_file(&mut self, w: &World, f: &File, to: String) -> Result<(), &'static str> {
+        if to == f.uri {
+            return Ok(());
+        }
+        if !self.external_move && (!w.document_changes || !w.resource_rename) {
+            return Err("This edit needs a client that supports file renames and rollback");
+        }
+        let dest = crate::file_path(&to).ok_or("Invalid destination URI")?;
+        if w.files.contains_key(&to) || dest.symlink_metadata().is_ok() {
+            return Err("A file already exists at the destination");
+        }
+        if w.folder(&f.uri).map(|w| &w.root.uri) != w.folder(&to).map(|w| &w.root.uri)
+            || w.target(&f.uri).map(|t| &t.set.id) != w.target(&to).map(|t| &t.set.id)
+        {
+            return Err("A file move cannot cross build targets");
+        }
+        self.docs.entry(f.uri.clone()).or_default().destination = Some(to);
+        Ok(())
+    }
+    fn uri<'b>(&'b self, uri: &'b str) -> &'b str {
+        self.docs
+            .get(uri)
+            .and_then(|d| d.destination.as_deref())
+            .unwrap_or(uri)
+    }
+    fn token(&self, f: &File, after: &World, i: usize) -> Option<usize> {
+        let Some(doc) = self.docs.get(&f.uri) else {
+            return Some(i);
+        };
+        let next = after.files.get(self.uri(&f.uri))?;
+        let offset = match doc.anchors.get(&i) {
+            Some(&(base, rel)) => doc.mapped(base)?.checked_add(rel)?,
+            None => doc.mapped(f.text.tokens.get(i)?.start())?,
+        };
+        let j = next.text.index(offset);
+        (next.text.tokens.get(j)?.start() == offset).then_some(j)
+    }
+    fn remap(&self, before: &World, after: &World, key: Symbol) -> Option<Symbol> {
+        let Some((src, i)) = key.source(before) else {
+            return Some(key);
+        };
+        let token = self.token(src, after, i)?;
+        let uri = self.uri(&src.uri).to_owned();
+        Some(match key {
+            Symbol::Generated(_, _, name) => Symbol::Generated(uri, token, name),
+            _ => Symbol::Source(uri, token),
+        })
+    }
+
+    fn verify(&self, search: &Search, after: &World) -> Result<(), &'static str> {
+        let w = search.w;
+        for (uri, f) in &w.files {
+            search.checkpoint()?;
+            let doc = self.docs.get(uri);
+            if doc.is_none()
+                && (self.lexical
+                    || self.watch.is_empty()
+                    || crate::sources::is_library(uri)
+                    || !self.watch.iter().any(|name| f.text.source.contains(name))
+                    || !self.docs.keys().any(|target| w.visible(f, target)))
+            {
+                continue;
+            }
+            let next = after
+                .files
+                .get(self.uri(uri))
+                .ok_or("Missing destination document")?;
+            let mut resolvers = None;
+            for i in 0..f.text.tokens.len() {
+                let required = doc.is_some_and(|d| d.checked.contains(&i));
+                if !required && !self.watch.contains(f.text.name(i)) {
+                    continue;
+                }
+                let Some(j) = self.token(f, after, i) else {
+                    if required {
+                        return Err("The edit removed a required reference");
+                    }
+                    continue;
+                };
+                search.checkpoint()?;
+                let (old, new) = resolvers
+                    .get_or_insert_with(|| (Resolver::new(w, f), Resolver::new(after, next)));
+                let Some(e) = old.at(i).filter(|e| e.precise) else {
+                    if required {
+                        return Err("Cannot verify the original binding");
+                    }
+                    continue;
+                };
+                let expected =
+                    Symbol::binding(w, f, i, &e).and_then(|key| self.remap(w, after, key));
+                if !required && expected.is_none() {
+                    continue;
+                }
+                let actual = new
+                    .at(j)
+                    .filter(|e| e.precise && e.issue.is_none())
+                    .and_then(|e| Symbol::binding(after, next, j, &e));
+                if actual.is_none() || actual != expected {
+                    return Err("The edit would change or lose a binding");
+                }
+            }
+            if let Some(doc) = doc {
+                let mut old = None;
+                for d in after
+                    .basic_diagnostics(next)
+                    .into_iter()
+                    .filter(|d| d["severity"] == 1)
+                {
+                    let diagnostics = old.get_or_insert_with(|| {
+                        let mut allowed = w.basic_diagnostics(f);
+                        if let Some(fixed) = &doc.repaired {
+                            allowed.retain(|d| d != fixed);
+                        }
+                        allowed
+                    });
+                    let Some(idx) = diagnostics.iter().position(|v| {
+                        v["severity"] == 1 && v["code"] == d["code"] && v["message"] == d["message"]
+                    }) else {
+                        return Err("The edited program has a new error");
+                    };
+                    diagnostics.swap_remove(idx);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(self, search: &Search) -> Result<Value, &'static str> {
+        self.validate(search, |_| Ok(()))
+    }
+
+    pub fn validate(
+        self,
+        search: &Search,
+        check: impl FnOnce(&World) -> Result<(), &'static str>,
+    ) -> Result<Value, &'static str> {
+        let w = search.w;
+        let mut after = w.clone();
+        after.java_cache = Default::default();
+        for (uri, doc) in &self.docs {
+            search.checkpoint()?;
+            let src = &w.files[uri];
+            if crate::sources::is_library(uri) {
+                return Err("Library sources are read-only");
+            }
+            if !doc.changes.is_empty() || doc.destination.is_some() {
+                let next = doc.apply(src, self.uri(uri))?;
+                if doc.destination.is_some() {
+                    after.remove(uri)
+                }
+                after.insert(next);
+            }
+        }
+        self.verify(search, &after)?;
+        check(&after)?;
+        let mut documents = vec![];
+        let mut moves = vec![];
+        let mut changes = serde_json::Map::new();
+        for (uri, d) in self.docs {
+            search.checkpoint()?;
+            let f = &w.files[&uri];
+            if f.ver.is_none() {
+                let path = crate::file_path(&uri).ok_or("Missing file path")?;
+                if path.is_symlink()
+                    || !path.is_file()
+                    || std::fs::read_to_string(path).as_deref().ok() != Some(&f.text.source)
+                {
+                    return Err("File changed on disk. Reload before refactoring");
+                }
+            }
+            if !self.external_move
+                && let Some(dest) = d.destination
+            {
+                moves.push(json!({"kind":"rename","oldUri":uri,"newUri":dest,"options":{"overwrite":false,"ignoreIfExists":false}}));
+            }
+            if d.changes.is_empty() {
+                continue;
+            }
+            let edits = d
+                .changes
+                .into_iter()
+                .map(|(start, c)| f.text.edit(start..c.end, &c.text))
+                .collect::<Vec<_>>();
+            if w.document_changes {
+                documents.push(json!({"textDocument":{"uri":uri,"version":f.ver},"edits":edits}));
+            } else {
+                changes.insert(uri, Value::Array(edits));
+            }
+        }
+        documents.extend(moves);
+        if w.document_changes {
+            Ok(json!({"documentChanges":documents}))
+        } else {
+            Ok(json!({"changes":changes}))
+        }
+    }
+}

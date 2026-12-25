@@ -1,0 +1,237 @@
+//! Explicitly trusted build imports. No build is started from a document path.
+//! Output stays private to the importing process and is never echoed to the client.
+mod discover;
+pub mod download;
+mod gradle;
+pub use discover::{Plan, input, plans};
+mod maven;
+mod sbt;
+#[cfg(test)]
+mod tests;
+use crate::{Result, binary::Libraries, project};
+use gradle::gradle;
+use maven::maven;
+use sbt::sbt;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+use url::Url;
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Build {
+    Gradle,
+    Maven,
+    Sbt,
+}
+pub fn detect(root: &Path) -> Option<Build> {
+    if [
+        "settings.gradle",
+        "settings.gradle.kts",
+        "build.gradle",
+        "build.gradle.kts",
+    ]
+    .iter()
+    .any(|name| root.join(name).is_file())
+    {
+        Some(Build::Gradle)
+    } else if root.join("pom.xml").is_file() {
+        Some(Build::Maven)
+    } else if root.join("build.sbt").is_file() {
+        Some(Build::Sbt)
+    } else {
+        None
+    }
+}
+
+/// A tool-neutral source set. Persist only the information needed for analysis,
+/// never raw command output, repository URLs or credentials.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SourceSet {
+    pub id: String,
+    pub dir: PathBuf,
+    pub scope: String,
+    pub roots: Vec<PathBuf>,
+    pub generated: Vec<PathBuf>,
+    pub outputs: Vec<PathBuf>,
+    pub classpath: Vec<PathBuf>,
+    pub deps: Vec<String>,
+    pub jdk: Option<PathBuf>,
+    pub release: Option<u8>,
+    pub scala: Option<String>,
+    pub kotlin: Option<String>,
+    pub kotlin_module: Option<String>,
+    pub kotlin_flags: Vec<String>,
+    pub preview: bool,
+}
+pub type Model = Vec<SourceSet>;
+
+#[derive(Clone)]
+pub struct Target {
+    pub build: Build,
+    pub root: PathBuf,
+    pub set: SourceSet,
+    pub roots: Vec<String>,
+    pub libraries: Arc<Libraries>,
+    pub incomplete: bool,
+}
+
+fn targets(root: &Path, kind: Build, mut sets: Model) -> Result<Vec<Target>> {
+    if sets.is_empty() {
+        return Err("No build targets".into());
+    }
+    let real = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let mut outputs = HashMap::new();
+    for set in &mut sets {
+        for p in set
+            .roots
+            .iter_mut()
+            .chain(&mut set.generated)
+            .chain(&mut set.outputs)
+            .chain(&mut set.classpath)
+            .chain(std::iter::once(&mut set.dir))
+        {
+            if let Ok(local) = p.strip_prefix(&real) {
+                *p = root.join(local)
+            }
+        }
+        if set.id.is_empty() {
+            set.id = format!("{}#{}", set.dir.display(), set.scope)
+        }
+        for path in &set.outputs {
+            outputs.insert(path.clone(), set.id.clone());
+        }
+    }
+    let mut indexes = HashMap::new();
+    let mut ids = std::collections::HashSet::new();
+    for set in &sets {
+        if !ids.insert(&set.id)
+            || !set.dir.is_absolute()
+            || set.roots.iter().any(|r| !r.is_absolute())
+        {
+            return Err("Invalid build model".into());
+        }
+    }
+    let mut targets = vec![];
+    let mut homes = HashMap::new();
+    for mut set in sets {
+        let home = set
+            .jdk
+            .take()
+            .filter(|h| project::jdk_version(h).is_some_and(|v| set.release.is_none_or(|r| v >= r)))
+            .or_else(|| {
+                homes
+                    .entry(set.release)
+                    .or_insert_with(|| project::select_home(set.release))
+                    .clone()
+            });
+        let release = set
+            .release
+            .or_else(|| home.as_ref().and_then(|h| project::jdk_version(h)))
+            .unwrap_or(21);
+        let mut incomplete = home.is_none();
+        let mut cp = home
+            .as_ref()
+            .map_or_else(Vec::new, |p| project::platform(p, release));
+        set.jdk = home;
+        set.release = Some(release);
+        for path in &set.classpath {
+            if let Some(dep) = outputs.get(path) {
+                if dep != &set.id && !set.deps.contains(dep) {
+                    set.deps.push(dep.clone())
+                }
+            } else if path.extension().is_some_and(|s| s == "jar") {
+                if path.is_file() {
+                    cp.push(path.clone())
+                } else {
+                    incomplete = true
+                }
+            }
+        }
+        let libraries = indexes
+            .entry((cp.clone(), release))
+            .or_insert_with(|| Arc::new(Libraries::index_for(cp, release, set.jdk.clone())))
+            .clone();
+        let roots = set
+            .roots
+            .iter()
+            .chain(&set.generated)
+            .filter_map(|path| {
+                if path.is_file() {
+                    Url::from_file_path(path).ok()
+                } else {
+                    Url::from_directory_path(path).ok()
+                }
+            })
+            .map(String::from)
+            .collect();
+        targets.push(Target {
+            build: kind,
+            root: root.into(),
+            set,
+            roots,
+            libraries,
+            incomplete,
+        })
+    }
+    Ok(targets)
+}
+
+#[cfg(test)]
+fn load(root: &Path, kind: Build, offline: bool) -> Result<Vec<Target>> {
+    targets(root, kind, resolve(root, kind, offline)?)
+}
+fn resolve(root: &Path, kind: Build, offline: bool) -> Result<Model> {
+    let dir = tempfile::tempdir()?;
+    let model = match kind {
+        Build::Gradle => gradle(root, dir.path(), offline)?,
+        Build::Maven => maven(root, dir.path(), offline)?,
+        Build::Sbt => sbt(root, dir.path(), offline)?,
+    };
+    Ok(model)
+}
+
+pub(crate) fn tool(root: &Path, name: &str, wrapper: &str, offline: bool) -> Command {
+    let path = root.join(wrapper);
+    // Wrappers can bootstrap over the network even when the underlying tool is offline.
+    let mut cmd = if !offline && path.is_file() {
+        Command::new(path)
+    } else {
+        Command::new(name)
+    };
+    cmd.current_dir(root)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::null());
+    cmd
+}
+fn run(cmd: &mut Command) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    let mut child = cmd.process_group(0).spawn()?;
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if status.success() {
+                return Ok(());
+            }
+            return Err("Build import failed".into());
+        }
+        if start.elapsed() > Duration::from_secs(120) {
+            let _ = nix::sys::signal::killpg(
+                nix::unistd::Pid::from_raw(child.id() as i32),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+            let _ = child.wait();
+            return Err("Build import timed out".into());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}

@@ -1,0 +1,545 @@
+use super::*;
+
+#[test]
+fn formatted_document_preserves_unicode_imports_comments_and_crlf() {
+    let mut c = Client::start(Value::Null, Value::Null);
+    let s = "import java.util.List;\r\n/*😀*/ class Demo{void go(int count,String who) { }\r\nvoid f(){String data=\"😀\";go(1,\"me\");}\r\n}\r\n";
+    c.open(J, s);
+    let p = json!({"textDocument":{"uri":J},"options":{"tabSize":4,"insertSpaces":true}});
+    let edits = c.call("textDocument/formatting", p.clone());
+    let out = apply(s, &edits);
+    for preserved in [
+        "import java.util.List;",
+        "/*😀*/",
+        "class Demo {",
+        "\r\n    void go(",
+        "go(1, \"me\");",
+        "\"😀\"",
+    ] {
+        assert!(out.contains(preserved), "{out}")
+    }
+    assert!(!out.replace("\r\n", "").contains('\n'));
+    c.change(
+        J,
+        2,
+        json!([{"range":edits[0]["range"],"text":edits[0]["newText"]}]),
+    );
+    assert_eq!(c.call("textDocument/formatting", p.clone()), json!([]));
+    c.change(J, 3, json!([{"text":"class A { int uh( " }]));
+    assert_eq!(c.call("textDocument/formatting", p), json!([]));
+    c.shutdown()
+}
+
+#[test]
+fn semantic_delta_ranges_folds_and_symbols() {
+    let mut c = Client::init(
+        json!({"capabilities":{"textDocument":{"documentSymbol":{"hierarchicalDocumentSymbolSupport":true}}}}),
+    );
+    let s = "package p;\n/*😀*/ class Demo {\n    final String name = \"😀\";\n    int count(int n) {return n+1;}\n}\n";
+    c.open(J, s);
+    let p = json!({"textDocument":{"uri":J}});
+    let symbols = c.call("textDocument/documentSymbol", p.clone());
+    assert_eq!(symbols[0]["name"], "Demo");
+    assert_eq!(symbols[0]["children"][1]["name"], "count");
+    let result = c.call("textDocument/semanticTokens/full", p.clone());
+    let mut tokens = vec![];
+    let (mut row, mut col) = (0, 0);
+    for item in result["data"].as_array().unwrap().as_chunks::<5>().0 {
+        let diff = item[0].as_u64().unwrap();
+        row += diff;
+        if diff > 0 {
+            col = 0
+        }
+        col += item[1].as_u64().unwrap();
+        let size = item[2].as_u64().unwrap();
+        let at = |n| byte(s, &json!({"line":row,"character":n}));
+        tokens.push((
+            &s[at(col)..at(col + size)],
+            item[3].as_u64().unwrap(),
+            item[4].as_u64().unwrap(),
+        ))
+    }
+    for expected in [
+        ("Demo", 1, 1),
+        ("name", 7, 3),
+        ("count", 9, 1),
+        ("n", 5, 0),
+        ("/*😀*/", 12, 0),
+        ("\"😀\"", 13, 0),
+    ] {
+        assert!(tokens.contains(&expected), "{tokens:?}")
+    }
+    let folds = c.call("textDocument/foldingRange", p.clone());
+    assert_eq!(folds[0]["startLine"], 1);
+    let mut p = p;
+    p["positions"] = json!([pos(s, "count")]);
+    let selected = c.call("textDocument/selectionRange", p.clone());
+    assert_eq!(selected[0]["range"]["start"], pos(s, "count"));
+    assert!(selected[0]["parent"]["range"].is_object());
+    p["range"] = json!({"start":pos(s,"count"),"end":pos(s,"(int")});
+    let limited = c.call("textDocument/semanticTokens/range", p);
+    assert_eq!(limited["data"].as_array().unwrap().len(), 5);
+    c.shutdown()
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn hints_pull_diagnostics_and_dependent_results() {
+    let mut c = Client::init(json!({"capabilities":{"textDocument":{"diagnostic":{}}}}));
+    c.ready();
+    let code = "import java.util.List; class Test { void go(int count, String what){} void run(){ var names = List.of(\"x\"); go(2, \"ok\"); } }";
+    c.open(J, code);
+    let mut p = json!({"textDocument":{"uri":J}});
+    let hints = c.call("textDocument/inlayHint", p.clone());
+    assert!(
+        hints[0]["label"]
+            .as_str()
+            .is_some_and(|s| s.contains("List<String>")),
+        "{hints}"
+    );
+    assert_eq!(hints[1]["label"], "count:");
+    assert_eq!(hints[2]["label"], "what:");
+    let diags = c.call("textDocument/diagnostic", p.clone());
+    assert_eq!(diags["items"], json!([]));
+    p["previousResultId"] = diags["resultId"].clone();
+    assert_eq!(
+        c.call("textDocument/diagnostic", p.clone())["kind"],
+        "unchanged"
+    );
+    c.change(J, 2, json!([{"text":code.replace("go(2","go(false")}]));
+    let next = c.call("textDocument/diagnostic", p);
+    assert_eq!(next["kind"], "full");
+    assert!(
+        !c.notes
+            .iter()
+            .any(|n| n.method == "textDocument/publishDiagnostics")
+    );
+    assert_ne!(next["resultId"], diags["resultId"]);
+    assert!(!next["items"].as_array().unwrap().is_empty());
+    c.shutdown()
+}
+
+fn complete(c: &mut Client, u: &str, src: &str, mark: &str) -> Vec<Value> {
+    c.call("textDocument/completion", at(u, src, mark))["items"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+fn actions(c: &mut Client, u: &str, src: &str, mark: &str, kind: &str) -> Vec<Value> {
+    let p = pos(src, mark);
+    c.call(
+        "textDocument/codeAction",
+        json!({"textDocument":{"uri":u},"range":{"start":p,"end":p},
+        "context":{"diagnostics":[],"only":[kind]}}),
+    )
+    .as_array()
+    .unwrap()
+    .clone()
+}
+
+#[test]
+fn completions_respect_scope_visibility_comments_and_crlf() {
+    let mut c = Client::start(Value::Null, Value::Null);
+    c.open(
+        "file:///api/UsefulModel.java",
+        "package api; public class UsefulModel {} class UnavailableModel {}",
+    );
+    c.open(
+        "file:///api/Other.java",
+        "package api; public class Other {}",
+    );
+    let s = "package demo; // 😀\r\nclass Use { UM model; void run(int input){ int integer=0; in ; } String s = \"UM here\"; /* UM hidden */ }";
+    c.open(J, s);
+    let result = complete(&mut c, J, s, " model;");
+    assert_eq!(result[0]["label"], "UsefulModel");
+    let with_import = apply(s, &result[0]["additionalTextEdits"]);
+    assert!(
+        with_import.starts_with("package demo; // 😀\r\nimport api.UsefulModel;\r\n\r\nclass"),
+        "{with_import}"
+    );
+    assert!(!result.iter().any(|x| x["label"] == "UnavailableModel"));
+    let result = complete(&mut c, J, s, " ;");
+    assert_eq!(result[0]["label"], "input");
+    assert_eq!(result[1]["label"], "integer");
+    assert!(complete(&mut c, J, s, " here").is_empty());
+    assert!(complete(&mut c, J, s, " hidden").is_empty());
+    for (uri, code) in [
+        (K, "package demo\nfun f(value: UsefulMod) = value"),
+        (
+            S,
+            "package demo\nobject Main { def f(value: UsefulMod) = value }",
+        ),
+    ] {
+        c.open(uri, code);
+        let choices = complete(&mut c, uri, code, ") =");
+        let applied = apply(code, &choices[0]["additionalTextEdits"]);
+        assert!(
+            applied.starts_with("package demo\nimport api.UsefulModel\n\n"),
+            "{applied}"
+        );
+    }
+    c.shutdown()
+}
+
+#[test]
+fn quick_fixes_and_imports_are_versioned_and_conservative() {
+    let mut c = Client::start(Value::Null, Value::Null);
+    c.open(
+        "file:///api/Alpha.java",
+        "package api; public class Alpha {}",
+    );
+    c.open(
+        "file:///other/Alpha.java",
+        "package other; public class Alpha {}",
+    );
+    c.open(
+        "file:///api/UniqueType.java",
+        "package api; public class UniqueType {}",
+    );
+    c.ready();
+    let code = "package demo;\nclass App { Alpha a; UniqueType x; }";
+    c.open(J, code);
+    let choices = actions(&mut c, J, code, "Alpha", "quickfix");
+    assert_eq!(choices.len(), 2, "{choices:?}");
+    assert!(choices.iter().all(|v| v["isPreferred"] == false));
+    let choices = actions(&mut c, J, code, "UniqueType", "quickfix");
+    let doc = &choices[0]["edit"]["documentChanges"][0];
+    assert_eq!(choices[0]["isPreferred"], true);
+    assert_eq!(doc["textDocument"]["version"], 1);
+    let out = apply(code, &doc["edits"]);
+    assert_eq!(
+        out,
+        "package demo;\nimport api.UniqueType;\n\nclass App { Alpha a; UniqueType x; }"
+    );
+    let s = "package demo;\nimport api.UniqueType;\nimport other.Alpha;\nimport api.UniqueType;\nclass App { UniqueType x; }";
+    c.change(J, 2, json!([{"text":s}]));
+    let organized = actions(&mut c, J, s, "App", "source.organizeImports");
+    assert_eq!(
+        apply(s, &organized[0]["edit"]["documentChanges"][0]["edits"]),
+        "package demo;\nimport api.UniqueType;\nclass App { UniqueType x; }"
+    );
+    let commented = s.replace("other.Alpha;", "other.Alpha; // keep");
+    c.change(J, 3, json!([{"text":commented}]));
+    assert!(actions(&mut c, J, &commented, "App", "source.organizeImports").is_empty());
+    c.shutdown()
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn classpath_completions_quickfix_and_snippet_negotiation() {
+    let mut c = Client::init(
+        json!({"capabilities":{"textDocument":{"completion":{"completionItem":{"snippetSupport":true}}}}}),
+    );
+    c.ready();
+    let s = "package demo; class A{ List<String> s = new ArrayList<>(); }";
+    c.open(J, s);
+    let ls = complete(&mut c, J, s, "<String>");
+    assert_eq!(ls[0]["detail"], "java.util.List");
+    let choices = actions(&mut c, J, s, "List", "source.addMissingImports");
+    let fixed = apply(s, &choices[0]["edit"]["changes"][J]);
+    assert!(
+        fixed.contains("import java.util.ArrayList;") && !fixed.contains("import java.util.List;"),
+        "{fixed}"
+    );
+    let s = "import static java.util.Collections.emp/*cursor*/";
+    c.change(J, 2, json!([{"text":s}]));
+    let ls = complete(&mut c, J, s, "/*cursor*/");
+    assert!(
+        ls.iter()
+            .any(|v| v["label"] == "emptyList" && v["insertTextFormat"].is_null())
+    );
+    for (i, suffix) in [" ;", "();"].iter().enumerate() {
+        let code = format!("class X {{void f() {{String.valueO{suffix}}}}}");
+        c.change(J, 3 + i as i32, json!([{"text":code}]));
+        let ls = complete(&mut c, J, &code, suffix);
+        assert_eq!(ls[0]["label"], "valueOf");
+        if i == 0 {
+            assert_eq!(ls[0]["insertText"], "valueOf($1)$0")
+        } else {
+            assert!(ls[0]["insertText"].is_null())
+        }
+    }
+    let s = "class Demo { int x = 1 }";
+    c.change(J, 5, json!([{"text":s}]));
+    let fixed = actions(&mut c, J, s, " }", "quickfix");
+    assert_eq!(
+        apply(s, &fixed[0]["edit"]["changes"][J]),
+        "class Demo { int x = 1; }"
+    );
+    c.shutdown()
+}
+
+#[test]
+fn overload_documentation_and_type_definition_across_languages() {
+    let mut c = Client::init(
+        json!({"capabilities":{"textDocument":{"hover":{"contentFormat":["markdown"]}}}}),
+    );
+    let api = r#"package demo; /** Holds items. */ public class Person {
+ /** Integer overload. */ public Person get(int index, String s){return this;}
+ /** String overload.
+  * @param key ID
+  */ public Person get(String key, String s){return this;}
+}"#;
+    c.open(J, api);
+    for (u, s) in [
+        (
+            "file:///Use.java",
+            r#"package demo; class Use { Person read(Person item) { return item.get("x","ok"); } }"#,
+        ),
+        (
+            K,
+            "package demo\nfun use(item: Person) = item.get(\"x\",\"ok\")",
+        ),
+        (
+            S,
+            "package demo\nobject Run { def use(item: Person) = item.get(\"x\",\"ok\") }",
+        ),
+    ] {
+        c.open(u, s);
+        let info = c.call("textDocument/hover", at(u, s, "get"));
+        assert_eq!(info["contents"]["kind"], "markdown");
+        assert!(
+            info["contents"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("String overload."),
+            "{info}"
+        );
+        let ty = c.call("textDocument/typeDefinition", at(u, s, "get"));
+        assert_eq!(ty["range"]["start"], pos(api, "Person"));
+        let help = c.call("textDocument/signatureHelp", at(u, s, "\"ok\""));
+        assert_eq!(help["activeSignature"], 1);
+        assert_eq!(help["activeParameter"], 1);
+        assert_eq!(
+            help["signatures"][1]["parameters"][0]["documentation"],
+            "key"
+        )
+    }
+    c.shutdown()
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn completion_follows_bounds_and_inserts_only_valid_stream_calls() {
+    let mut c = Client::init(json!({
+        "capabilities":{"textDocument":{"completion":{"completionItem":{"snippetSupport":true}}}},
+        "initializationOptions":{"release":21}
+    }));
+    c.ready();
+    let src = r#"import java.util.Set;
+class Parent { private Object privateItem; public static void staticCall() {} public void start() {} }
+class Demo extends Parent {
+  <T extends Comparable<T> & CharSequence> void run(T value, String[] xs, Set<String> names) {
+    value.ch/*a*/; value.comp/*b*/; super.priv/*c*/; this.st/*d*/; Parent.st/*e*/;
+    xs.le/*f*/; xs.cl/*g*/; names.re/*h*/; names.an/*i*/; names./*j*/;
+    xs.toL/*k*/; String s = "hello".toLo(); }
+}"#;
+    c.open(J, src);
+    for (mark, label) in [
+        ("/*a*/", "charAt"),
+        ("/*b*/", "compareTo"),
+        ("/*d*/", "start"),
+        ("/*e*/", "staticCall"),
+        ("/*f*/", "length"),
+        ("/*g*/", "clone"),
+        ("/*h*/", "remove"),
+        ("/*i*/", "anyMatch"),
+        ("/*k*/", "toList"),
+    ] {
+        let found = complete(&mut c, J, src, mark);
+        assert!(
+            found.iter().any(|r| r["label"] == label),
+            "{label} {found:?}"
+        );
+        if mark == "/*h*/" {
+            assert_eq!(found[0]["label"], "remove")
+        }
+        if mark == "/*i*/" {
+            assert_eq!(found[0]["insertText"], "stream().anyMatch($1)$0")
+        }
+        if mark == "/*d*/" {
+            assert!(found.iter().all(|r| r["label"] != "staticCall"))
+        }
+    }
+    assert!(complete(&mut c, J, src, "/*c*/").is_empty());
+    assert_eq!(
+        c.call("textDocument/completion", at(J, src, "/*j*/"))["isIncomplete"],
+        true
+    );
+    assert!(
+        complete(&mut c, J, src, "(); }")
+            .iter()
+            .all(|r| r["insertText"].is_null())
+    );
+    c.change(
+        J,
+        2,
+        json!([{"range":{"start":pos(src,"String[] xs"),"end":pos(src,"[] xs")},"text":"boolean"}]),
+    );
+    let edited = src.replace("String[] xs", "boolean[] xs");
+    assert!(
+        complete(&mut c, J, &edited, "/*k*/")
+            .iter()
+            .all(|r| r["label"] != "toList")
+    );
+    c.shutdown();
+
+    let mut old = Client::init(json!({"initializationOptions":{"release":8}}));
+    old.ready();
+    let code = "class Job { void run(long[] xs, String[] names) { xs.su/*a*/; names.toL/*b*/; } }";
+    old.open(J, code);
+    let list = complete(&mut old, J, code, "/*a*/");
+    assert_eq!(list[0]["insertText"], "sum");
+    assert!(list[0]["insertTextFormat"].is_null());
+    assert!(
+        complete(&mut old, J, code, "/*b*/")
+            .iter()
+            .all(|r| r["label"] != "toList")
+    );
+    old.shutdown()
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn nested_types_follow_nests_inheritance_and_enclosing_instances() {
+    let source = r#"package demo;
+class Outside {
+    static class SampleNested { SampleNested(int value) {} }
+    class SampleMember {}
+    private static class SamplePrivate {}
+    Object make(){return new SampleM/*inside*/;}
+    static Object factory(){return new SampleM/*static*/;}
+}
+class Child extends Outside {
+    Object member(){return Child.Sample/*inherited*/;}
+}
+class Demo {
+    Object test(){return Outside.Sample/*owner*/;}
+    Object build(){return new SampleN/*ctor*/;}
+    java.util.Map.En/*entry*/<String,String> entry;
+    Object inner() { return new SampleM/*outside*/; }
+    Object value() { return java.util.Map.cl/*class*/; }
+}
+"#;
+    let mut c = Client::init(json!({
+        "capabilities":{"textDocument":{"completion":{"completionItem":{"snippetSupport":true}}}}
+    }));
+    c.ready();
+    c.open(J, source);
+    for marker in ["/*inherited*/", "/*owner*/"] {
+        let list = complete(&mut c, J, source, marker);
+        for name in ["SampleMember", "SampleNested"] {
+            assert!(list.iter().any(|r| r["label"] == name), "{marker} {list:?}");
+        }
+        assert!(
+            list.iter().all(|r| r["label"] != "SamplePrivate"),
+            "{marker} {list:?}"
+        );
+    }
+    for marker in ["/*outside*/", "/*static*/", "/*inside*/"] {
+        let list = complete(&mut c, J, source, marker);
+        assert_eq!(
+            list.iter().any(|r| r["label"] == "SampleMember"),
+            marker == "/*inside*/",
+            "{marker} {list:?}"
+        );
+    }
+    let item = &complete(&mut c, J, source, "/*ctor*/")[0];
+    assert_eq!(item["insertText"], "Outside.SampleNested($1)$0");
+    assert_eq!(
+        complete(&mut c, J, source, "/*class*/")[0]["label"],
+        "class"
+    );
+    assert_eq!(
+        complete(&mut c, J, source, "/*entry*/")[0]["detail"],
+        "java.util.Map.Entry"
+    );
+    c.shutdown();
+}
+
+#[test]
+#[ignore = "uses JDK 21 APIs"]
+fn preview_api_access_follows_project_options_and_lexical_shadowing() {
+    for preview in [false, true] {
+        let mut c = Client::init(json!({"initializationOptions":{"release":21,"preview":preview}}));
+        c.ready();
+        let code = r#"class Shadow<StringTemplate> {
+    StringTemplate inner;
+    void f() { class ScopedValue {} ScopedValue x = null; }
+}
+class Use {
+    StringTemplate template;
+    boolean enabled(Module m) {return m.isNativeAccessEnabled();}
+    java.util.function.Predicate<Module> enabled = Module::isNativeAccessEnabled;
+    Object stable(java.nio.channels.FileChannel c) throws Exception {return c.map(null,0,1);}
+    Object restricted(java.nio.channels.FileChannel c) throws Exception {return c.map(null,0,1,null);}
+}"#;
+        c.open(J, code);
+        let d = c.call("textDocument/diagnostic", json!({"textDocument":{"uri":J}}));
+        let errors = d["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["severity"] == 1)
+            .collect::<Vec<_>>();
+        let mut lines = errors
+            .iter()
+            .map(|d| d["range"]["start"]["line"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        lines.sort_unstable();
+        assert_eq!(
+            lines,
+            if preview { vec![] } else { vec![5, 6, 7, 9] },
+            "{d}"
+        );
+        assert!(errors.iter().all(|d| d["code"] == "java.preview"), "{d}");
+        let names = complete(&mut c, J, code, "AccessEnabled()");
+        assert_eq!(
+            names.iter().any(|r| r["label"] == "isNativeAccessEnabled"),
+            preview,
+            "{names:?}"
+        );
+        c.shutdown()
+    }
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn widen_local_scope_keeps_effects_and_rejects_captures() {
+    let source = r#"class Demo { int run(boolean x){if (x) { int branchCount=1; Runnable t=()->System.out.println(branchCount); } return branchC/*lambda*/; }
+int ok(boolean x){if (x) {int branchCount=1;} return branchC/*basic*/;}
+int conflict(boolean x){if (x) {int branchCount=1;} else { int branchCount=2; } return branchC/*conflict*/;}
+Runnable fail(boolean x){if (x) {int branchCount=1;} return ()-> System.out.println(branchC/*capture*/);}
+}"#;
+    let mut c = Client::start(Value::Null, Value::Null);
+    c.ready();
+    c.open(J, source);
+    for marker in ["/*conflict*/", "/*lambda*/", "/*capture*/", "/*basic*/"] {
+        let rows = complete(&mut c, J, source, marker);
+        assert_eq!(
+            rows.iter().any(|r| r["label"] == "branchCount"),
+            marker == "/*basic*/",
+            "{marker} {rows:?}"
+        );
+    }
+    let code = "class Demo {int f(boolean x){if(x){int branchCount=1;} return branchCount;}}";
+    c.change(J, 2, json!([{"text":code}]));
+    let fixes = actions(&mut c, J, code, "branchCount;", "quickfix");
+    let fix = fixes
+        .iter()
+        .find(|action| action["title"] == "Bring 'branchCount' into scope")
+        .unwrap();
+    let doc = &fix["edit"]["documentChanges"][0];
+    assert_eq!(doc["textDocument"]["version"], 2);
+    let changed = apply(code, &doc["edits"]);
+    assert!(
+        changed.contains("int branchCount = 0;\nif(x){branchCount=1;}"),
+        "{changed}"
+    );
+    c.change(J, 3, json!([{"text":changed}]));
+    assert_eq!(
+        c.call("textDocument/diagnostic", json!({"textDocument":{"uri":J}}))["items"],
+        json!([])
+    );
+    c.shutdown()
+}

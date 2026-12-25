@@ -1,0 +1,111 @@
+{
+  "sha256": "1884db7edc5a498bd5a9214c6f20df6b6e771ae57a3bcd22e9d5d4d43dfca0c3",
+  "findings": {
+    "org/apache/commons/lang3/ArrayUtils.java": [
+      [1158, 35, 5, "ConstantValue", "WEAK WARNING"],
+      [1184, 35, 5, "ConstantValue", "WEAK WARNING"],
+      [1210, 35, 5, "ConstantValue", "WEAK WARNING"],
+      [1236, 35, 5, "ConstantValue", "WEAK WARNING"],
+      [1262, 35, 5, "ConstantValue", "WEAK WARNING"],
+      [1288, 35, 5, "ConstantValue", "WEAK WARNING"],
+      [1314, 35, 5, "ConstantValue", "WEAK WARNING"],
+      [1340, 35, 5, "ConstantValue", "WEAK WARNING"],
+      [1371, 35, 5, "ConstantValue", "WEAK WARNING"]
+    ],
+    "org/apache/commons/lang3/BooleanUtils.java": [
+      [529, 16, 2, "StringEquality", "WARNING"],
+      [532, 16, 2, "StringEquality", "WARNING"],
+      [741, 16, 2, "StringEquality", "WARNING"]
+    ],
+    "org/apache/commons/lang3/ObjectUtils.java": [
+      [1005, 19, 37, "SizeReplaceableByIsEmpty", "WARNING"]
+    ],
+    "org/apache/commons/lang3/RandomStringUtils.java": [
+      [270, 32, 7, "ConstantValue", "WARNING"]
+    ],
+    "org/apache/commons/lang3/StringUtils.java": [
+      [861, 17, 2, "StringEquality", "WARNING"],
+      [954, 17, 2, "StringEquality", "WARNING"],
+      [1344, 12, 16, "SizeReplaceableByIsEmpty", "WARNING"],
+      [3214, 12, 23, "SizeReplaceableByIsEmpty", "WARNING"],
+      [3656, 29, 16, "SizeReplaceableByIsEmpty", "WARNING"],
+      [5632, 12, 23, "SizeReplaceableByIsEmpty", "WARNING"],
+      [6802, 64, 6, "ConstantValue", "WEAK WARNING"],
+      [7894, 42, 9, "ConstantValue", "WARNING"],
+      [8973, 12, 16, "SizeReplaceableByIsEmpty", "WARNING"]
+    ],
+    "org/apache/commons/lang3/Validate.java": [
+      [914, 12, 19, "SizeReplaceableByIsEmpty", "WARNING"]
+    ],
+    "org/apache/commons/lang3/exception/DefaultExceptionContext.java": [
+      [111, 16, 19, "SizeReplaceableByIsEmpty", "WARNING"]
+    ],
+    "org/apache/commons/lang3/reflect/MethodUtils.java": [
+      [356, 45, 35, "ConstantValue", "WARNING"]
+    ],
+    "org/apache/commons/lang3/reflect/TypeUtils.java": [
+      [883, 27, 3, "DataFlowIssue", "WARNING"],
+      [1167, 58, 6, "DataFlowIssue", "WARNING"]
+    ],
+    "org/apache/commons/lang3/text/ExtendedMessageFormat.java": [
+      [440, 51, 19, "SizeReplaceableByIsEmpty", "WARNING"]
+    ]
+  },
+  "annotationsSha256": {
+    "13.0": "ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478",
+    "23.0.0": "7b0f19724082cbfcbc66e5abea2b9bc92cf08a1ea11e191933ed43801eb3cd05"
+  },
+  "additional": {
+    "org/apache/commons/lang3/CharRange.java": [
+      [340, 31, 8, "NullableProblems", "WARNING"]
+    ],
+    "org/apache/commons/lang3/builder/DiffResult.java": [
+      [133, 29, 8, "NullableProblems", "WARNING"]
+    ],
+    "org/apache/commons/lang3/concurrent/AbstractFutureProxy.java": [
+      [55, 52, 4, "NullableProblems", "WARNING"]
+    ],
+    "org/apache/commons/lang3/concurrent/BasicThreadFactory.java": [
+      [355, 43, 8, "NullableProblems", "WARNING"]
+    ],
+    "org/apache/commons/lang3/concurrent/ConcurrentUtils.java": [
+      [75, 56, 4, "NullableProblems", "WARNING"]
+    ],
+    "org/apache/commons/lang3/concurrent/UncheckedFuture.java": [
+      [101, 33, 4, "NullableProblems", "WARNING"]
+    ],
+    "org/apache/commons/lang3/math/Fraction.java": [
+      [571, 40, 5, "NullableProblems", "WARNING"]
+    ],
+    "org/apache/commons/lang3/reflect/TypeUtils.java": [
+      [79, 20, 23, "NullableProblems", "WARNING"],
+      [135, 22, 22, "NullableProblems", "WARNING"],
+      [151, 20, 10, "NullableProblems", "WARNING"],
+      [255, 22, 14, "NullableProblems", "WARNING"],
+      [263, 22, 14, "NullableProblems", "WARNING"]
+    ],
+    "org/apache/commons/lang3/text/CompositeFormat.java": [
+      [69, 68, 10, "NullableProblems", "WARNING"],
+      [70, 32, 3, "NullableProblems", "WARNING"],
+      [103, 71, 3, "NullableProblems", "WARNING"]
+    ],
+    "org/apache/commons/lang3/text/ExtendedMessageFormat.java": [
+      [180, 48, 7, "NullableProblems", "WARNING"],
+      [506, 42, 10, "NullableProblems", "WARNING"],
+      [517, 57, 10, "NullableProblems", "WARNING"]
+    ],
+    "org/apache/commons/lang3/text/StrBuilder.java": [
+      [130, 37, 1, "NullableProblems", "WARNING"],
+      [231, 39, 4, "NullableProblems", "WARNING"],
+      [237, 39, 4, "NullableProblems", "WARNING"],
+      [249, 39, 3, "NullableProblems", "WARNING"],
+      [255, 39, 3, "NullableProblems", "WARNING"],
+      [2891, 24, 11, "NullableProblems", "WARNING"],
+      [2976, 18, 8, "NullableProblems", "WARNING"]
+    ],
+    "org/apache/commons/lang3/time/FastDateFormat.java": [
+      [568, 100, 3, "NullableProblems", "WARNING"],
+      [657, 71, 3, "NullableProblems", "WARNING"]
+    ]
+  }
+}

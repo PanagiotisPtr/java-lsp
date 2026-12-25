@@ -1,0 +1,193 @@
+-- One client per workspace so Java, Kotlin and Scala see the same unsaved files.
+local M, state, active = {}, {}, {}
+local edits = require("java_lsp.edits")
+local api = vim.api
+
+local function invoke(c, method, ...)
+  if vim.fn.has("nvim-0.11") == 1 then return c[method](c, ...) end
+  return c[method](...)
+end
+
+local function report(err)
+  vim.notify(type(err) == "table" and err.message or tostring(err), vim.log.levels.ERROR)
+end
+
+function M.root(buf)
+  local file = api.nvim_buf_get_name(buf)
+  local project, source
+  for dir in vim.fs.parents(file) do
+    local function has(name) return vim.uv.fs_stat(dir .. "/" .. name) ~= nil end
+    if has("settings.gradle") or has("settings.gradle.kts") or has("build.sbt") then return dir end
+    if has("pom.xml") then project = dir end
+    if not project and (has("build.gradle") or has("build.gradle.kts") or has(".classpath")) then
+      project = dir
+    end
+    if vim.fs.basename(dir) == "src" then source = vim.fs.dirname(dir) end
+    if has(".git") then return project or dir end
+  end
+  return project or source or vim.fs.dirname(file)
+end
+
+local function client_for(buf)
+  return vim.lsp.get_clients({ bufnr = buf or 0, name = "java-lsp" })[1]
+end
+
+function M.status(buf)
+  local c = client_for(buf)
+  return c and (active[c.id] or state[c.id]) or ""
+end
+
+local function preview(err, edit, ctx)
+  if err then return report(err) end
+  if edit then
+    local ok, reason = pcall(edits.preview, ctx.client_id, edit)
+    if not ok then report(reason) end
+  end
+end
+
+local function request(buf, method, params, callback)
+  local client = assert(client_for(buf), "No java-lsp attached")
+  invoke(client, "request", method, params, callback or preview, buf)
+end
+
+local function execute(buf, command, args)
+  request(buf, "workspace/executeCommand", { command = "javaLsp." .. command, arguments = args },
+    function(err) if err then report(err) end end)
+end
+
+local function attach(c, buf)
+  -- Keep mappings installed by the user's configuration.
+  api.nvim_buf_call(buf, function()
+    if vim.fn.maparg("gd", "n") == "" then
+      vim.keymap.set("n", "gd", vim.lsp.buf.definition, { buffer = buf, desc = "Go to definition" })
+    end
+  end)
+  local function cmd(name, fn, nargs)
+    api.nvim_buf_create_user_command(buf, "JavaLsp" .. name, fn, { nargs = nargs or 0, force = true })
+  end
+  cmd("Status", function() vim.notify(M.status(buf)) end)
+  cmd("Reload", function() execute(buf, "reload") end)
+  cmd("Offline", function(arg)
+    assert(arg.args == "on" or arg.args == "off", "Expected on or off")
+    execute(buf, "offline", { arg.args == "on" })
+  end, 1)
+  cmd("Trust", function() execute(buf, "trust", { vim.uri_from_fname(c.config.root_dir) }) end)
+  cmd("Undo", function()
+    local ok, err = pcall(edits.undo, c.id)
+    if not ok then report(err) end
+  end)
+  for name, spec in pairs({
+    Rename = { "textDocument/rename", "newName", "New name" },
+    Move = { "javaLsp/move", "newPackage", "Destination package" },
+  }) do
+    cmd(name, function(arg)
+      local params = vim.lsp.util.make_position_params(0, "utf-16")
+      local function run(value)
+        if not value or value == "" then return end
+        params[spec[2]] = value
+        request(buf, spec[1], params)
+      end
+      if arg.args ~= "" then run(arg.args) else vim.ui.input({ prompt = spec[3] .. " " }, run) end
+    end, "?")
+  end
+  cmd("ChangeSignature", function(arg)
+    local params = vim.lsp.util.make_position_params(0, "utf-16")
+    request(buf, "javaLsp/prepareChangeSignature", params, function(err, result)
+      if err then return report(err) end
+      local function run(value)
+        if not value then return end
+        local ok, items = pcall(vim.json.decode, value)
+        if not ok then return report(items) end
+        params.parameters = items
+        params.version = result.version
+        request(buf, "javaLsp/changeSignature", params)
+      end
+      if arg.args ~= "" then return run(arg.args) end
+      local defaults = {}
+      for _, p in ipairs(result.parameters) do
+        table.insert(defaults, { index = p.index, name = p.name })
+      end
+      vim.ui.input({ prompt = result.name .. " parameters (JSON) ", default = vim.json.encode(defaults) }, run)
+    end)
+  end, "*")
+end
+
+local function dependency(buf, before)
+  local name = api.nvim_buf_get_name(buf)
+  local ext = name:match("/java%-lsp/sources%-v%d+/%x+/[^/]+%.(%w+)$")
+    or name:match("/java%-lsp/sources%-v%d+/%x+%.(%w+)$")
+  local ft = ({ java = "java", kt = "kotlin", scala = "scala" })[ext]
+  if not ft then return false end
+  local bo = vim.bo[buf]
+  bo.swapfile, bo.modeline = false, false
+  if not before then
+    bo.readonly, bo.modifiable = true, false
+    if bo.filetype ~= ft then bo.filetype = ft end
+  end
+  return true
+end
+
+function M.start(buf, opts)
+  opts = opts or {}
+  if vim.bo[buf].buftype ~= "" or api.nvim_buf_get_name(buf) == "" or dependency(buf) then return end
+  local root = opts.root_dir or M.root(buf)
+  if type(root) == "function" then root = root(buf) end
+  if not root then return end
+  local caps = vim.lsp.protocol.make_client_capabilities()
+  caps.workspace.workspaceEdit = { documentChanges = true, resourceOperations = { "rename" }, failureHandling = "undo" }
+  return vim.lsp.start({
+    name = "java-lsp",
+    cmd = { opts.executable or "java-lsp", "--stdio" },
+    root_dir = vim.fs.normalize(root),
+    init_options = opts.init_options,
+    -- A request from a Java buffer must also see the last Kotlin or Scala edit.
+    flags = { debounce_text_changes = 0 },
+    capabilities = caps,
+    on_attach = attach,
+    on_exit = function(_, _, id)
+      state[id], active[id] = nil, nil
+      edits.clear(id)
+    end,
+    handlers = {
+      ["window/showMessageRequest"] = function(_, p)
+        local choice = vim.fn.confirm(p.message, "&Local analysis only\n&Trust and import", 1)
+        return p.actions[choice] or vim.NIL
+      end,
+      ["$/progress"] = function(err, p, ctx, config)
+        local v = p.value
+        if type(v) == "table" then
+          active[ctx.client_id] = v.kind ~= "end" and (v.message or v.title) or nil
+          vim.cmd("redrawstatus")
+        end
+        return vim.lsp.handlers["$/progress"](err, p, ctx, config)
+      end,
+      ["window/logMessage"] = function(err, p, ctx, config)
+        state[ctx.client_id] = p.message
+        vim.cmd("redrawstatus")
+        return vim.lsp.handlers["window/logMessage"](err, p, ctx, config)
+      end,
+      ["textDocument/rename"] = preview,
+    },
+  }, {
+    bufnr = buf,
+    reuse_client = function(client, config)
+      return client.name == config.name and client.config.root_dir == config.root_dir
+    end,
+  })
+end
+
+function M.setup(opts)
+  local group = api.nvim_create_augroup("JavaLsp", { clear = true })
+  api.nvim_create_autocmd("FileType", {
+    group = group,
+    pattern = { "java", "kotlin", "scala" },
+    callback = function(event) M.start(event.buf, opts) end,
+  })
+  api.nvim_create_autocmd({ "BufReadPre", "BufReadPost" }, {
+    group = group,
+    pattern = { "*.java", "*.kt", "*.scala" },
+    callback = function(event) dependency(event.buf, event.event == "BufReadPre") end,
+  })
+end
+
+return M

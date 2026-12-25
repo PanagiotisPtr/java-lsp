@@ -1,0 +1,36 @@
+# Neovim
+
+Place the server on PATH and add this directory to Neovim's runtime path. In a source checkout, use the following in `init.lua`.
+
+```lua
+local root = vim.fn.expand("~/Projects/java-lsp")
+vim.opt.runtimepath:prepend(root .. "/editors/neovim")
+require("java_lsp").setup({ executable = root .. "/target/release/java-lsp" })
+```
+
+With a plugin manager that already loads this subdirectory and an installed binary, the configuration is `require("java_lsp").setup()`. The adapter uses Neovim's built-in LSP client. It adds buffer commands and leaves your global mappings alone.
+
+- Open Java, Kotlin or Scala files normally. Buffers with the same project root share a process and send changes immediately. You can override `root_dir` with an absolute path or a function receiving the buffer number. This is useful for unconventional layouts.
+- Choose local analysis when opening untrusted code. `:JavaLspTrust` allows imports and downloads for the current root. `:JavaLspOffline on`, `:JavaLspOffline off` and `:JavaLspReload` request a new import. A build script can still make its own network requests.
+- Use `:JavaLspStatus` for current status. `require("java_lsp").status()` returns a status line string for the current buffer. Standard `LspProgress` events are also available.
+- Press `gd` to open a definition. The adapter provides a buffer-local mapping when `gd` is free and preserves existing mappings. You can also call `vim.lsp.buf.definition()`. The first jump waits for source lookup, including one trust prompt when needed. Original `.java`, `.kt` and `.scala` files open read-only with their own filetype. When sources are unavailable, a read-only Java declaration view opens instead. Neither starts another server. Enable completion through your preferred Neovim LSP completion provider.
+- The optional `init_options` field accepts server initialization options, for example `{ offline = true, trusted = false }`. Avoid setting `trusted = true` globally.
+
+## Refactorings
+
+Place the cursor on a declaration or use. Review the diff, then press `a` to apply the entire edit or `q` to cancel. Use `:JavaLspUndo` in a participating buffer to reverse the latest refactoring while its buffers and files are unchanged.
+
+| Command | Effect |
+| --- | --- |
+| `:JavaLspRename getDisplayName` | Rename a symbol, including linked property accesses. Neovim's standard rename also opens a preview. |
+| `:JavaLspMove example.services` | Move the current source file within its source root and update affected references. |
+| `:JavaLspChangeSignature` | Edit the ordered parameter list as JSON. The prompt starts with the existing parameter names and zero-based indices. |
+| `:JavaLspChangeSignature [1,0]` | Swap two arguments where the server can prove this is safe. |
+
+In a parameter list, a number keeps the parameter with that original index. An object such as `{"index":0,"name":"text"}` also renames it. A new parameter requires `name`, `type` and a literal `defaultValue` written as a string of source code.
+
+A move changes the file's path on disk immediately. Text edits remain in unsaved buffers. Review changed buffers and save them in your normal workflow. The move requires a saved file, an unused destination and hard-link support on the same filesystem. A stale preview must be requested again.
+
+## Verification
+
+Run `nvim --headless -i NONE -u NONE -l tests/tools/neovim.lua` from the repository root. The test uses a temporary project and includes Spark navigation when the Spark fixtures are present.

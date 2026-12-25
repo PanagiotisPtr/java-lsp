@@ -1,0 +1,95 @@
+# java-lsp
+
+A standalone Rust language server for Java, with live Kotlin/JVM and Scala interoperability. Open a project, approve its build if you trust it, and start editing. The same process handles completion, navigation, diagnostics and refactoring across unsaved files in all three languages.
+
+**Experimental.** Java is the primary language. The [milestone report](ROADMAP.md) and [compatibility notes](docs/COMPATIBILITY.md) describe the tested behavior and gaps, including known differences from IntelliJ IDEA.
+
+## Getting started
+
+Install a JDK with the APIs your project targets. The server discovers local JDKs. A newer JDK can supply an older API through `ct.sym`. The Rust executable performs language analysis in process. Build imports can launch the project's build tools and JVM.
+
+### From source
+
+Use Rustup and a C toolchain on Linux or macOS. The bundled HTTPS transport builds its TLS provider during compilation. The checkout pins the build toolchain in `rust-toolchain.toml`.
+
+```sh
+cargo build --release --locked
+target/release/java-lsp --version
+target/release/java-lsp --inspect . --class java.lang.String
+```
+
+Use the absolute path of `target/release/java-lsp` in your editor, or install with `cargo install --locked --path .`.
+
+### From a local release archive
+
+Choose the archive for your OS and CPU. The four targets are `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-musl` and `x86_64-unknown-linux-musl`. The macOS binaries have ad hoc signatures. The packages are local builds.
+
+```sh
+# Run in the directory containing the archive and checksum.
+archive=java-lsp-0.1.0-aarch64-apple-darwin.tar.gz
+shasum -a 256 -c "$archive.sha256"     # or sha256sum -c
+tar -xzf "$archive"
+cd "${archive%.tar.gz}"
+./install.sh
+"$HOME/.local/bin/java-lsp" --version
+```
+
+The installer verifies and runs the candidate before replacing the executable. Set `PREFIX` to an absolute path to change the install prefix. `./install.sh --rollback` swaps the current executable with the last distinct installation in that prefix. Restart the editor's server after upgrading or rolling back.
+
+## Editor setup
+
+Use `java-lsp --stdio` as the command. Send a project root or workspace folders and attach Java, Kotlin and Scala buffers to one session. A client that forwards only Java sees Kotlin and Scala changes after they reach disk and the workspace refreshes. The server uses UTF-16 positions.
+
+For Neovim, add the included adapter to your runtime path. In a source checkout, use the following in `init.lua`.
+
+```lua
+local root = vim.fn.expand("~/Projects/java-lsp")
+vim.opt.runtimepath:prepend(root .. "/editors/neovim")
+require("java_lsp").setup({ executable = root .. "/target/release/java-lsp" })
+```
+
+For an installed executable on `PATH`, point the runtime path at the extracted `editors/neovim` directory and call `require("java_lsp").setup()`. See the [Neovim guide](editors/neovim/README.md) for root detection, preview, undo, offline mode and trust commands.
+
+## What happens on first open
+
+1. The server indexes local source files, installed Java APIs and reusable project data. Unmanaged workspaces can use JARs in `lib` or `libs`, as well as Eclipse `.classpath` files, including those under `.jdtls`.
+2. **Trust only projects whose code you are willing to run.** Build scripts, wrappers, plugins and BSP commands may execute arbitrary code and access the network. The server asks for a trust decision for each unknown root with a build. A client that leaves the prompt unanswered stays in local mode.
+3. For trusted projects, the server imports missing or stale build models in the background. It uses the build's compilation classpath for each source set. A dependency present only in tests or in an unrelated repository cache is insufficient for a production import.
+4. Save build changes to trigger a refresh. If an import fails, editing continues using available local data and the previous model when reusable. Use the reload command to retry.
+
+| Project | Automatic import |
+| --- | --- |
+| Gradle, Groovy or Kotlin DSL | Evaluates an init script to read source sets, compiler settings, toolchains and ordered classpaths. |
+| Maven | Reads the effective project model and dependency trees. Resolves external JARs and connects reactor modules through source dependencies. |
+| sbt | Queries build targets and classpaths over BSP using an existing descriptor or `sbt -bsp`. Falls back to exported compile and test classpaths. |
+
+Build roots can be nested. When several tools describe the same directory, discovery favors Gradle, then Maven, then sbt. Online imports prefer local wrappers. Existing repository, proxy and credential settings stay with the build tool. On the first go-to-definition, the server looks for matching source archives. Trusted online projects can fetch sources automatically, including for unmanaged JARs. See [dependency navigation](docs/PROTOCOL.md#dependency-navigation) for cache locations, trust and fallback behavior.
+
+Most projects need no configuration file. See [client options and requests](docs/PROTOCOL.md) for explicit classpaths, language versions, trust and offline behavior. Offline mode requests local dependency resolution. It cannot stop build scripts from using the network.
+
+## Daily editing
+
+- Complete packages, imports, types, constructors, members, generics and selected stream conversions. Inspect signatures, documentation, semantic tokens and inlay hints.
+- Navigate to declarations, implementations, references, type and call hierarchies, workspace symbols and dependency sources.
+- Check Java errors, flow warnings and resource usage. Apply quick fixes, organize imports and format Java code.
+- Rename across languages, move files, change parameters, extract or inline selected Java code and generate common members. The server returns edits for the client to review. Keep a clean working tree before broad refactorings.
+- Resolve common Lombok-generated members and inspect candidate Spring beans. Dynamic framework behavior has [known limits](docs/COMPATIBILITY.md).
+
+## Troubleshooting
+
+- **Missing dependency.** Check the workspace root, trust decision, build logs and offline state. Request `javaLsp/projectModel` with the file URI and qualified class name to see which target and archive the server selected. Retry with `javaLsp.reload`.
+- **Wrong Java API.** Check the target release and JDK home in the model. To inspect just the local filesystem, run `java-lsp --inspect ROOT [JAR_OR_DIRECTORY ...] [--release N] [--jdk PATH] [--class QUALIFIED_NAME]`. This command never evaluates the build.
+- **Old results.** Check that every open buffer uses the same server. If necessary, stop the server and move its rebuildable cache aside. It lives under `$XDG_CACHE_HOME/java-lsp` or `~/.cache/java-lsp`. It includes local source text, archive indexes, build models and extracted sources. Unsaved buffers stay in memory.
+
+## Development
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --release
+cargo build --locked --release
+nvim --headless -i NONE -u NONE -l tests/tools/neovim.lua
+python3 tests/tools/bench.py
+```
+
+The [test guide](tests/README.md) covers external tools, compiler comparisons, offline imports and the larger workload. See [benchmark results](docs/BENCHMARKS.md) for the machines, latency distributions and memory use.

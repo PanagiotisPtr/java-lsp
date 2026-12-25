@@ -1,0 +1,121 @@
+# Verification guide
+
+Run these commands from a **source checkout**. Use Rustup with the pinned toolchain. The default tests run over local fixtures and launch the actual server using framed stdio. Additional tests use Python 3.11+, JDKs, compilers and build tools. Use a disposable workspace for trusted imports. Build scripts, plugins and BSP descriptors can run project code. Fixture preparation downloads dependencies. Allow several GiB for test artifacts.
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --release
+cargo build --locked --release
+```
+
+Set `JAVA_HOME` to a JDK 21 directory with sources and put its `bin` first on `PATH` unless noted otherwise. Use a JDK 17 home for Spark and a JDK 25 home for the release sweep. Set `JDK17` and `JDK25` to those directories. Maven, Gradle and sbt must be on `PATH` for their respective tests.
+
+## Fixture setup
+
+```sh
+python3 tests/tools/fixtures.py
+python3 tests/tools/fixtures.py sources
+python3 tests/tools/mixed.py build
+```
+
+Versions are pinned in `tests/tools/fixtures.py`. It writes compiler paths under `target/matrix` and uses its own Maven repository. The `mixed.py` step builds and verifies the compiler-generated libraries. In tests only, compilers generate the expected results or validate transformed programs. The server answers requests in Rust.
+
+## Build and editor integration
+
+Run individual optional tests with `cargo test --release NAME -- --ignored`. For example, `gradle_` tests generated sources and source-set classpaths. `reactor_links_sources` exercises a clean Maven reactor. `clean_bsp_without_descriptor` runs sbt discovery. `automatic_maven_source_download` checks source lookup from a fresh repository.
+
+With the fixtures prepared, run the full suite without setting project paths.
+
+```sh
+cargo test --locked --release -- --include-ignored
+python3 tests/tools/kotlin_builds.py
+python3 tests/tools/kotlin_builds.py --offline
+nvim --headless -i NONE -u NONE -l tests/tools/neovim.lua
+python3 tests/tools/navigation.py
+```
+
+To repeat the completion stress test on another project, set `SPARK_PROJECT` to the absolute path of an unmanaged workspace with Spark SQL dependencies in `lib` or `.classpath`. Otherwise it uses the pinned Spark 4 classpath. Neovim runs without a user configuration. Its test includes Spark when those dependencies are present.
+
+The opt-in navigation test requires a JDK 17 or newer and Maven Central. It uses a clean Neovim session and temporary project and cache directories. Each case presses `gd` once and verifies the visited filename, language, cursor, permissions and client count. It covers unmanaged Spark 4.2.1, Commons Lang 3.17.0, a renamed Kotlin 2.4.0 JAR, overloads, offline restarts, disabled downloads, cache corruption, linked and embedded sources, and readable fallbacks. Set `NVIM_BIN` to select Neovim and `JAVA_LSP` to select the server.
+
+## Java compiler and IDE comparisons
+
+```sh
+python3 tests/tools/releases.py --home "$JDK25" --releases 8-25
+python3 tests/tools/bindings.py --home "$JDK25" --releases 8-25 --full
+python3 tests/tools/archives.py
+python3 tests/tools/transform.py 8 11 17 21
+python3 tests/tools/idea.py
+python3 tests/tools/editor.py
+python3 tests/tools/lombok.py --all
+python3 tests/tools/spring.py
+```
+
+For a specific native JDK, pass `--home /absolute/jdk` to `releases.py` and `bindings.py` without `--releases`. The former compares Java-visible platform methods. The latter compares types, descriptors, overloads, declarations and diagnostics at specific positions. Use the actual JDK, including its platform files. The `--release` sweep on JDK 25 and the per-JDK runs answer different questions.
+
+The IDE replays compare the server with checked-in results in `tests/idea`. To regenerate independently on Linux, pass `--idea /path/to/idea` to each of `idea.py` and `editor.py`. Each creates a new IDE configuration. Use the [pinned build and profile](../docs/COMPATIBILITY.md) and a JDK 21. An optional `--work` path retains the raw results in a new directory. Review differences against compiler behavior before changing expected outcomes.
+
+For production inspection comparisons, use JDK 21 for both the server and the IDE. The compiler replays separately use Java 8 for Commons Lang and Java 17 for Spring.
+
+```sh
+python3 tests/tools/corpus.py --fetch --inspect commons-lang spring-framework
+python3 tests/tools/fixtures.py annotations
+python3 tests/tools/spring_corpus.py --build --prepare-only core
+python3 tests/tools/idea.py --commons
+python3 tests/tools/idea.py --commons --annotations 13.0
+python3 tests/tools/idea.py --commons --annotations 23.0.0
+python3 tests/tools/idea.py --spring-core
+```
+
+The scripts verify source digests, apply preferred edits in temporary copies, recheck changed buffers and compile the whole source set with annotation processing disabled. The original source files are untouched. The default comparison checks all expected differences. Add `--strict` to fail on any discrepancy. To verify the stored reference against an independent IDE run, add `--idea /path/to/idea` to any `idea.py` command.
+
+## Mixed-language checks
+
+```sh
+python3 tests/tools/interop.py --build --levels
+python3 tests/tools/kotlin.py --build
+python3 tests/tools/kotlin_calls.py --build
+python3 tests/tools/annotations.py --compile
+python3 tests/tools/facades.py --compile
+python3 tests/tools/scala_calls.py --build
+python3 tests/tools/scala3.py --build
+python3 tests/tools/refactors.py --all
+(
+  export JAVA_HOME="$JDK17" PATH="$JDK17/bin:$PATH"
+  python3 tests/tools/spark_bindings.py --build
+  python3 tests/tools/spark.py --build --run
+)
+```
+
+The Spark test executes a small local job. The refactoring suite compiles and runs the same client before and after the edits for every pinned compiler pairing. After preparation, omit `--build` or `--compile` to reuse test data for the corresponding scripts. Rebuild compiler outputs after changing any source fixture or version.
+
+## Real projects
+
+```sh
+python3 tests/tools/corpus.py --fetch --inspect --check commons-lang spring-framework \
+    scala kotlin spark-3.5.6-2.12 spark-3.5.6-2.13 spark-4.0.0-2.13
+python3 tests/tools/project_bindings.py
+python3 tests/tools/project_bindings.py --symbols
+python3 tests/tools/spring_corpus.py --build
+python3 tests/tools/spring_corpus.py --symbols --compile
+python3 tests/tools/kotlin_project.py --build --check-navigation --report aliases
+python3 tests/tools/kotlin_project.py --expanded --check-navigation --check
+JAVA_HOME="$JDK17" PATH="$JDK17/bin:$PATH" python3 tests/tools/scala_project.py --build --definitions --diagnostics
+python3 tests/tools/scala_project.py --locals-only --structural --check-definitions --report locals
+```
+
+`corpus.py` verifies checkout revisions. `--inspect` tests indexing and syntax. Omit it to measure diagnostics, with `--output FILE` to keep a report. Java compiler transcripts use production sources and independent classpaths. The Spring comparison uses published artifacts and pinned platform dependencies. It avoids running the checkout's Gradle scripts.
+
+The Kotlin replay builds a test-only FIR checker with the pinned Kotlin compiler. It compiles the standard library from its common and JVM sources without the standard-library JAR, then requests each binding from the Rust server over stdio. The compiler probe reports captured upper bounds and intersection types as well as ordinary class and type parameter names. The Scala replay uses typed trees from the Scala compiler. `--locals-only` selects a separate set of local bindings. `--structural` renders parent types of intersections, bounds of existential types and the decoded operator names. For a Scala 2.12 tuple header with one named binder, it checks that identifier when the compiler supplies the opening parenthesis. `--check-definitions` fails if any compiler-provided declaration differs. Both replays compare UTF-16 locations and store differences under `target/matrix/kotlin-corpus` or `target/matrix/scala-corpus`. Omit `--build` to reuse a transcript after a server change. The `--check-navigation` option requires every site to resolve, every checked source position to match and zero error diagnostics. Type differences and uncertain results remain in the report. Add `--check` to fail on any difference. For Kotlin, `--expanded` asks the replay to compare underlying types as expanded by the compiler. Keep the unexpanded report to review alias names. See the [compatibility report](../docs/COMPATIBILITY.md) before interpreting counts.
+
+## Timing and packaging
+
+See [benchmarks](../docs/BENCHMARKS.md) for reproduction and latency gates. `python3 tests/tools/bench.py` without `--reference` is a smaller smoke test using 300 one-class JARs. It does not import Gradle.
+
+```sh
+python3 scripts/package.py
+tests/tools/install.sh target/dist/java-lsp-0.1.0-"$(rustc -vV | awk '/^host/ {print $2}')".tar.gz
+```
+
+The installer test uses a throwaway prefix and verifies upgrade, rollback and error recovery. For cross builds, pass one or more Rust triples to the packaging script after installing the targets and applicable linkers. The CI workflow also replays stdio tests against the extracted binary.

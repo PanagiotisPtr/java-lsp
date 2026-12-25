@@ -1,0 +1,36 @@
+# Implementation milestones
+
+The goal is fast, reliable Java code intelligence in a single native Rust process, with live Kotlin/JVM and Scala interoperability. IntelliJ IDEA is the comparison point for Java editing. The [compatibility report](docs/COMPATIBILITY.md) records the current scope of verification. The server is experimental. Passing individual workflows does not establish parity across an IDE.
+
+## Architecture
+
+1. **One editor session.** The protocol thread owns workspace folders, trust, versions and open overlays. Bounded workers answer interactive queries and run searches against shared immutable views. Text edits use UTF-16 positions and reuse syntax between versions. Background imports publish complete replacement views. Outdated work can be cancelled or retried.
+2. **Build before cache guesses.** Discover sources and installed JDKs locally. Use trustworthy cached models immediately. Run missing or stale Maven, Gradle and sbt imports only in trusted workspaces. Track source sets, target releases, generated roots, module visibility and ordered classpaths. Keep a working view when refresh fails.
+3. **Shared names, language-specific rules.** Source declarations link to JVM owners, descriptors and generated accessors. Resolve in the requesting target. Read binary members lazily and use matching dependency sources when present. Java uses Rust compiler analysis with source projections for live foreign declarations. Kotlin and Scala have native resolution paths, including their own call and inference rules.
+4. **Bounded analysis.** Persist validated build models, source outlines and archive indexes. Keep unsaved views in memory. Reuse dependent queries when their inputs remain valid and replace stale views on change. Limit the number and estimated size of Java analysis sessions. Separate queues keep broad searches off the interactive path.
+5. **Preview changes.** Compute edits against a single view. Recheck affected bindings in a temporary changed view for workspace refactorings, guard collisions and return versioned changes when supported. Refuse known unsafe transformations. The editor owns applying and undoing the edits.
+
+## Verification by milestone
+
+Evidence refers to the source files and commands in the [test guide](tests/README.md). M2 and M3 feed M4. M5 and M6 share the index. M7 and M8 require live semantics. M9 is the release gate. M10–M12 have independent tests while broader compatibility work continues.
+
+| Milestone | Implemented and exercised | Main remaining checks |
+| --- | --- | --- |
+| M1 · Live edits | One Java getter rename updates Kotlin property syntax and Scala calls. All three buffers compile. Undo, Unicode positions, cancellation and stale versions have regressions. | Preserve these cases for every change. |
+| M2 · JVM libraries | JAR, multi-release JAR, JMOD, Java 8 runtime and `ct.sym` indexes. Generic inheritance, access, Kotlin metadata, Scala signatures, TASTy information and source navigation. Tested with competing classpaths and Spark. | Unusual compiler metadata and generated source layouts. |
+| M3 · Discovery | Local and Eclipse projects, Java modules, Gradle Groovy and Kotlin DSL, Maven reactors and sbt BSP. Trusted clean imports, generated roots, test isolation, cached fallback, source download and offline tests. | More custom toolchains, plugin-defined roots, nested and composite builds. |
+| M4 · Incremental indexing | Persistent validated outlines, models and archive caches. Open overlays survive rescans. Tests cover invalidation, damaged cache recovery, independent modules and dependent signature edits. | Stress pathological dependency graphs and very large generated sources. |
+| M5 · Java | Java 8–25 compiler comparisons cover generic inference, lambdas, captures, access, records, patterns, sealed types, overloads, release APIs and definitions. Production Java sources checked in Commons Lang, Spring and a Spark application. | Expand negative cases, recovery in incomplete programs and preview feature coverage. |
+| M6 · Kotlin and Scala | Kotlin 2.x and Scala 2.12/2.13 call resolution, nullability, properties, extensions, defaults, JVM annotations, objects, traits, case classes, implicits and variance. Live and compiled cases checked against all pinned compilers. | Known discrepancies remain in full library and Spark SQL sources. |
+| M7 · Daily editing | Completion, auto-import, navigation, references, symbols, signature help, hierarchy, diagnostics, Java formatting, semantic tokens, hints and actions. Spark edit sessions and completion during imports. | Expand candidate ranking, code recovery and uncommon client capabilities. |
+| M8 · Workspace edits | Rename, move and change signature across Java, Kotlin and Scala. Checks include overloaded and synthetic members, aliases, named arguments, overrides, conflicts, versions and file operation support. Recompile and run changed programs. | More control-flow, hierarchy and side-effect cases. Retain conservative refusals. |
+| M9 · Packaging | Local archives, checksums, installation, upgrade and rollback. Multi-root and offline tests. Both ARM64 environments pass the [performance checks](docs/BENCHMARKS.md). | Native Intel Mac validation, independent native Intel Linux verification and remaining compatibility findings before public distribution. |
+| M10 · Neovim | Shared root attachment, trust, progress, read-only dependency sources, refactoring previews, stale-edit checks and undo. Headless editor tests include the three-language rename and Spark navigation. | Broader editor configurations and filesystem behavior. |
+| M11 · Java intelligence | Versioned IDE comparisons, flow and resource checks, quick fixes, extraction, inlining, code generation, Lombok and Spring injection navigation. Compiled and executed transformation cases. | Extend the [workflow comparison](docs/COMPATIBILITY.md) for untested inspections and refactorings. |
+| M12 · Scala 3 | Version-specific syntax and resolution, metadata, givens, extensions, enums, opaque aliases, live and binary clients and cross-language renames. Scala 2 Spark checks retained. | Broader TASTy reconstruction, contextual resolution and advanced Scala 3 types. |
+
+## Release decisions
+
+Keep the native server independent of compiler or LSP workers. Build tools may use a JVM. Continue testing against independent compilers, actual editor behavior and real source trees. For every discrepancy, isolate a small input and record the expected binding, diagnostic or edit before changing the implementation.
+
+Verify cross-language edits both without saving and against compiled dependencies. Check online and offline behavior separately. Block release on a required workflow that needs stale output or silently produces a wrong edit. Publish only verified platform and workflow claims. Linux and macOS on Intel and ARM64 are targeted. Windows, Android, Ant and Bazel are outside the current scope.

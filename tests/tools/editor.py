@@ -1,0 +1,286 @@
+"""Replay IntelliJ's editor observations in an isolated IDE or over Rust LSP stdio."""
+import argparse
+import collections
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+import subprocess as sp
+import tempfile
+import zipfile
+
+from idea import BASE, BUILD, setup
+from lsp import Lsp, at, apply_edits, position
+
+EDITOR = BASE / "editor"
+EXPECTED = (EDITOR / "expected.tsv").read_text().splitlines()
+
+
+def run_ide(idea, work):
+    data = json.loads((idea / "product-info.json").read_text())
+    assert data["buildNumber"] == BUILD and data["productCode"] == "IC"
+    jdk = Path(os.environ["JAVA_HOME"]).resolve()
+    root = setup(work, jdk)
+    for name in ("Completion.java", "Repairs.java"):
+        shutil.copy(EDITOR / name, root / "src/sample")
+    output = work / "classes"
+    output.mkdir()
+    jars = ["lib", "lib/modules", "plugins/java/lib", "plugins/java/lib/modules"]
+    cp = os.pathsep.join(str(idea / lib / "*") for lib in jars)
+    sp.run([jdk / "bin/javac", "-proc:none", "-cp", cp, "-d", output, EDITOR / "EditorProbe.java"], check=True)
+    lib = work / "plugins" / "java-lsp-probe" / "lib"
+    lib.mkdir(parents=True)
+    with zipfile.ZipFile(lib / "probe.jar", "w") as archive:
+        archive.write(EDITOR / "plugin.xml", "META-INF/plugin.xml")
+        for path in output.rglob("*.class"):
+            archive.write(path, path.relative_to(output))
+    env = dict(os.environ, JAVA_TOOL_OPTIONS="-Djava.awt.headless=true", IDEA_PROPERTIES=str(work / "custom.properties"),
+               XDG_CONFIG_HOME=str(work / "cfg"), XDG_CACHE_HOME=str(work / "cache"), XDG_DATA_HOME=str(work / "data"))
+    launch = [idea / "bin/idea.sh"]
+    sp.run([*launch, "warmup", f"--project-dir={root}"], check=True, env=env, cwd=work, timeout=300)
+    records = work / "observed.tsv"
+    sp.run([*launch, "java-lsp-probe", root, records], check=True, env=env, cwd=work, timeout=180)
+    observations = sorted(records.read_text().splitlines())
+    plugins = (work / "log/idea.log").read_text().rsplit("Loaded bundled plugins: ", 1)[1].splitlines()[0]
+    plugins = plugins.replace("), ", ")\n").splitlines()
+    assert sorted(plugins) == sorted((EDITOR / "plugins.txt").read_text().splitlines()), "Bundled plugins changed"
+    assert observations == EXPECTED, {"missing": sorted(set(EXPECTED)-set(observations)),
+                                      "extra": sorted(set(observations)-set(EXPECTED))}
+    print(f"Confirmed {len(observations)} observations with {len(plugins)} bundled plugins")
+
+
+def accept(server, code, name, args=""):
+    uri = "file:///probe/Example.java"
+    end = code.index("/*caret*/")
+    start = end - len(re.search(r"\w+$", code[:end]).group())
+    code = code.replace("/*caret*/", "")
+    server.open(uri, code)
+    items = server.call("textDocument/completion", at(uri, code, end))["items"]
+    server.close(uri)
+    [row] = [item for item in items if item["label"] == name]
+    insert = row.get("insertText", name)
+    assert ("$1" in insert) == bool(args), (code, row)
+    insert = insert.replace("$1", args).replace("$0", "")
+    return apply_edits(code, [*row.get("additionalTextEdits", []),
+                              {"range": {"start": position(code, start), "end": position(code, end)},
+                               "newText": insert}])
+
+
+def insertion_probes(server):
+    samples = [
+        ("", "new StringBui", "StringBuilder", "", ".length()==0"),
+        ("", "new ArrayLi", "ArrayList", "", ".isEmpty()"),
+        ("", "new java.math.BigDec", "BigDecimal", "", '("1").signum()==1'),
+        ("", "String.cl", "class", "", '==String.class'),
+        ("", "java.util.Map.En", "Entry", "", ".class.isInterface()"),
+        ("long[] xs={2,3};", "xs.su", "sum", "", "==5"),
+        ('String[] xs={"a","b"};', "xs.toL", "toList", "", '.get(1).equals("b")'),
+        ("var xs=java.util.Set.of(2,3);", "xs.re", "reduce", "0,Integer::sum", "==5"),
+        ("java.util.Collection<Integer> xs=java.util.List.of(1,2);", "xs.fil", "filter", "x->x>1", ".count()==1"),
+        ('var o=java.util.Optional.of("X");', "o.toL", "toList", "", '.get(0).equals("X")'),
+        ("int Arrays=0;", "next().su", "sum", "", "==5 && calls==1"),
+        ("class Arrays {}", "next().su", "sum", "", "==5 && calls==1"),
+        ("", '"ABC".toLo', "toLowerCase(Locale.ROOT)", "", '.equals("abc")'),
+        ("class Locale {}", '"ABC".toLo', "toLowerCase(Locale.ROOT)", "", '.equals("abc")'),
+        ("int Locale=0;", '"ABC".toLo', "toLowerCase(Locale.ROOT)", "", '.equals("abc")'),
+    ]
+    with tempfile.TemporaryDirectory() as work:
+        paths = []
+        for i, (setup, expr, method, args, check) in enumerate(samples):
+            code = ("package probe; class Example { static int calls;"
+                    "static int[] next(){ calls++; return new int[]{2,3}; }"
+                    f"static void verify(){{ {setup} assert {expr}/*caret*/{check}; }} }}")
+            result = accept(server, code, method, args)
+            path = Path(work) / f"Example{i}.java"
+            path.write_text(result.replace("class Example ", f"class Example{i} "))
+            paths.append(path)
+        code = """package probe;
+class Lift {
+    static int calls;
+    static String run(boolean enabled) {
+        if(enabled){String branchValue = Integer.toString(++calls);}
+        return branchV/*caret*/;
+    }
+    static void verify() {
+        assert run(false)==null && calls==0;
+        assert run(true).equals("1") && calls==1;
+    }
+}
+"""
+        lifted = Path(work) / "Lift.java"
+        lifted.write_text(accept(server, code, "branchValue"))
+        paths.append(lifted)
+        java = Path(work) / "Verify.java"
+        calls = "Lift.verify();" + "".join(f"Example{i}.verify();" for i in range(len(samples)))
+        java.write_text("package probe; class Verify { public static void main(String[] args) {" + calls + "}}")
+        sp.run(["javac", "-proc:none", "--release", "21", "-d", work, java, *paths], check=True)
+        sp.run(["java", "-ea", "-cp", work, "probe.Verify"], check=True)
+        # One IDE name must be excluded for legal Java access.
+        java.write_text("class Verify {void f(String[] names) throws Throwable {names.finalize(); }}")
+        r = sp.run(["javac", "--release", "21", "-proc:none", "-XDrawDiagnostics", java], capture_output=True, text=True)
+        assert r.returncode == 1 and "compiler.err.report.access: finalize(), protected" in r.stderr, r
+    print(f"Compiled and ran {len(samples)+1} accepted completions, confirmed protected access for finalize")
+
+
+def equivalent(idea):
+    """Match the operation and diagnostic location, not the IDE's display text."""
+    for phrase, action in [
+        ("Find cause", "Find cause"), ("Assert ", "Assert that"), ("Surround ", "Surround with a non-null"),
+        ("requireNonNull", "Check for null"), ("!= null ?:", "Return a default"),
+        ("null-safe", "Compare strings"), ("with 'equals()", "Use equals()"),
+        ("Arrays.equals()", "Compare array elements"), ("isEmpty()", "Use isEmpty()"),
+        ("Ignore '.size()'", "Ignore size()"),
+    ]:
+        if phrase in idea:
+            return action
+    raise AssertionError("Untracked behavior " + idea)
+
+
+def variants():
+    path = BASE / "src/sample/Checks.java"
+    uri = path.as_uri()
+    source = path.read_text()
+    expected = [line.split("\t")[1:] for line in EXPECTED if line.startswith("fix\t")]
+    seen = []
+    alternatives = collections.defaultdict(list)
+    with Lsp(BASE / "src", {"release": 21}, {"window": {"showDocument": {"support": True}}}) as client:
+        client.ready()
+        client.open(uri, source)
+        warnings = client.diagnostics(uri)
+        for code, line, operation in expected:
+            warning = next(d for d in warnings if d["range"]["start"]["line"] + 1 == int(line) and d["code"] == code)
+            items = client.call("textDocument/codeAction", {"textDocument": {"uri": uri}, "range": warning["range"],
+                                                          "context": {"only": ["quickfix"], "diagnostics": [warning]}})
+            [choice] = [i for i in items if i["title"].startswith(equivalent(operation)) and warning in i["diagnostics"]]
+            if "command" in choice:
+                command = choice["command"]
+                if command["command"] == "javaLsp.showCause":
+                    location = warning["relatedInformation"][0]["location"]
+                    assert location["uri"] == uri
+                    start = location["range"]["start"]
+                    assert start["line"] + 1 == {"10": 9, "21": 20, "29": 24, "41": 40, "54": 53}[line]
+                    req = client.send("workspace/executeCommand", command, True)
+                    opened = client.read()
+                    while opened.get("method") != "window/showDocument":
+                        assert "id" not in opened, opened
+                        opened = client.read()
+                    assert opened["params"]["selection"] == location["range"]
+                    assert opened["params"]["uri"] == uri
+                    client.result(req)
+                else:
+                    client.call("workspace/executeCommand", command)
+                    assert not any(d["code"] == code for d in client.diagnostics(uri))
+                    command["arguments"].append(False)
+                    client.call("workspace/executeCommand", command)
+                    assert any(d["code"] == code for d in client.diagnostics(uri))
+            elif not choice.get("isPreferred"):
+                alternatives[equivalent(operation)].extend(choice["edit"]["changes"][uri])
+            seen.append(choice["title"])
+    assert len(seen) == len(expected) and len(alternatives) == 4, seen
+    with tempfile.TemporaryDirectory() as work:
+        paths = []
+        checks = ["package sample; class Verify { public static void main(String[] args) {"]
+        for i, (action, edits) in enumerate(alternatives.items()):
+            name, instance = "Checks" + str(i), "c" + str(i)
+            result = apply_edits(source, edits).replace("class Checks {", "class " + name + " { int calls;")
+            result = result.replace('return empty ?', 'calls++; return empty ?')
+            java = Path(work) / (name + ".java")
+            java.write_text(result)
+            paths.append(java)
+            checks.append(f"{name} {instance} = new {name}();")
+            if action == "Use equals()":
+                checks.append(f'assert {instance}.equal(new String("go"), new String("go"));')
+                continue
+            c = instance
+            checks.append(f'assert {c}.nullable("abc")==3 && {c}.caller("abc")==3 && {c}.chained(false)==9 && {c}.calls==1;')
+            for call in ("nullable(null)", "caller(null)", "chained(true)"):
+                if action == "Assert that":
+                    checks.append(f'try {{{c}.{call}; throw new IllegalStateException();}} catch(AssertionError expected) {{}}')
+                else:
+                    checks.append(f"assert {c}.{call}==0;")
+            checks.append(f"assert {c}.calls==2;")
+        main = Path(work) / "Verify.java"
+        main.write_text("\n".join(checks) + "\n}}")
+        sp.run(["javac", "-proc:none", "-d", work, main, *paths, *(BASE / "src/org").rglob("*.java")], check=True)
+        sp.run(["java", "-ea", "-cp", work, "sample.Verify"], check=True)
+    print(f"Matched {len(seen)} quick-fix observations and verified guard behavior and navigation")
+
+
+def type_candidates():
+    """Check every fully qualified IDE candidate under javac's Java 21 release rules."""
+    candidates = collections.defaultdict(set)
+    for line in EXPECTED:
+        if line.startswith("type\t"):
+            _, key, name = line.split("\t")
+            candidates[key].add(name)
+    names = sorted({n for group in candidates.values() for n in group if not n.startswith("sample.")})
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "Probe.java"
+        path.write_text("class Probe {\n" + "".join(f"  {name} field{i};\n" for i, name in enumerate(names)) + "}\n")
+        r = sp.run(["javac", "--release", "21", "-proc:none", "-XDrawDiagnostics", path], capture_output=True, text=True)
+        invalid = set()
+        for line, error in re.findall(r"Probe.java:(\d+):\d+: compiler.err.([\w.]+)", r.stderr):
+            assert error in ("package.not.visible", "doesnt.exist", "is.preview", "report.access", "cant.resolve.location"), error
+            invalid.add(names[int(line)-2])
+        assert r.returncode == bool(invalid) and "java.lang.StringTemplate" in invalid, r
+    return candidates, invalid
+
+
+def compare():
+    types, illegal = type_candidates()
+    counts = collections.Counter()
+    code = (EDITOR / "Completion.java").read_text()
+    marks = {m[2]: (m[1], m.end(1)) for m in re.finditer(r"(\w+)/\*\?(\w+)\*/", code)}
+    assert sorted(marks) == sorted(row.split("\t")[1] for row in EXPECTED if row.startswith("completion\t"))
+    uri = "file:///sample/Completion.java"
+    with Lsp(options={"release": 21, "trusted": False},
+             caps={"textDocument": {"completion": {"completionItem": {"snippetSupport": True}}}}) as server:
+        server.ready()
+        server.open(uri, code)
+        for row in EXPECTED:
+            kind, key, result, *_ = row.split("\t")
+            if kind == "completion":
+                prefix, end = marks[key]
+                items = server.call("textDocument/completion", at(uri, code, end))["items"]
+                actual = sorted({item["label"] for item in items if item["label"].startswith(prefix)})
+                want = result.split(",") if result else []
+                if key in types:
+                    details = {i["detail"] for i in items if i["kind"] in (7, 8, 13) and i["label"].startswith(prefix)}
+                    available = types[key] - illegal
+                    assert details == available, (key, details ^ available)
+                    counts["visible types"] += len(details)
+                    counts["excluded types"] += len(types[key] & illegal)
+                if key == "arrayFind":
+                    want.remove("finalize")
+                elif key == "patternType":
+                    want = sorted({name.split(".")[-1] for name in available})
+                assert actual == want, (key, actual, want)
+                if key in ("patternType", "arrayFind"):
+                    counts["javac-filtered completion"] += 1
+                    continue
+            elif kind == "conflict":
+                p = dict(at(uri, code, "renameTarget"), newName=key)
+                message = server.result(server.send("textDocument/rename", p, True), errors=True)
+                assert ("error" in message) == (result == "true"), (key, message)
+            else:
+                continue
+            counts[kind] += 1
+        insertion_probes(server)
+    print("IntelliJ comparison", dict(counts))
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--idea", type=Path)
+    cli.add_argument("--work", type=Path)
+    args = cli.parse_args()
+    if args.idea:
+        with tempfile.TemporaryDirectory() as tmp:
+            if args.work:
+                args.work.mkdir()
+            run_ide(args.idea.resolve(), (args.work or Path(tmp)).resolve())
+    else:
+        compare()
+        variants()
+

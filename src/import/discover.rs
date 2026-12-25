@@ -1,0 +1,224 @@
+use super::*;
+use crate::{cache, project::Project};
+use std::{
+    collections::{BTreeSet, HashSet},
+    time::Instant,
+};
+
+pub fn input(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    matches!(
+        name,
+        "pom.xml"
+            | "settings.xml"
+            | "gradlew"
+            | "mvnw"
+            | "maven.config"
+            | "jvm.config"
+            | "extensions.xml"
+            | ".classpath"
+            | ".project"
+            | ".java-version"
+            | ".sdkmanrc"
+            | "gradle.properties"
+            | "build.properties"
+            | "gradle-wrapper.properties"
+            | "maven-wrapper.properties"
+            | "sbt.json"
+            | "plugins.sbt"
+            | "build.sbt"
+            | "release"
+    ) || name.ends_with(".gradle")
+        || name.ends_with(".gradle.kts")
+        || name.ends_with(".lockfile")
+        || name.ends_with(".versions.toml")
+        || name.ends_with(".sbt")
+        || name.ends_with(".scala") && path.parent().is_some_and(|p| p.ends_with("project"))
+}
+
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub root: PathBuf,
+    pub kind: Build,
+    inputs: Vec<PathBuf>,
+}
+
+// A checkout can hold multiple builds. A module served by an aggregator must
+// have one authoritative importer, even when it also contains its own POM.
+pub fn plans(project: &Project) -> Vec<Plan> {
+    let dirs = project
+        .builds
+        .iter()
+        .filter_map(|p| p.parent())
+        .collect::<BTreeSet<_>>();
+    let mut maven_modules = HashSet::new();
+    for dir in &dirs {
+        let Ok(xml) = fs::read_to_string(dir.join("pom.xml")) else {
+            continue;
+        };
+        let Ok(p) = roxmltree::Document::parse(&xml) else {
+            continue;
+        };
+        for name in p
+            .descendants()
+            .filter(|n| n.has_tag_name("module") || n.has_tag_name("subproject"))
+            .filter(|n| {
+                n.parent()
+                    .is_some_and(|p| p.has_tag_name("modules") || p.has_tag_name("subprojects"))
+            })
+            .filter_map(|n| n.text())
+        {
+            if let Ok(path) = dir.join(name.trim()).canonicalize() {
+                maven_modules.insert(path);
+            }
+        }
+    }
+    let mut builds = Vec::<Plan>::new();
+    for dir in dirs {
+        let Some(kind) = detect(dir) else { continue };
+        let covered = match kind {
+            Build::Maven => dir.canonicalize().is_ok_and(|d| maven_modules.contains(&d)),
+            Build::Gradle => {
+                !dir.join("settings.gradle").exists()
+                    && !dir.join("settings.gradle.kts").exists()
+                    && builds
+                        .iter()
+                        .any(|b| b.kind == kind && dir.starts_with(&b.root))
+            }
+            Build::Sbt => builds.iter().any(|b| {
+                b.kind == kind
+                    && dir.starts_with(&b.root)
+                    && !dir.join("project/build.properties").exists()
+            }),
+        };
+        if !covered {
+            builds.push(Plan {
+                root: dir.into(),
+                kind,
+                inputs: vec![],
+            })
+        }
+    }
+    for file in &project.inputs {
+        if let Some(b) = builds.iter_mut().rev().find(|p| file.starts_with(&p.root)) {
+            b.inputs.push(file.clone())
+        }
+    }
+    builds
+}
+
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    fingerprint: [u8; 32],
+    model: Model,
+    archives: Vec<(PathBuf, u64)>,
+}
+
+impl Plan {
+    fn fingerprint(&self) -> [u8; 32] {
+        let mut hash = blake3::Hasher::new();
+        hash.update(&cache::hash(std::env::var_os("JAVA_HOME")).to_le_bytes());
+        for path in &self.inputs {
+            hash.update(path.as_os_str().as_encoded_bytes());
+            if let Ok(meta) = path.metadata()
+                && meta.len() <= 8 * 1024 * 1024
+                && meta.is_file()
+                && let Ok(bytes) = fs::read(path)
+            {
+                hash.update(blake3::hash(&bytes).as_bytes());
+            } else {
+                hash.update(&cache::stamp(path).unwrap_or_default().to_le_bytes());
+            }
+        }
+        *hash.finalize().as_bytes()
+    }
+
+    fn location(&self) -> Option<(PathBuf, u64)> {
+        let key = cache::hash((&self.root, self.kind));
+        Some((
+            cache::subdir("models-v2")?.join(format!("{key:016x}.idx")),
+            key,
+        ))
+    }
+
+    pub fn cached(&self) -> Option<(Vec<Target>, bool)> {
+        let (path, key) = self.location()?;
+        let stored: Stored = cache::read(&path, key)?;
+        let stale = stored.fingerprint != self.fingerprint()
+            || stored
+                .archives
+                .iter()
+                .any(|(path, stamp)| cache::stamp(path) != Some(*stamp));
+        let mut sets = targets(&self.root, self.kind, stored.model).ok()?;
+        if stale {
+            for t in &mut sets {
+                t.incomplete = true
+            }
+        }
+        Some((sets, stale))
+    }
+
+    pub fn import(&self, offline: bool) -> Result<(Vec<Target>, Instant)> {
+        let fingerprint = self.fingerprint();
+        let model = resolve(&self.root, self.kind, offline)?;
+        let received = Instant::now();
+        if fingerprint != self.fingerprint() {
+            return Err("Build inputs changed during import".into());
+        }
+        let result = targets(&self.root, self.kind, model.clone())?;
+        if let Some((path, key)) = self.location() {
+            let archives = model
+                .iter()
+                .flat_map(|t| t.classpath.iter())
+                .filter(|path| path.is_file())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .filter_map(|p| Some((p.clone(), cache::stamp(p)?)))
+                .collect();
+            cache::write(
+                &path,
+                key,
+                &Stored {
+                    fingerprint,
+                    model,
+                    archives,
+                },
+            );
+        }
+        Ok((result, received))
+    }
+}
+
+#[test]
+fn nested_builds_do_not_duplicate_modules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    for d in ["one", "other", "child", "other/sub", "sbt"] {
+        fs::create_dir(dir.join(d)).unwrap()
+    }
+    for (name, xml) in [
+        (
+            "pom.xml",
+            "<project><modules><module>one</module></modules></project>",
+        ),
+        ("one/pom.xml", "<project/>"),
+        ("child/pom.xml", "<project/>"),
+        ("other/settings.gradle.kts", ""),
+        ("other/sub/build.gradle", ""),
+        ("sbt/build.sbt", ""),
+        ("build.sbt", ""),
+    ] {
+        fs::write(dir.join(name), xml).unwrap()
+    }
+    let builds = plans(&Project::discover(dir));
+    assert_eq!(builds.len(), 4);
+    assert_eq!(builds[0].kind, Build::Maven);
+    assert!(builds.iter().any(|b| b.root.ends_with("child")));
+    assert!(
+        !builds
+            .iter()
+            .any(|b| b.root.ends_with("one") || b.root.ends_with("sub"))
+    );
+}

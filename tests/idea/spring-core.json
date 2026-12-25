@@ -1,0 +1,137 @@
+{
+  "sha256": "72a1351014594f6376b3c15bc4aac811ec62615d4f0bed6a945a9d8635996614",
+  "findings": {
+    "org/springframework/aot/nativex/BasicJsonWriter.java": [
+      [235, 3, 6, "AutoCloseableResource", "WARNING"]
+    ],
+    "org/springframework/aot/nativex/feature/ThrowawayClassLoader.java": [
+      [64, 48, 19, "AutoCloseableResource", "WARNING"],
+      [66, 10, 4, "DataFlowIssue", "WARNING"],
+      [82, 9, 37, "DataFlowIssue", "WARNING"]
+    ],
+    "org/springframework/aot/nativex/substitution/Target_ClassFinder.java": [
+      [36, 9, 4, "DataFlowIssue", "WARNING"]
+    ],
+    "org/springframework/aot/nativex/substitution/Target_Introspector.java": [
+      [53, 9, 4, "DataFlowIssue", "WARNING"]
+    ],
+    "org/springframework/asm/Attribute.java": [
+      [310, 46, 4, "ConstantValue", "WEAK WARNING"],
+      [398, 31, 4, "ConstantValue", "WEAK WARNING"]
+    ],
+    "org/springframework/asm/ClassReader.java": [
+      [1534, 15, 8, "DataFlowIssue", "WEAK WARNING"],
+      [3331, 17, 29, "ConstantValue", "WARNING"]
+    ],
+    "org/springframework/asm/MethodWriter.java": [
+      [1729, 4, 21, "DataFlowIssue", "WARNING"]
+    ],
+    "org/springframework/asm/TypePath.java": [
+      [120, 28, 22, "SizeReplaceableByIsEmpty", "WARNING"]
+    ],
+    "org/springframework/cglib/beans/BeanMap.java": [
+      [312, 12, 8, "NullableProblems", "WARNING"],
+      [321, 19, 6, "NullableProblems", "WARNING"]
+    ],
+    "org/springframework/cglib/beans/FixedKeySet.java": [
+      [36, 17, 8, "NullableProblems", "WARNING"]
+    ],
+    "org/springframework/cglib/core/ClassEmitter.java": [
+      [135, 23, 12, "DataFlowIssue", "WARNING"]
+    ],
+    "org/springframework/cglib/core/ClassesKey.java": [
+      [41, 32, 14, "ConstantValue", "WARNING"]
+    ],
+    "org/springframework/cglib/core/EmitUtils.java": [
+      [276, 24, 10, "ConstantValue", "WARNING"],
+      [925, 12, 9, "DataFlowIssue", "WARNING"],
+      [932, 12, 9, "ConstantValue", "WARNING"]
+    ],
+    "org/springframework/cglib/core/ReflectUtils.java": [
+      [285, 26, 4, "ConstantValue", "WEAK WARNING"]
+    ],
+    "org/springframework/cglib/proxy/CallbackHelper.java": [
+      [66, 12, 21, "SizeReplaceableByIsEmpty", "WARNING"],
+      [78, 12, 21, "SizeReplaceableByIsEmpty", "WARNING"]
+    ],
+    "org/springframework/cglib/proxy/Enhancer.java": [
+      [754, 6, 24, "SizeReplaceableByIsEmpty", "WARNING"],
+      [1227, 39, 12, "DataFlowIssue", "WARNING"]
+    ],
+    "org/springframework/cglib/proxy/Mixin.java": [
+      [175, 26, 51, "DataFlowIssue", "WARNING"]
+    ],
+    "org/springframework/core/ReactiveAdapterRegistry.java": [
+      [386, 8, 89, "DataFlowIssue", "WARNING"]
+    ],
+    "org/springframework/core/ResolvableType.java": [
+      [347, 39, 13, "ConstantValue", "WEAK WARNING"]
+    ],
+    "org/springframework/core/SerializableTypeWrapper.java": [
+      [111, 40, 49, "ConstantValue", "WARNING"]
+    ],
+    "org/springframework/core/annotation/AnnotatedMethod.java": [
+      [270, 2, 8, "NullableProblems", "WARNING"]
+    ],
+    "org/springframework/core/codec/Netty5BufferDecoder.java": [
+      [63, 42, 18, "AutoCloseableResource", "WARNING"]
+    ],
+    "org/springframework/core/io/buffer/DefaultDataBuffer.java": [
+      [479, 15, 3, "DataFlowIssue", "WARNING"]
+    ],
+    "org/springframework/core/io/buffer/Netty5DataBufferFactory.java": [
+      [132, 34, 18, "AutoCloseableResource", "WARNING"]
+    ],
+    "org/springframework/core/io/support/LocalizedResourceHelper.java": [
+      [102, 7, 20, "SizeReplaceableByIsEmpty", "WARNING"],
+      [109, 51, 20, "SizeReplaceableByIsEmpty", "WARNING"],
+      [115, 51, 17, "SizeReplaceableByIsEmpty", "WARNING"]
+    ],
+    "org/springframework/core/io/support/PathMatchingResourcePatternResolver.java": [
+      [965, 17, 13, "AutoCloseableResource", "WARNING"]
+    ],
+    "org/springframework/core/io/support/PropertySourceProcessor.java": [
+      [84, 16, 20, "SizeReplaceableByIsEmpty", "WARNING"]
+    ],
+    "org/springframework/util/AntPathMatcher.java": [
+      [352, 29, 20, "SizeReplaceableByIsEmpty", "WARNING"]
+    ],
+    "org/springframework/util/CommonsLogWriter.java": [
+      [47, 20, 24, "SizeReplaceableByIsEmpty", "WARNING"]
+    ],
+    "org/springframework/util/ConcurrentLruCache.java": [
+      [226, 1, 9, "NullableProblems", "WARNING"]
+    ],
+    "org/springframework/util/FileSystemUtils.java": [
+      [95, 67, 3, "NullableProblems", "WARNING"]
+    ],
+    "org/springframework/util/MimeType.java": [
+      [302, 27, 35, "ConstantValue", "WARNING"]
+    ],
+    "org/springframework/util/MimeTypeUtils.java": [
+      [258, 7, 22, "SizeReplaceableByIsEmpty", "WARNING"]
+    ]
+  },
+  "missing": {
+    "org/springframework/aot/nativex/BasicJsonWriter.java": [
+      [235, 3, 6, "AutoCloseableResource", "WARNING"]
+    ],
+    "org/springframework/asm/ClassReader.java": [
+      [1534, 15, 8, "DataFlowIssue", "WEAK WARNING"]
+    ],
+    "org/springframework/core/codec/Netty5BufferDecoder.java": [
+      [63, 42, 18, "AutoCloseableResource", "WARNING"]
+    ],
+    "org/springframework/core/io/buffer/Netty5DataBufferFactory.java": [
+      [132, 34, 18, "AutoCloseableResource", "WARNING"]
+    ]
+  },
+  "extra": {
+    "org/springframework/aot/nativex/feature/ThrowawayClassLoader.java": [
+      [57, 11, 27, "DataFlowIssue", "WARNING"]
+    ],
+    "org/springframework/core/convert/support/StringToCollectionConverter.java": [
+      [57, 50, 37, "DataFlowIssue", "WARNING"]
+    ]
+  }
+}

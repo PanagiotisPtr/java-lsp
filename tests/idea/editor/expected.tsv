@@ -1,0 +1,241 @@
+completion	access	getClass,getDescription,getTitle
+completion	annotation	getAnnotatedInterfaces,getAnnotatedSuperclass,getAnnotation,getAnnotations,getAnnotationsByType
+completion	arrayClone	clone
+completion	arrayElement	toLowerCase,toLowerCase(Locale.ROOT)
+completion	arrayFind	filter,finalize,findAny,findFirst
+completion	arrayFor	
+completion	arrayLength	length
+completion	arrayList	ArrayList
+completion	arrayListCtor	ArrayList
+completion	arrayMap	map,mapMulti,mapMultiToDouble,mapMultiToInt,mapMultiToLong,mapToDouble,mapToInt,mapToLong,max
+completion	arrayObject	toArray,toString
+completion	arraySort	sorted
+completion	arrayStream	
+completion	arraySum	sum,summaryStatistics
+completion	asList	asList
+completion	bigType	BigDecimal
+completion	block	startsWith,strip,stripIndent,stripLeading,stripTrailing
+completion	boolTo	toString
+completion	bound	charAt,chars
+completion	boundRef	toCharArray,toLowerCase,toString,toUpperCase
+completion	boxed	byteValue
+completion	builder	insert
+completion	builderCtor	StringBuilder
+completion	cast	stream
+completion	chars	subSequence
+completion	classLiteral	getDeclaredAnnotation,getDeclaredAnnotations,getDeclaredAnnotationsByType,getDeclaredClasses,getDeclaredConstructor,getDeclaredConstructors,getDeclaredField,getDeclaredFields,getDeclaredMethod,getDeclaredMethods,getDeclaringClass
+completion	collectionFilter	filter
+completion	collectionRef	contains,containsAll,copyOf
+completion	com	compare,compareUnsigned,compress
+completion	comparator	comparing,comparingDouble,comparingInt,comparingLong
+completion	concat	toUpperCase,toUpperCase(Locale.ROOT)
+completion	conditional	repeat,replace,replaceAll,replaceFirst
+completion	constant	bitCount,bitLength
+completion	declared	optionFinal,optionLeft,optionRight
+completion	default	measure,measurement
+completion	deprecation	Deprecated
+completion	doubleCount	collect,count
+completion	earlyReturn	startsWith
+completion	emp	emptyEnumeration,emptyIterator,emptyList,emptyListIterator,emptyMap,emptyNavigableMap,emptyNavigableSet,emptySet,emptySortedMap,emptySortedSet
+completion	entry	getClass,getKey,getValue
+completion	enumConstants	READING,READY,RESTING
+completion	enumMember	ordinal
+completion	enumMethods	valueOf,values
+completion	explicit	andThen
+completion	factory	codePointAt,codePointBefore,codePointCount,codePoints,compareTo,compareToIgnoreCase,concat,contains,contentEquals
+completion	false	false
+completion	flatMap	length
+completion	future	thenAccept,thenAcceptAsync,thenAcceptBoth,thenAcceptBothAsync,thenApply,thenApplyAsync,thenCombine,thenCombineAsync,thenCompose,thenComposeAsync,thenRun,thenRunAsync
+completion	get	getClass,getDescription,getId,getTitle
+completion	gre	green,grey
+completion	ind	indexOf
+completion	inherited	provideLabel,provideName
+completion	initializer	optionLeft,optionRight
+completion	innerStatic	comparingByKey,comparingByValue
+completion	inputBound	InputStream,InputStreamReader
+completion	instance	mine
+completion	instanceof	instanceof
+completion	intValue	intValue
+completion	integerCompare	compareTo
+completion	interfaceType	ToIntFunction
+completion	intersect	codePoints,compareTo
+completion	intsTo	toArray,toString
+completion	iterator	next
+completion	java21	split,splitWithDelimiters
+completion	lambda	toUpperCase,toUpperCase(Locale.ROOT)
+completion	lambdaLocal	renamedValue
+completion	len	length
+completion	listCollect	collect,contains,containsAll,count
+completion	listMap	map,mapMulti,mapMultiToDouble,mapMultiToInt,mapMultiToLong,mapToDouble,mapToInt,mapToLong,max
+completion	listTo	toArray,toList,toString
+completion	literal	codePointAt,codePointBefore,codePointCount,codePoints,compareTo,compareToIgnoreCase,concat,contains,contentEquals
+completion	localCtor	NodeOfScope
+completion	localDate	now
+completion	locals	uniqueHidden,uniqueLocal,uniqueMember,uniqueParam,uniqueStatic,uniqueString,uniqueText,uniqueVariable
+completion	loopLocal	insideName
+completion	loopOutside	
+completion	lowerBound	toString
+completion	ma	map,mapMulti,mapMultiToDouble,mapMultiToInt,mapMultiToLong,mapToDouble,mapToInt,mapToLong,max
+completion	mapKey	subSequence,substring
+completion	mapMap	
+completion	math	abs,absExact
+completion	nestedDecl	Entry
+completion	nestedType	Entry
+completion	nestedValue	getClass,getKey,getValue
+completion	null	nul,null
+completion	ofN	ofNullable
+completion	optional	or,orElse,orElseGet,orElseThrow
+completion	optionalTo	toArray,toList,toString
+completion	optionalType	startsWith
+completion	outer	uniqueExtra,uniqueLocal,uniqueMember,uniqueStatic,uniqueString,uniqueText
+completion	outerStatic	uniqueStatic,uniqueString
+completion	overload	lastIndexOf
+completion	override	Override
+completion	package	concurrent
+completion	par	parseInt,parseUnsignedInt
+completion	parameters	payloadOne,payloadOther
+completion	parse	parseInt,parseUnsignedInt
+completion	pattern	speed,spelling
+completion	patternLocal	verifiedName
+completion	patternOutside	
+completion	patternType	String,StringArgument,StringArrayWrapper,StringBuffer,StringBufferInputStream,StringBufferPool,StringBuilder,StringCharacterIterator,StringComparable,StringConcat,StringConcatException,StringConcatFactory,StringContent,StringCounter,StringDV,StringDatatypeValidator,StringDedupThread,StringEditor,StringElementHandler,StringEntry,StringEntryImpl,StringHeadTail,StringIndexOutOfBoundsException,StringIterator,StringJoiner,StringList,StringListImpl,StringMonitor,StringMonitorMBean,StringOverflow,StringParser,StringPool,StringPrep,StringPrepDataReader,StringPublisher,StringReader,StringRefAddr,StringReference,StringReferenceImpl,StringSelection,StringSharingDecompressor,StringSharingDecompressorFactory,StringSharingPlugin,StringStack,StringTable,StringTemplate,StringTemplateTree,StringToIntTable,StringToStringTable,StringToStringTableVector,StringTokenIterator,StringTokenizer,StringType,StringUIClientPropertyKey,StringUtils,StringValueExp,StringValueHandler,StringVector,StringWriter,Strings,StringsCompleter,StringsProvider
+completion	predicate	isBlank,isEmpty
+completion	private	provideLabel,provideName
+completion	record	speed,spelling
+completion	recordPattern	repeat,replace,replaceAll,replaceFirst
+completion	recordType	strip,stripIndent,stripLeading,stripTrailing
+completion	reduce	sum
+completion	reflect	floatValue
+completion	return	return
+completion	scopeClass	class
+completion	set	reduce,remove,removeAll,removeIf,retainAll
+completion	setAny	anyMatch
+completion	sourceNestedExpr	Status
+completion	sourceNestedType	Word
+completion	static	mimics
+completion	staticMethod	joining
+completion	statics	uniqueStatic,uniqueString
+completion	stream	filter,findAny,findFirst
+completion	stringClass	class
+completion	sub	subSequence,substring
+completion	switchCase	speed,spelling
+completion	throw	throw
+completion	toLo	toLowerCase,toLowerCase(Locale.ROOT)
+completion	toUp	toUpperCase,toUpperCase(Locale.ROOT)
+completion	tri	trim
+completion	true	true
+completion	typeParameter	TargetType
+completion	unbound	subSequence,substring
+completion	unbounded	hashCode
+completion	var	toUpperCase,toUpperCase(Locale.ROOT)
+completion	warnings	SuppressWarnings
+completion	wildcard	intValue
+completion	wordsTo	toArray,toList,toString
+conflict	available	false
+conflict	overloaded	false
+conflict	reserved	true
+fix	ArrayEquals	107	Replace with 'Arrays.equals()'
+fix	DataFlowIssue	10	Assert 'name != null'
+fix	DataFlowIssue	10	Find cause
+fix	DataFlowIssue	10	Replace with 'Objects.requireNonNull(name)'
+fix	DataFlowIssue	10	Replace with 'name != null ?:'
+fix	DataFlowIssue	10	Surround with 'if (name != null)'
+fix	DataFlowIssue	21	Find cause
+fix	DataFlowIssue	29	Assert 'alias(empty) != null'
+fix	DataFlowIssue	29	Find cause
+fix	DataFlowIssue	29	Replace with 'Objects.requireNonNull(alias(empty))'
+fix	DataFlowIssue	29	Replace with 'alias(empty) != null ?:'
+fix	DataFlowIssue	29	Surround with 'if (alias(empty) != null)'
+fix	DataFlowIssue	41	Assert 'value != null'
+fix	DataFlowIssue	41	Find cause
+fix	DataFlowIssue	41	Replace with 'Objects.requireNonNull(value)'
+fix	DataFlowIssue	41	Replace with 'value != null ?:'
+fix	DataFlowIssue	41	Surround with 'if (value != null)'
+fix	DataFlowIssue	54	Find cause
+fix	SizeReplaceableByIsEmpty	94	Ignore '.size()' calls on type 'java.util.List'
+fix	SizeReplaceableByIsEmpty	94	Replace with 'isEmpty()'
+fix	StringEquality	90	Replace '==' with 'equals()'
+fix	StringEquality	90	Replace '==' with null-safe 'equals()'
+type	arrayList	java.util.ArrayList
+type	arrayListCtor	java.util.ArrayList
+type	bigType	java.math.BigDecimal
+type	builderCtor	java.lang.StringBuilder
+type	deprecation	java.lang.Deprecated
+type	inputBound	java.io.InputStream
+type	inputBound	java.io.InputStreamReader
+type	interfaceType	java.util.function.ToIntFunction
+type	localCtor	sample.Scope.NodeOfScope
+type	nestedDecl	java.util.Map.Entry
+type	nestedType	java.util.Map.Entry
+type	override	java.lang.Override
+type	patternType	com.sun.beans.decoder.StringElementHandler
+type	patternType	com.sun.beans.editors.StringEditor
+type	patternType	com.sun.jdi.StringReference
+type	patternType	com.sun.jdi.connect.Connector.StringArgument
+type	patternType	com.sun.jndi.toolkit.ctx.StringHeadTail
+type	patternType	com.sun.org.apache.xalan.internal.xsltc.compiler.util.StringStack
+type	patternType	com.sun.org.apache.xalan.internal.xsltc.compiler.util.StringType
+type	patternType	com.sun.org.apache.xalan.internal.xsltc.runtime.StringValueHandler
+type	patternType	com.sun.org.apache.xerces.internal.impl.dv.dtd.StringDatatypeValidator
+type	patternType	com.sun.org.apache.xerces.internal.impl.dv.xs.StringDV
+type	patternType	com.sun.org.apache.xerces.internal.impl.xs.util.StringListImpl
+type	patternType	com.sun.org.apache.xerces.internal.xs.StringList
+type	patternType	com.sun.org.apache.xml.internal.serializer.utils.StringToIntTable
+type	patternType	com.sun.org.apache.xml.internal.utils.StringBufferPool
+type	patternType	com.sun.org.apache.xml.internal.utils.StringComparable
+type	patternType	com.sun.org.apache.xml.internal.utils.StringToIntTable
+type	patternType	com.sun.org.apache.xml.internal.utils.StringToStringTable
+type	patternType	com.sun.org.apache.xml.internal.utils.StringToStringTableVector
+type	patternType	com.sun.org.apache.xml.internal.utils.StringVector
+type	patternType	com.sun.org.apache.xml.internal.utils.res.StringArrayWrapper
+type	patternType	com.sun.org.apache.xpath.internal.operations.String
+type	patternType	com.sun.source.tree.StringTemplateTree
+type	patternType	com.sun.tools.javac.jvm.ClassWriter.StringOverflow
+type	patternType	com.sun.tools.javac.jvm.StringConcat
+type	patternType	com.sun.tools.javac.util.StringUtils
+type	patternType	com.sun.tools.jdi.StringReferenceImpl
+type	patternType	java.awt.datatransfer.StringSelection
+type	patternType	java.io.StringBufferInputStream
+type	patternType	java.io.StringReader
+type	patternType	java.io.StringWriter
+type	patternType	java.lang.String
+type	patternType	java.lang.StringBuffer
+type	patternType	java.lang.StringBuilder
+type	patternType	java.lang.StringIndexOutOfBoundsException
+type	patternType	java.lang.StringTemplate
+type	patternType	java.lang.invoke.StringConcatException
+type	patternType	java.lang.invoke.StringConcatFactory
+type	patternType	java.text.StringCharacterIterator
+type	patternType	java.util.StringJoiner
+type	patternType	java.util.StringTokenizer
+type	patternType	javax.management.StringValueExp
+type	patternType	javax.management.monitor.StringMonitor
+type	patternType	javax.management.monitor.StringMonitorMBean
+type	patternType	javax.naming.StringRefAddr
+type	patternType	javax.swing.text.StringContent
+type	patternType	jdk.internal.classfile.constantpool.StringEntry
+type	patternType	jdk.internal.classfile.impl.AbstractPoolEntry.StringEntryImpl
+type	patternType	jdk.internal.icu.impl.StringPrepDataReader
+type	patternType	jdk.internal.icu.text.StringPrep
+type	patternType	jdk.internal.icu.util.CodePointMap.StringIterator
+type	patternType	jdk.internal.jimage.decompressor.ResourceDecompressor.StringsProvider
+type	patternType	jdk.internal.jimage.decompressor.StringSharingDecompressor
+type	patternType	jdk.internal.jimage.decompressor.StringSharingDecompressorFactory
+type	patternType	jdk.internal.joptsimple.internal.Strings
+type	patternType	jdk.internal.net.http.RequestPublishers.StringPublisher
+type	patternType	jdk.internal.org.jline.reader.impl.completer.StringsCompleter
+type	patternType	jdk.jfr.internal.StringPool
+type	patternType	jdk.jfr.internal.consumer.StringParser
+type	patternType	jdk.tools.jlink.internal.StringTable
+type	patternType	jdk.tools.jlink.internal.plugins.StringSharingPlugin
+type	patternType	sun.jvm.hotspot.runtime.StringDedupThread
+type	patternType	sun.jvmstat.monitor.StringMonitor
+type	patternType	sun.management.counter.StringCounter
+type	patternType	sun.swing.StringUIClientPropertyKey
+type	patternType	sun.util.locale.StringTokenIterator
+type	sourceNestedExpr	sample.Scenarios.Status
+type	sourceNestedType	sample.Scenarios.Word
+type	typeParameter	com.sun.tools.classfile.TypeAnnotation.TargetType
+type	typeParameter	com.sun.tools.javac.code.TargetType
+type	typeParameter	jdk.internal.classfile.TypeAnnotation.TargetType
+type	warnings	java.lang.SuppressWarnings

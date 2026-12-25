@@ -1,0 +1,947 @@
+//! Protocol ownership stays on one thread. Input events publish immutable
+//! revisions, and superseded work never publishes a reply or diagnostic.
+use crate::{
+    METHODS, Result,
+    analysis::World,
+    file_path,
+    syntax::File,
+    text::{Lang, Text},
+    workspace::{self, Root, Snapshot},
+};
+use crossbeam_channel::{Receiver, Sender, bounded, select, unbounded};
+use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+type Flag = Arc<AtomicBool>;
+fn navigation(method: &str) -> bool {
+    matches!(
+        method,
+        "textDocument/definition" | "textDocument/typeDefinition"
+    )
+}
+enum Event {
+    Downloaded(PathBuf, bool),
+    Local(u64, Snapshot, bool),
+    Imported(u64, Snapshot, usize),
+    Reply(u64, Flag, Response),
+    Diagnostics(u64, Vec<Notification>),
+}
+enum Job {
+    Query(Request),
+    Check(Vec<String>),
+}
+struct Work {
+    rev: u64,
+    world: Arc<World>,
+    cancel: Flag,
+    job: Job,
+}
+
+fn worker(events: Sender<Event>) -> Sender<Work> {
+    let (tx, rx) = bounded::<Work>(64);
+    thread::spawn(move || {
+        for Work {
+            rev,
+            world,
+            cancel,
+            job,
+        } in rx
+        {
+            if cancel.load(Ordering::Acquire) {
+                continue;
+            }
+            let event = match job {
+                Job::Query(r) => {
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        world.query(&r.method, &r.params, &cancel)
+                    }));
+                    let response = match result {
+                        Ok(Ok(value)) => Response::new_ok(r.id, value),
+                        Ok(Err(reason)) => Response::new_err(r.id, -32602, reason.into()),
+                        Err(_) => Response::new_err(
+                            r.id,
+                            -32603,
+                            "Analysis failed on this document".into(),
+                        ),
+                    };
+                    Event::Reply(rev, cancel, response)
+                }
+                Job::Check(uris) => {
+                    let notes = uris
+                        .into_iter()
+                        .take_while(|_| !cancel.load(Ordering::Acquire))
+                        .filter_map(|uri| {
+                            let f = world.files.get(&uri)?;
+                            let results =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    world.diagnostics(f)
+                                }))
+                                .ok()?;
+                            Some(Notification::new(
+                                "textDocument/publishDiagnostics".into(),
+                                json!({
+                                    "uri":uri,"version":f.ver,"diagnostics":results
+                                }),
+                            ))
+                        })
+                        .collect();
+                    Event::Diagnostics(rev, notes)
+                }
+            };
+            if events.send(event).is_err() {
+                break;
+            }
+        }
+    });
+    tx
+}
+
+struct Server<'c> {
+    conn: &'c Connection,
+    world: Arc<World>,
+    options: Value,
+    roots: Vec<Root>,
+    disk: std::collections::BTreeMap<String, Arc<File>>,
+    versions: HashMap<String, i32>,
+    invalid: HashSet<String>,
+    rev: u64,
+    pending: HashMap<RequestId, (Request, Flag)>,
+    check: Flag,
+    interactive: Sender<Work>,
+    search: Sender<Work>,
+    events: Sender<Event>,
+    scan_id: u64,
+    active: bool,
+    scan_at: Option<Instant>,
+    force: bool,
+    prompts: HashMap<RequestId, PathBuf>,
+    next_prompt: u64,
+    downloading: HashMap<PathBuf, Vec<(RequestId, Flag)>>,
+    delayed: Vec<(RequestId, Flag)>,
+    attempted: HashSet<PathBuf>,
+    progress: bool,
+    progress_token: Option<(String, bool)>,
+    watchers: Vec<RecommendedWatcher>,
+    watched: Sender<()>,
+    dynamic: bool,
+    pull: bool,
+    refresh: bool,
+}
+fn capabilities(caps: &Value) -> Value {
+    let mut result = json!({
+        "experimental":{"javaLsp":{"changeSignature":true,"move":true,"extract":true,"inline":true,"generate":true,"beans":true}},
+        "positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":2,"save":true},
+        "codeActionProvider":{"codeActionKinds":["quickfix","refactor.extract","refactor.inline","source.generate","source.organizeImports","source.addMissingImports"]},
+        "documentFormattingProvider":true,"documentRangeFormattingProvider":true,
+        "foldingRangeProvider":true,"selectionRangeProvider":true,"inlayHintProvider":true,
+        "semanticTokensProvider":{"legend":{"tokenTypes":crate::analysis::highlight::TOKENS,"tokenModifiers":crate::analysis::highlight::MODS},"range":true,"full":true},
+        "workspaceSymbolProvider":true,"signatureHelpProvider":{"triggerCharacters":["(",","]},
+        "implementationProvider":true,"typeHierarchyProvider":true,"callHierarchyProvider":true,
+        "definitionProvider":true,"typeDefinitionProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"documentSymbolProvider":true,
+        "hoverProvider":true,"completionProvider":{"triggerCharacters":["."]},"renameProvider":{"prepareProvider":true},
+        "executeCommandProvider":{"commands":["javaLsp.trust","javaLsp.reload","javaLsp.offline","javaLsp.showCause","javaLsp.ignoreSizeType"]},
+        "workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true}}
+    });
+    for event in ["willRename", "didRename"] {
+        if caps["workspace"]["fileOperations"][event] == true {
+            result["workspace"]["fileOperations"][event] = json!({"filters":[{"scheme":"file","pattern":{"glob":"**/*.{java,kt,scala}","matches":"file"}}]});
+        }
+    }
+    if caps["textDocument"]["diagnostic"].is_object() {
+        result["diagnosticProvider"] = json!({"identifier":"java-lsp","interFileDependencies":true,"workspaceDiagnostics":false});
+    }
+    result
+}
+
+pub fn serve(conn: &Connection) -> Result<()> {
+    let (initialize, init) = conn.initialize_start()?;
+    conn.initialize_finish(
+        initialize,
+        json!({"capabilities":capabilities(&init["capabilities"]),
+        "serverInfo":{"name":"java-lsp","version":env!("CARGO_PKG_VERSION")}}),
+    )?;
+    let options = init["initializationOptions"].clone();
+    let mut roots = init["workspaceFolders"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| Root::new(file_path(f["uri"].as_str()?)?, &options))
+        .collect::<Vec<_>>();
+    if roots.is_empty()
+        && let Some(root) = init["rootUri"]
+            .as_str()
+            .and_then(file_path)
+            .or_else(|| init["rootPath"].as_str().map(PathBuf::from))
+            .and_then(|p| Root::new(p, &options))
+    {
+        roots.push(root)
+    }
+    let caps = &init["capabilities"];
+    let edit = &caps["workspace"]["workspaceEdit"];
+    let disabled: Vec<String> =
+        serde_json::from_value(options["disabledInspections"].clone()).unwrap_or_default();
+    let world = Arc::new(World {
+        preview: options["preview"] == true,
+        versions: crate::languages::Versions::options(&options),
+        disabled_inspections: Arc::new(disabled.into_iter().collect()),
+        ignored_size_types: Arc::new(
+            serde_json::from_value(options["ignoredSizeTypes"].clone()).unwrap_or_default(),
+        ),
+        show_document: caps["window"]["showDocument"]["support"] == true,
+        resource_rename: edit["resourceOperations"]
+            .as_array()
+            .is_some_and(|xs| xs.iter().any(|x| x == "rename"))
+            && matches!(
+                edit["failureHandling"].as_str(),
+                Some("transactional" | "undo")
+            ),
+        markdown: caps["textDocument"]["hover"]["contentFormat"][0] == "markdown",
+        snippets: caps["textDocument"]["completion"]["completionItem"]["snippetSupport"] == true,
+        hierarchy: caps["textDocument"]["documentSymbol"]["hierarchicalDocumentSymbolSupport"]
+            == true,
+        document_changes: caps["workspace"]["workspaceEdit"]["documentChanges"] == true,
+        ready: roots.is_empty(),
+        ..World::default()
+    });
+    let (events, rx) = unbounded();
+    let (watched, watch) = bounded(1);
+    let mut server = Server {
+        conn,
+        world,
+        options,
+        roots,
+        disk: Default::default(),
+        versions: HashMap::new(),
+        invalid: HashSet::new(),
+        rev: 0,
+        pending: HashMap::new(),
+        check: Flag::default(),
+        interactive: worker(events.clone()),
+        search: worker(events.clone()),
+        events,
+        scan_id: 0,
+        active: false,
+        scan_at: Some(Instant::now()),
+        force: false,
+        prompts: HashMap::new(),
+        next_prompt: 0,
+        downloading: HashMap::new(),
+        delayed: vec![],
+        attempted: HashSet::new(),
+        progress: caps["window"]["workDoneProgress"] == true,
+        progress_token: None,
+        watchers: vec![],
+        watched,
+        pull: caps["textDocument"]["diagnostic"].is_object(),
+        refresh: caps["workspace"]["diagnostics"]["refreshSupport"] == true,
+        dynamic: caps["workspace"]["didChangeWatchedFiles"]["dynamicRegistration"] == true,
+    };
+    server.watch()?;
+    server.run(rx, watch)
+}
+
+impl Server<'_> {
+    fn send(&self, m: impl Into<Message>) -> Result<()> {
+        Ok(self.conn.sender.send(m.into())?)
+    }
+    fn notify(&self, method: &str, params: Value) -> Result<()> {
+        self.send(Notification::new(method.into(), params))
+    }
+    fn log(&self, level: u8, message: impl Into<String>) -> Result<()> {
+        self.notify(
+            "window/logMessage",
+            json!({"type":level,"message":message.into()}),
+        )
+    }
+
+    fn watch(&mut self) -> Result<()> {
+        if self.dynamic {
+            let watchers = json!([
+              {"globPattern":"**/*.{java,kt,scala,jar,sbt,gradle,gradle.kts,lockfile,versions.toml}"},
+              {"globPattern":"**/{pom.xml,gradle.properties,gradle-wrapper.properties,maven-wrapper.properties,build.properties,maven.config,.classpath,.project,.java-version,.sdkmanrc,sbt.json}"}
+            ]);
+            self.send(Request::new("java-lsp/register".to_owned().into(),"client/registerCapability".into(),
+                json!({"registrations":[{"id":"java-lsp/watch","method":"workspace/didChangeWatchedFiles","registerOptions":{"watchers":watchers}}]})))?;
+        } else if self.options["watchFiles"] != false {
+            self.watchers.clear();
+            for root in &self.roots {
+                let tx = self.watched.clone();
+                let mut watcher =
+                    match notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+                        if let Ok(e) = res
+                            && !e.kind.is_access()
+                            && e.paths.iter().any(|p| workspace::watch(p))
+                        {
+                            let _ = tx.try_send(());
+                        }
+                    }) {
+                        Ok(w) => w,
+                        Err(_) => continue,
+                    };
+                if watcher.watch(&root.path, RecursiveMode::Recursive).is_ok() {
+                    self.watchers.push(watcher)
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn schedule(&mut self, force: bool) {
+        self.force |= force;
+        self.scan_at = Some(Instant::now() + Duration::from_millis(if force { 0 } else { 80 }));
+    }
+    fn scan(&mut self) -> Result<()> {
+        if self.active || self.scan_at.is_none_or(|t| t > Instant::now()) {
+            return Ok(());
+        }
+        self.active = true;
+        self.scan_at = None;
+        self.scan_id += 1;
+        let id = self.scan_id;
+        if self.progress && self.progress_token.is_none() {
+            let token = format!("java-lsp/index/{id}");
+            self.send(Request::new(
+                token.clone().into(),
+                "window/workDoneProgress/create".into(),
+                json!({"token":token}),
+            ))?;
+            self.progress_token = Some((token, false));
+        }
+        let tx = self.events.clone();
+        let roots = self.roots.clone();
+        let options = self.options.clone();
+        let force = std::mem::take(&mut self.force);
+        thread::spawn(move || {
+            let (mut snapshot, work) = Snapshot::scan(&roots, &options, force);
+            if work.is_empty() {
+                let _ = tx.send(Event::Local(id, snapshot, false));
+            } else if tx.send(Event::Local(id, snapshot.clone(), true)).is_ok() {
+                let count = snapshot.refresh(work, options["offline"] == true);
+                let _ = tx.send(Event::Imported(id, snapshot, count));
+            }
+        });
+        Ok(())
+    }
+
+    fn finish_progress(&mut self) -> Result<()> {
+        if !self.active
+            && let Some((token, true)) = &self.progress_token
+        {
+            self.notify(
+                "$/progress",
+                json!({"token":token,"value":{"kind":"end","message":"Index ready"}}),
+            )?;
+            self.progress_token = None;
+        }
+        Ok(())
+    }
+
+    fn install(&mut self, view: Snapshot, imported: Option<usize>, busy: bool) -> Result<()> {
+        self.active = busy;
+        self.finish_progress()?;
+        if self.scan_at.is_some() && self.force {
+            return Ok(());
+        }
+        if imported.is_none() {
+            for folder in &view.folders {
+                let root = &folder.root;
+                if root.trust.is_none()
+                    && !folder.builds.is_empty()
+                    && !self.prompts.values().any(|p| p == &root.path)
+                {
+                    self.prompt(&root.path)?;
+                }
+            }
+        }
+        let world = Arc::make_mut(&mut self.world);
+        for uri in self.disk.keys() {
+            if !view.files.contains_key(uri)
+                && world.files.get(uri).is_some_and(|f| f.ver.is_none())
+            {
+                world.remove(uri)
+            }
+        }
+        self.disk = view.files;
+        for (uri, file) in &mut self.disk {
+            match world.files.get(uri) {
+                Some(open) if open.ver.is_some() => (),
+                Some(previous)
+                    if previous.text.source == file.text.source && !previous.text.timed_out() =>
+                {
+                    *file = previous.clone()
+                }
+                _ => world.insert(file.clone()),
+            }
+        }
+        world.incomplete = view
+            .folders
+            .iter()
+            .any(|f| f.incomplete || f.stale || f.targets.iter().any(|t| t.incomplete));
+        world.catalog = Arc::default();
+        world.ancestry = Arc::default();
+        world.folders = Arc::new(view.folders);
+        world.libs = view.fallback;
+        world.ready = !busy;
+        self.changed(true)?;
+        if let Some(count) = imported {
+            if view.failed != 0 {
+                self.log(2,"Build import failed. Local analysis is still available. Cached dependencies may be stale. Use javaLsp.reload to retry.")?
+            }
+            if let Some(received) = view.model_received {
+                let elapsed = received.elapsed().as_micros();
+                self.log(
+                    3,
+                    format!("Imported {count} build targets ({elapsed} µs after last model)"),
+                )?
+            }
+        } else {
+            self.log(
+                3,
+                format!(
+                    "Indexed {} JVM classes and {} sources, {} cached build targets",
+                    view.count,
+                    self.disk.len(),
+                    view.cached
+                ),
+            )?
+        }
+        Ok(())
+    }
+
+    fn reply_error(&self, id: RequestId, code: i32, message: &str) -> Result<()> {
+        self.send(Response::new_err(id, code, message.into()))
+    }
+
+    fn request(&mut self, r: Request) -> Result<()> {
+        if r.method == "workspace/executeCommand" {
+            let args = &r.params["arguments"];
+            match r.params["command"].as_str() {
+                Some("javaLsp.showCause") if self.world.show_document => {
+                    let Some(f) = args[0]
+                        .as_str()
+                        .and_then(|uri| self.world.files.get(uri))
+                        .filter(|f| args[1] == json!(f.ver) && f.text.bytes(&args[2]).is_some())
+                    else {
+                        return self.reply_error(
+                            r.id,
+                            -32801,
+                            "Cause location is no longer available",
+                        );
+                    };
+                    self.send(Request::new(
+                        format!("java-lsp:cause:{}", r.id).into(),
+                        "window/showDocument".into(),
+                        json!({"uri":f.uri,"takeFocus":true,"selection":args[2]}),
+                    ))?;
+                    return self.send(Response::new_ok(r.id, Value::Null));
+                }
+                Some("javaLsp.ignoreSizeType") => {
+                    let Some(name) = args[0]
+                        .as_str()
+                        .filter(|s| !s.is_empty() && s.len() <= 1024)
+                    else {
+                        return self.reply_error(r.id, -32602, "Missing collection type");
+                    };
+                    let types =
+                        Arc::make_mut(&mut Arc::make_mut(&mut self.world).ignored_size_types);
+                    if args[1] == false {
+                        types.remove(name);
+                    } else {
+                        types.insert(name.to_owned());
+                    }
+                    self.changed(true)?;
+                    return self.send(Response::new_ok(r.id, Value::Null));
+                }
+                Some("javaLsp.trust") => {
+                    let path = args[0].as_str().and_then(file_path);
+                    let single = self.roots.len() == 1;
+                    let Some(root) = self
+                        .roots
+                        .iter_mut()
+                        .find(|r| path.as_ref().map_or(single, |p| p == &r.path))
+                    else {
+                        return self.reply_error(r.id, -32602, "Choose a workspace root URI");
+                    };
+                    root.trust = Some(true);
+                    self.prompts.retain(|_, p| p != &root.path);
+                }
+                Some("javaLsp.reload") => self.attempted.clear(),
+                Some("javaLsp.offline") => {
+                    let Some(offline) = args[0].as_bool() else {
+                        return self.reply_error(r.id, -32602, "Expected an offline boolean");
+                    };
+                    if !self.options.is_object() {
+                        self.options = json!({})
+                    }
+                    self.options["offline"] = json!(offline)
+                }
+                _ => return self.reply_error(r.id, -32602, "Unknown command"),
+            }
+            self.schedule(true);
+            return self.send(Response::new_ok(r.id, Value::Null));
+        }
+        if !METHODS.contains(&r.method.as_str()) {
+            return self.reply_error(r.id, -32601, "Unsupported method");
+        }
+        let refactor = matches!(
+            r.method.as_str(),
+            "textDocument/rename"
+                | "javaLsp/changeSignature"
+                | "javaLsp/move"
+                | "javaLsp/extract"
+                | "javaLsp/inline"
+                | "javaLsp/generate"
+                | "workspace/willRenameFiles"
+        );
+        if !self.invalid.is_empty()
+            && (refactor
+                || r.params["textDocument"]["uri"]
+                    .as_str()
+                    .is_some_and(|s| self.invalid.contains(s)))
+        {
+            return self.reply_error(
+                r.id,
+                -32801,
+                "Invalid edit. Reopen the affected buffer or send a full sync.",
+            );
+        }
+        // Early navigation needs the complete classpath, just as a rename
+        // needs closed callers. Keep both cancellable during the initial scan.
+        if (refactor || navigation(&r.method)) && !self.world.ready && self.active {
+            self.pending.insert(r.id.clone(), (r, Flag::default()));
+            return Ok(());
+        }
+        let cancel = Flag::default();
+        let tx = if refactor
+            || matches!(
+                r.method.as_str(),
+                "workspace/symbol"
+                    | "textDocument/references"
+                    | "textDocument/implementation"
+                    | "typeHierarchy/subtypes"
+                    | "typeHierarchy/supertypes"
+                    | "callHierarchy/incomingCalls"
+                    | "callHierarchy/outgoingCalls"
+            ) {
+            &self.search
+        } else {
+            &self.interactive
+        };
+        let work = Work {
+            rev: self.rev,
+            world: self.world.clone(),
+            cancel: cancel.clone(),
+            job: Job::Query(r.clone()),
+        };
+        if tx.try_send(work).is_err() {
+            return self.reply_error(
+                r.id,
+                -32802,
+                "Busy processing newer requests. Retry after the next edit.",
+            );
+        }
+        self.pending.insert(r.id.clone(), (r, cancel));
+        Ok(())
+    }
+
+    fn changed(&mut self, index: bool) -> Result<()> {
+        self.rev += 1;
+        self.check.store(true, Ordering::Release);
+        self.check = Flag::default();
+        let docs = self
+            .versions
+            .keys()
+            .filter(|uri| !self.invalid.contains(*uri))
+            .cloned()
+            .collect::<Vec<_>>();
+        if self.pull {
+            if self.refresh && !docs.is_empty() && (index || docs.len() > 1) {
+                self.send(Request::new(
+                    format!("java-lsp:refresh:{}", self.rev).into(),
+                    "workspace/diagnostic/refresh".into(),
+                    Value::Null,
+                ))?;
+            }
+        } else if !docs.is_empty() {
+            let work = Work {
+                rev: self.rev,
+                world: self.world.clone(),
+                cancel: self.check.clone(),
+                job: Job::Check(docs),
+            };
+            if let Err(err) = self.interactive.try_send(work) {
+                let _ = self.search.try_send(err.into_inner());
+            }
+        }
+        for (id, (request, cancel)) in std::mem::take(&mut self.pending) {
+            cancel.store(true, Ordering::Release);
+            if index {
+                self.request(request)?
+            } else {
+                self.reply_error(id, -32801, "Document changed")?
+            }
+        }
+        Ok(())
+    }
+    fn document(&mut self, method: &str, p: &Value, uri: &str) -> Result<()> {
+        if method == "textDocument/didSave" {
+            if file_path(uri).is_some_and(|p| crate::import::input(&p)) {
+                self.schedule(false)
+            }
+            return Ok(());
+        }
+        if method == "textDocument/didClose" {
+            self.versions.remove(uri);
+            self.invalid.remove(uri);
+            let world = Arc::make_mut(&mut self.world);
+            if let Some(disk) = self.disk.get_mut(uri)
+                && let Some(path) = file_path(uri)
+                && let Some(lang) = Lang::from_uri(uri)
+                && let Ok(code) = std::fs::read_to_string(path)
+            {
+                if disk.text.source != code || disk.text.timed_out() {
+                    *disk = Arc::new(File::parse(uri, Text::new(code, lang), None));
+                }
+                world.insert(disk.clone());
+            } else {
+                world.remove(uri);
+            }
+            if !self.pull {
+                self.notify(
+                    "textDocument/publishDiagnostics",
+                    json!({"uri":uri,"diagnostics":[]}),
+                )?;
+            }
+            return self.changed(false);
+        }
+        let doc = &p["textDocument"];
+        let Some(ver) = doc["version"].as_i64().and_then(|v| i32::try_from(v).ok()) else {
+            return Ok(());
+        };
+        if self.versions.get(uri).is_some_and(|last| *last >= ver) {
+            return Ok(());
+        }
+        let text = match method {
+            "textDocument/didOpen" => {
+                let lang = match doc["languageId"].as_str() {
+                    Some("java") => Lang::Java,
+                    Some("kotlin") => Lang::Kotlin,
+                    Some("scala") => Lang::Scala,
+                    _ => {
+                        let Some(lang) = Lang::from_uri(uri) else {
+                            return Ok(());
+                        };
+                        lang
+                    }
+                };
+                let Some(source) = doc["text"].as_str() else {
+                    return Ok(());
+                };
+                // Large generated libraries can be opened from their indexed
+                // outline. Prepare the incremental parser on a worker while
+                // the editor is already free to navigate and query it.
+                if lang != Lang::Java
+                    && source.len() >= 64 * 1024
+                    && let Some(disk) = self.disk.get(uri)
+                    && disk.text.lang == lang
+                    && disk.text.source == source
+                    && !disk.text.timed_out()
+                {
+                    let mut file = disk.as_ref().clone();
+                    file.ver = Some(ver);
+                    let file = Arc::new(file);
+                    let weak = Arc::downgrade(&file);
+                    Arc::make_mut(&mut self.world).insert(file);
+                    self.invalid.remove(uri);
+                    self.versions.insert(uri.into(), ver);
+                    rayon::spawn(move || {
+                        if let Some(f) = weak.upgrade() {
+                            f.text.warm_tree()
+                        }
+                    });
+                    return self.changed(false);
+                }
+                Text::new(source.into(), lang)
+            }
+            "textDocument/didChange" => {
+                let Some(f) = self.world.files.get(uri).filter(|f| f.ver.is_some()) else {
+                    return Ok(());
+                };
+                let Some(edits) = p["contentChanges"].as_array() else {
+                    return Ok(());
+                };
+                if edits.is_empty() || self.invalid.contains(uri) && edits[0].get("range").is_some()
+                {
+                    return Ok(());
+                }
+                let Some(t) = f.text.changes(edits) else {
+                    self.invalid.insert(uri.into());
+                    self.versions.insert(uri.into(), ver);
+                    return self.changed(false);
+                };
+                t
+            }
+            _ => return Ok(()),
+        };
+        self.invalid.remove(uri);
+        self.versions.insert(uri.into(), ver);
+        let file = Arc::new(File::parse(uri, text, Some(ver)));
+        Arc::make_mut(&mut self.world).insert(file);
+        self.changed(false)
+    }
+
+    fn notification(&mut self, n: Notification) -> Result<()> {
+        let p = &n.params;
+        match n.method.as_str() {
+            "$/cancelRequest" => {
+                if let Ok(id) = serde_json::from_value::<RequestId>(p["id"].clone())
+                    && let Some((_, cancel)) = self.pending.remove(&id)
+                {
+                    cancel.store(true, Ordering::Release);
+                    self.reply_error(id, -32800, "Cancelled")?;
+                }
+            }
+            "workspace/didRenameFiles" | "workspace/didChangeWatchedFiles" => self.schedule(false),
+            "workspace/didChangeWorkspaceFolders" => {
+                for item in p["event"]["removed"].as_array().into_iter().flatten() {
+                    if let Some(path) = item["uri"].as_str().and_then(file_path) {
+                        self.roots.retain(|r| r.path != path);
+                        self.prompts.retain(|_, p| p != &path);
+                    }
+                }
+                for item in p["event"]["added"].as_array().into_iter().flatten() {
+                    if let Some(root) = item["uri"]
+                        .as_str()
+                        .and_then(file_path)
+                        .and_then(|p| Root::new(p, &self.options))
+                        && !self.roots.iter().any(|r| r.path == root.path)
+                    {
+                        self.roots.push(root)
+                    }
+                }
+                if !self.dynamic {
+                    self.watch()?
+                }
+                self.schedule(true)
+            }
+            _ => {
+                if let Some(uri) = p["textDocument"]["uri"].as_str() {
+                    self.document(&n.method, p, uri)?
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn prompt(&mut self, path: &std::path::Path) -> Result<()> {
+        self.next_prompt += 1;
+        let id = RequestId::from(format!("java-lsp/trust/{}", self.next_prompt));
+        self.prompts.insert(id.clone(), path.to_owned());
+        let message = format!(
+            "Trust {}? Importing dependencies can run project code. Source downloads may send library coordinates or a JAR fingerprint to Maven Central.",
+            path.display()
+        );
+        self.send(Request::new(
+            id,
+            "window/showMessageRequest".into(),
+            json!({
+                "type":2,"message":message,
+                "actions":[{"title":"Local analysis only"},{"title":"Trust and import"}]
+            }),
+        ))
+    }
+
+    fn client_reply(&mut self, r: Response) -> Result<()> {
+        if let Some(path) = self.prompts.remove(&r.id)
+            && let Some(root) = self.roots.iter_mut().find(|p| p.path == path)
+        {
+            let trusted = r.result.is_some_and(|a| a["title"] == "Trust and import");
+            root.trust = Some(trusted);
+            if trusted
+                && self
+                    .world
+                    .folders
+                    .iter()
+                    .any(|f| f.root.path == path && !f.builds.is_empty())
+            {
+                self.schedule(true)
+            }
+            self.resume(vec![])?;
+        } else if let Some((token, started)) = &mut self.progress_token
+            && r.id == RequestId::from(token.clone())
+        {
+            if r.error.is_some() {
+                self.progress_token = None;
+            } else {
+                *started = true;
+                let token = token.clone();
+                self.notify("$/progress",json!({"token":token,"value":{"kind":"begin","title":"Indexing JVM workspace","cancellable":false}}))?;
+                self.finish_progress()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn download(&mut self, r: &Response) -> Option<()> {
+        if self.options["offline"] == true || self.options["downloadSources"] == false {
+            return None;
+        }
+        let (request, flag) = self.pending.get(&r.id)?;
+        if !navigation(&request.method) {
+            return None;
+        }
+        let archive = crate::sources::missing(r.result.as_ref()?)?;
+        let uri = request.params["textDocument"]["uri"].as_str()?;
+        if !self.world.libs_at(uri).class_path().any(|p| p == archive) {
+            return None;
+        }
+        let waiting = (r.id.clone(), flag.clone());
+        let target = if let Some(folder) = self.world.folder(uri) {
+            let root = self.roots.iter().find(|r| r.path == folder.root.path)?;
+            if root.trust.is_none() {
+                // A plain lib/ directory has no build import to prompt for.
+                // Ask once, on demand, and hold the original navigation request.
+                if !self.prompts.values().any(|p| p == &root.path) {
+                    self.prompt(&root.path.clone()).ok()?;
+                }
+                self.delayed.push(waiting);
+                return Some(());
+            }
+            if root.trust != Some(true) || folder.stale {
+                return None;
+            }
+            folder.target(uri).cloned()
+        } else if self.roots.is_empty() && self.options["trusted"] == true {
+            None
+        } else {
+            return None;
+        };
+        if let Some(items) = self.downloading.get_mut(&archive) {
+            items.push(waiting);
+            return Some(());
+        }
+        if self.attempted.contains(&archive) {
+            return None;
+        }
+        if self.downloading.len() >= 2 {
+            self.delayed.push(waiting);
+            return Some(());
+        }
+        self.attempted.insert(archive.clone());
+        let events = self.events.clone();
+        self.downloading.insert(archive.clone(), vec![waiting]);
+        thread::spawn(move || {
+            let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::import::download::fetch(target.as_ref(), &archive).is_ok()
+            }))
+            .unwrap_or_default();
+            let _ = events.send(Event::Downloaded(archive, loaded));
+        });
+        Some(())
+    }
+    fn resume(&mut self, mut ready: Vec<(RequestId, Flag)>) -> Result<()> {
+        ready.append(&mut self.delayed);
+        for (id, flag) in ready {
+            if self
+                .pending
+                .get(&id)
+                .is_some_and(|(_, token)| Arc::ptr_eq(&flag, token))
+                && let Some((request, _)) = self.pending.remove(&id)
+            {
+                self.request(request)?
+            }
+        }
+        Ok(())
+    }
+    fn event(&mut self, event: Event) -> Result<()> {
+        match event {
+            Event::Local(id, view, busy) if id == self.scan_id => self.install(view, None, busy)?,
+            Event::Imported(id, view, count) if id == self.scan_id => {
+                self.install(view, Some(count), false)?
+            }
+            Event::Downloaded(path, available) => {
+                if !available {
+                    self.log(
+                        3,
+                        "No sources were available. Opening the read-only JVM declarations.",
+                    )?
+                }
+                let ready = self.downloading.remove(&path).unwrap_or_default();
+                self.resume(ready)?;
+            }
+            Event::Reply(rev, token, response)
+                if self.rev == rev
+                    && self
+                        .pending
+                        .get(&response.id)
+                        .is_some_and(|(_, flag)| Arc::ptr_eq(flag, &token)) =>
+            {
+                if self.download(&response).is_some() {
+                    return Ok(());
+                }
+                self.pending.remove(&response.id);
+                self.send(response)?
+            }
+            Event::Diagnostics(rev, notes) if self.rev == rev => {
+                for note in notes {
+                    self.send(note)?
+                }
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+    // A client may still have queued diagnostics or replies when it shuts down.
+    // Reject late requests and drain notifications without logging their payloads.
+    fn shutdown(&mut self, id: RequestId) -> Result<()> {
+        self.check.store(true, Ordering::Release);
+        for (request, (_, flag)) in std::mem::take(&mut self.pending) {
+            flag.store(true, Ordering::Release);
+            self.reply_error(request, -32800, "Server shutting down")?;
+        }
+        self.send(Response::new_ok(id, ()))?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match self.conn.receiver.recv_deadline(deadline)? {
+                Message::Notification(n) if n.method == "exit" => return Ok(()),
+                Message::Request(r) => self.reply_error(r.id, -32600, "Server shutting down")?,
+                _ => (),
+            }
+        }
+    }
+
+    fn run(&mut self, rx: Receiver<Event>, watch: Receiver<()>) -> Result<()> {
+        loop {
+            self.scan()?;
+            let wake = self
+                .scan_at
+                .filter(|_| !self.active)
+                .map_or_else(crossbeam_channel::never, |t| {
+                    crossbeam_channel::after(t.saturating_duration_since(Instant::now()))
+                });
+            select! {
+                recv(rx)->event=>self.event(event?)?,
+                recv(watch)->_=>self.schedule(false),
+                recv(wake)->_=>(),
+                recv(self.conn.receiver)->msg=>match msg?{
+                    Message::Request(r) if r.method=="shutdown"=>return self.shutdown(r.id),
+                    Message::Request(r)=>self.request(r)?,
+                    Message::Notification(n) if n.method=="exit"=>return Err("Client exited without shutdown".into()),
+                    Message::Notification(n)=>self.notification(n)?,
+                    Message::Response(r)=>self.client_reply(r)?,
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,206 @@
+-- Run from the repository root with nvim --headless -i NONE -u NONE -l tests/tools/neovim.lua
+vim.opt.runtimepath:prepend(vim.fn.getcwd() .. "/editors/neovim")
+vim.opt.hidden = true
+local plugin, api = require("java_lsp"), vim.api
+local root = vim.fn.tempname() .. " project"
+vim.fn.mkdir(root .. "/.git", "p")
+root = vim.uv.fs_realpath(root)
+local opts = { executable = vim.env.JAVA_LSP or vim.fn.getcwd() .. "/target/release/java-lsp" }
+plugin.setup(opts)
+local progress = {}
+api.nvim_create_autocmd("LspProgress", { callback = function(event)
+  local value = event.data.params.value
+  if type(value) == "table" and value.kind then progress[value.kind] = true end
+end })
+local errors = {}
+local notify = vim.notify
+vim.notify = function(msg, level, ...)
+  if level == vim.log.levels.ERROR then
+    table.insert(errors, msg)
+  else
+    notify(msg, level, ...)
+  end
+end
+local function until_done(check)
+  assert(vim.wait(10000, function() return #errors > 0 or check() end, 10), "Timeout")
+  assert(not errors[1], errors[1])
+end
+local function invoke(c, name, ...)
+  if vim.fn.has("nvim-0.11") == 1 then return c[name](c, ...) end
+  return c[name](...)
+end
+local function query(c, name, params, buf)
+  local r = assert(invoke(c, "request_sync", name, params, 10000, buf))
+  assert(not r.err, vim.inspect(r.err))
+  return r.result
+end
+local function content(buf)
+  return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+end
+local function cursor(buf, name)
+  api.nvim_set_current_buf(buf)
+  local line = content(buf):find(name, 1, true)
+  assert(line, content(buf))
+  local prefix = content(buf):sub(1, line - 1)
+  local _, n = prefix:gsub("\n", "")
+  api.nvim_win_set_cursor(0, { n+1, #prefix:match("[^\n]*$") })
+end
+local function open(name, ft, text, saved)
+  local buf = api.nvim_create_buf(true, false)
+  local path = root .. "/" .. name
+  vim.fn.mkdir(vim.fs.dirname(path), "p")
+  if saved then vim.fn.writefile({ saved }, path) end
+  api.nvim_buf_set_name(buf, path)
+  api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(text, "\n", { plain = true }))
+  vim.bo[buf].filetype = ft
+  return buf
+end
+local function preview(command)
+  vim.cmd(command)
+  until_done(function() return vim.bo.filetype == "diff" end)
+  return content(0)
+end
+local function press(key) api.nvim_feedkeys(key, "x", false) end
+local function includes(buf, word)
+  assert(content(buf):find(word, 1, true), content(buf))
+end
+local function stop(c)
+  -- Detach documents first so pending refreshes cannot race shutdown.
+  for _, buf in ipairs(vim.tbl_keys(c.attached_buffers)) do
+    vim.lsp.buf_detach_client(buf, c.id)
+  end
+  until_done(function() return not next(c.requests) end)
+  invoke(c, "stop")
+  until_done(function() return vim.lsp.get_client_by_id(c.id) == nil end)
+end
+local function ready(buf)
+  until_done(function() return vim.lsp.get_clients({bufnr = buf})[1] end)
+  local c = vim.lsp.get_clients({bufnr = buf})[1]
+  until_done(function() return c.initialized and plugin.status(buf):match("Indexed") end)
+  return c
+end
+local function trust()
+  local wrapper = root .. "/build/gradlew"
+  vim.fn.mkdir(root .. "/build", "p")
+  vim.fn.writefile({ "" }, root .. "/build/settings.gradle")
+  vim.fn.writefile({ "#!/bin/sh", "touch executed", "exit 1" }, wrapper)
+  assert(vim.fn.setfperm(wrapper, "rwx------") == 1)
+  local prompts, confirm = 0, vim.fn.confirm
+  vim.fn.confirm = function(message, _, default)
+    assert(message:match("Trust") and default == 1)
+    prompts = prompts + 1
+    return 1
+  end
+  local buf = open("build/src/main/java/App.java", "java", "class App {}")
+  local c = ready(buf)
+  until_done(function() return prompts == 1 end)
+  assert(prompts == 1 and not vim.uv.fs_stat(root .. "/build/executed"))
+  cursor(buf, "App")
+  vim.cmd("JavaLspTrust")
+  until_done(function() return plugin.status(buf):match("Build import failed") end)
+  assert(prompts == 1 and vim.uv.fs_stat(root .. "/build/executed"))
+  includes(buf, "class App")
+  vim.fn.confirm = confirm
+  stop(c)
+  print("Safe trust prompt, explicit import, progress and fallback passed")
+end
+
+local function spark()
+  local file = "target/matrix/spark-4.0.0-2.13/classpath"
+  if not vim.uv.fs_stat(file) then return end
+  vim.fn.mkdir(root .. "/spark/.git", "p")
+  opts.init_options = { classpath = vim.split(vim.fn.readfile(file)[1], ":", { plain = true }) }
+  local buf = open("spark/Job.java", "java",
+    'import org.apache.spark.sql.SparkSession;\nclass Job { SparkSession run(){ return SparkSession.builder().appName("demo").getOrCreate(); } }')
+  local c = ready(buf)
+  cursor(buf, "appName")
+  local params = vim.lsp.util.make_position_params(0, "utf-16")
+  local result = query(c, "textDocument/completion", params, buf)
+  assert(vim.iter(result.items):any(function(item) return item.label == "appName" end))
+  local loc = query(c, "textDocument/definition", params, buf)
+  loc = loc[1] or loc
+  assert(loc.uri and loc.uri:match("%.scala$"), vim.inspect(loc))
+  assert(vim.lsp.util.show_document(loc, "utf-16", { focus = true }))
+  assert(api.nvim_get_current_line():match("def appName"), api.nvim_get_current_line())
+  assert(vim.bo.readonly and not vim.bo.modifiable and not vim.bo.swapfile)
+  assert(#vim.lsp.get_clients({bufnr = 0}) == 0)
+  assert(#vim.lsp.get_clients({name = "java-lsp"}) == 1)
+  stop(c)
+  print("Spark 4 completion and navigation to a read-only Scala source passed")
+end
+
+local function main()
+  local original = "class Person { public String getName() {return null;} }"
+  local j = open("java/Person.java", "java", original)
+  local k = open("kotlin/Use.kt", "kotlin", "fun use(p: Person) = p.name")
+  local s = open("scala/Use.scala", "scala", "object Use { def text(p: Person) = p.getName() }")
+  local c = ready(j)
+  assert(c.config.root_dir == root, c.config.root_dir)
+  until_done(function() return progress.begin and progress["end"] end)
+  assert(vim.lsp.buf_is_attached(k, c.id) and vim.lsp.buf_is_attached(s, c.id))
+  cursor(j, "getName")
+  local diff = preview("JavaLspRename getDisplayName")
+  for _, name in ipairs({ "Person.java", "Use.kt", "Use.scala", "p.displayName", "p.getDisplayName()" }) do
+    assert(diff:find(name, 1, true), diff)
+  end
+  assert(content(j) == original)
+  press("q")
+  assert(content(j) == original)
+  cursor(j, "getName")
+  preview("JavaLspRename getDisplayName")
+  api.nvim_buf_set_lines(k, 0, 0, false, {"// editing"})
+  press("a")
+  assert(table.remove(errors):find("changed"), vim.inspect(errors))
+  assert(content(j) == original)
+  press("q")
+  cursor(j, "getName")
+  preview("JavaLspRename getDisplayName")
+  press("a")
+  until_done(function() return vim.bo.filetype ~= "diff" end)
+  includes(j, "getDisplayName")
+  includes(k, "p.displayName")
+  includes(s, "p.getDisplayName()")
+  cursor(j, "getDisplayName")
+  vim.cmd("JavaLspUndo")
+  assert(content(j) == original)
+  includes(k, "p.name")
+  includes(k, "// editing")
+  includes(s, "p.getName()")
+  print("Shared client, preview, cancel, stale versions, mixed-language rename and grouped undo passed")
+  local api_text = "package a; public class Api { public int add(int left, int right) {return left+right;} }"
+  local a = open("a/Api.java", "java", api_text .. " // unsaved", api_text)
+  local use = open("b/User.java", "java", "package b; import a.Api; class User { int use(Api a){return a.add(1,2);} }")
+  cursor(a, "add")
+  preview("JavaLspChangeSignature [1,0]")
+  press("a")
+  includes(a, "int right, int left")
+  includes(use, "add(2, 1)")
+  cursor(a, "add")
+  vim.cmd("JavaLspUndo")
+  cursor(a, "Api")
+  preview("JavaLspMove relocated")
+  press("a")
+  until_done(function() return vim.bo.filetype ~= "diff" end)
+  assert(api.nvim_buf_get_name(a) == root .. "/relocated/Api.java")
+  assert(vim.fn.readfile(api.nvim_buf_get_name(a))[1] == api_text)
+  includes(a, "// unsaved")
+  includes(use, "import relocated.Api")
+  cursor(use, "add")
+  local loc = query(c, "textDocument/definition", vim.lsp.util.make_position_params(0, "utf-16"), use)
+  assert(loc.uri == vim.uri_from_bufnr(a), vim.inspect(loc))
+  cursor(a, "Api")
+  vim.cmd("JavaLspUndo")
+  until_done(function() return api.nvim_buf_get_name(a) == root .. "/a/Api.java" end)
+  includes(use, "import a.Api")
+  assert(content(a) == api_text .. " // unsaved")
+  cursor(use, "add")
+  loc = query(c, "textDocument/definition", vim.lsp.util.make_position_params(0, "utf-16"), use)
+  assert(loc.uri == vim.uri_from_bufnr(a), vim.inspect(loc))
+  print("Change signature, package move, navigation and undo passed")
+  stop(c)
+  trust()
+  spark()
+end
+local ok, err = xpcall(main, debug.traceback)
+vim.fn.delete(root, "rf")
+assert(ok, err)

@@ -1,0 +1,206 @@
+package probe;
+
+import com.intellij.codeInsight.completion.*;
+import com.intellij.codeInsight.daemon.impl.*;
+import com.intellij.codeInsight.lookup.*;
+import com.intellij.openapi.util.*;
+import com.intellij.openapi.Disposable;
+import com.intellij.patterns.ElementPattern;
+import com.intellij.codeInspection.*;
+import com.intellij.codeInspection.ex.LocalInspectionToolWrapper;
+import com.intellij.ide.impl.ProjectUtil;
+import com.intellij.openapi.application.*;
+import com.intellij.openapi.editor.*;
+import com.intellij.openapi.progress.*;
+import com.intellij.openapi.project.*;
+import com.intellij.openapi.vfs.*;
+import com.intellij.profile.codeInspection.InspectionProjectProfileManager;
+import com.intellij.psi.*;
+import com.intellij.refactoring.rename.RenamePsiElementProcessor;
+import com.intellij.util.containers.MultiMap;
+import java.nio.file.*;
+import java.util.*;
+
+/** Runs only in the isolated comparison IDE. No IDE classes ship with the LSP. */
+public final class EditorProbe implements ApplicationStarter {
+    public boolean isHeadless() { return true; }
+    public int getRequiredModality() { return NOT_IN_EDT; }
+    public String getCommandName() { return "java-lsp-probe"; }
+
+    public void main(List<String> args) {
+        try {
+            Path root = Path.of(args.get(1)).toAbsolutePath();
+            Project project = Objects.requireNonNull(ProjectUtil.openOrImport(root));
+            DumbService dumb = DumbService.getInstance(project);
+            dumb.waitForSmartMode();
+            var app = ApplicationManager.getApplication();
+            var lines = new ArrayList<String>();
+            var sample = root.resolve("src/sample");
+            PsiJavaFile file = javaFile(project, sample.resolve("Completion.java"));
+            PsiJavaFile checks = javaFile(project, sample.resolve("Checks.java"));
+            Editor[] editor = new Editor[1];
+            app.invokeAndWait(() -> {
+                Document document = PsiDocumentManager.getInstance(project).getDocument(file);
+                editor[0] = EditorFactory.getInstance().createEditor(document, project);
+            });
+            ProgressManager.getInstance().runProcess(() -> dumb.runReadActionInSmartMode(() -> {
+                completion(lines, project, file, editor[0]);
+                conflicts(lines, file);
+                inspections(lines, project, checks);
+            }), new EmptyProgressIndicator());
+            app.invokeAndWait(() -> EditorFactory.getInstance().releaseEditor(editor[0]));
+            repairs(lines, project, javaFile(project, sample.resolve("Repairs.java")));
+            Files.write(Path.of(args.get(2)), lines);
+            System.out.println("Recorded " + lines.size() + " observations");
+            System.exit(0);
+        } catch (Throwable t) {
+            t.printStackTrace();
+            System.exit(1);
+        }
+    }
+
+    private static PsiJavaFile javaFile(Project project, Path name) {
+        VirtualFile file = Objects.requireNonNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(name));
+        return ReadAction.compute(() -> (PsiJavaFile)Objects.requireNonNull(PsiManager.getInstance(project).findFile(file)));
+    }
+
+    /** Headless session for the completion service. UI events have no listener. */
+    private static final class Session extends UserDataHolderBase implements CompletionProcessEx, AutoCloseable {
+        final Editor editor;
+        final OffsetsInFile host;
+        final OffsetMap map;
+        final Disposable disposable = Disposer.newDisposable();
+        CompletionParameters parameters;
+        Session(Editor editor, PsiFile file, int offset) {
+            this.editor = editor;
+            map = new OffsetMap(editor.getDocument());
+            map.addOffset(CompletionInitializationContext.START_OFFSET, offset);
+            map.addOffset(CompletionInitializationContext.SELECTION_END_OFFSET, offset);
+            host = new OffsetsInFile(file, map);
+        }
+        public boolean isAutopopupCompletion() { return false; }
+        public Project getProject() { return editor.getProject(); }
+        public Editor getEditor() { return editor; }
+        public Caret getCaret() { return editor.getCaretModel().getPrimaryCaret(); }
+        public OffsetMap getOffsetMap() { return map; }
+        public OffsetsInFile getHostOffsets() { return host; }
+        public Lookup getLookup() { return null; }
+        public void registerChildDisposable(java.util.function.Supplier<? extends Disposable> s) { Disposer.register(disposable, s.get()); }
+        public void itemSelected(LookupElement item, char c) {}
+        public void addAdvertisement(String text, javax.swing.Icon icon) {}
+        public CompletionParameters getParameters() { return parameters; }
+        public void setParameters(CompletionParameters p) { parameters = p; }
+        public void scheduleRestart() {}
+        public void prefixUpdated() {}
+        public void addWatchedPrefix(int start, ElementPattern<String> pattern) {}
+        public void close() { Disposer.dispose(disposable); map.dispose(); }
+    }
+
+    private static void completion(List<String> out, Project project, PsiJavaFile file, Editor editor) {
+        var marks = java.util.regex.Pattern.compile("(\\w+)/\\*\\?(\\w+)\\*/").matcher(file.getText());
+        while (marks.find()) {
+            String prefix = marks.group(1), key = marks.group(2);
+            int offset = marks.end(1);
+            // Include the completion suffix the IDE supplies while parsing
+            // an unfinished identifier, e.g. the keyword in number.int|.
+            String text = file.getText();
+            var copy = PsiFileFactory.getInstance(project).createFileFromText(
+                    text.substring(0, offset) + CompletionUtilCore.DUMMY_IDENTIFIER_TRIMMED + text.substring(offset), file);
+            var position = Objects.requireNonNull(copy.findElementAt(offset - 1));
+            try (var session = new Session(editor, file, offset)) {
+                var params = new CompletionParameters(position, file, CompletionType.BASIC, offset, 1, editor, session);
+                session.setParameters(params);
+                var results = new TreeSet<String>();
+                var types = new TreeSet<String>();
+                CompletionService.getCompletionService().performCompletion(params, result -> {
+                    String s = result.getLookupElement().getLookupString();
+                    if (!s.startsWith(prefix)) return;
+                    results.add(s);
+                    if (result.getLookupElement().getPsiElement() instanceof PsiClass cls &&
+                            cls.getQualifiedName() != null) {
+                        types.add(cls.getQualifiedName());
+                    }
+                });
+                for (String type : types) out.add("type\t" + key + "\t" + type);
+                out.add("completion\t" + key + "\t" + String.join(",", results));
+            }
+        }
+    }
+
+    private static void conflicts(List<String> out, PsiJavaFile file) {
+        PsiMethod symbol = file.getClasses()[0].findMethodsByName("renameTarget", false)[0];
+        var processor = RenamePsiElementProcessor.forElement(symbol);
+        for (String name : List.of("reserved", "overloaded", "available")) {
+            MultiMap<PsiElement, String> conflicts = new MultiMap<>();
+            processor.findExistingNameConflicts(symbol, name, conflicts, Map.of(symbol, name));
+            out.add("conflict\t" + name + "\t" + !conflicts.isEmpty());
+        }
+    }
+
+    private static void repairs(List<String> out, Project project, PsiJavaFile file) throws Exception {
+        var document = PsiDocumentManager.getInstance(project).getDocument(file);
+        List<HighlightInfo> results = new ArrayList<>();
+        ProgressManager.getInstance().runProcess(() -> HighlightingSessionImpl.runInsideHighlightingSession(file,
+                com.intellij.codeInsight.multiverse.CodeInsightContexts.defaultContext(),
+                null, new ProperTextRange(0, document.getTextLength()), false,
+                session -> ReadAction.run(() -> {
+                    var issues = new com.intellij.codeInsight.daemon.impl.analysis.HighlightInfoHolder(file);
+                    for (var base : HighlightVisitor.EP_HIGHLIGHT_VISITOR.getPoint(project).getExtensionList()) {
+                        if (!base.suitableForFile(file)) continue;
+                        System.out.println("Visitor " + base.getClass());
+                        var visitor = base.clone();
+                        visitor.analyze(file, false, issues, () -> file.accept(new PsiRecursiveElementWalkingVisitor() {
+                            @Override public void visitElement(PsiElement e) {
+                                issues.clear();
+                                visitor.visit(e);
+                                for (int i=0; i<issues.size(); ++i) results.add(issues.get(i));
+                                super.visitElement(e);
+                            }
+                        }));
+                    }
+                })), new DaemonProgressIndicator());
+        var lazy = HighlightInfo.class.getDeclaredMethod("computeQuickFixesSynchronously", PsiFile.class, Document.class);
+        lazy.setAccessible(true);
+        var app = ApplicationManager.getApplication();
+        Editor[] holder = new Editor[1];
+        app.invokeAndWait(() -> holder[0] = EditorFactory.getInstance().createEditor(document, project));
+        var editor = holder[0];
+        for (var info : results) {
+            if (!info.getSeverity().equals(com.intellij.lang.annotation.HighlightSeverity.ERROR)) continue;
+            int start = info.getStartOffset();
+            int line = document.getLineNumber(start) + 1;
+            app.invokeAndWait(() -> editor.getCaretModel().moveToOffset(start));
+            if (info.hasLazyQuickFixes()) lazy.invoke(info, file, document);
+            System.out.println("PROBE " + line + " " + info.getDescription());
+            ReadAction.run(() -> info.findRegisteredQuickFix((desc, range) -> {
+                var action = desc.getAction();
+                boolean ok = action.isAvailable(project, editor, file);
+                System.out.println("FIX " + line + " " + ok + " " + action.getText());
+                if (ok) out.add("repair\t" + line + "\t" + action.getText());
+                return null;
+            }));
+        }
+        app.invokeAndWait(() -> EditorFactory.getInstance().releaseEditor(editor));
+    }
+
+    private static void inspections(List<String> out, Project project, PsiFile file) {
+        var profile = InspectionProjectProfileManager.getInstance(project).getCurrentProfile();
+        var tools = new ArrayList<LocalInspectionToolWrapper>();
+        for (String name : List.of("StringEquality","ArrayEquals","SizeReplaceableByIsEmpty",
+                                   "OptionalGetWithoutIsPresent","DataFlowIssue","AutoCloseableResource")) {
+            var tool = profile.getInspectionTool(name, project);
+            if (tool instanceof LocalInspectionToolWrapper local) tools.add(local);
+        }
+        var issues = InspectionEngine.inspectEx(tools, file, InspectionManager.getInstance(project), true,
+                                               ProgressManager.getInstance().getProgressIndicator());
+        var document = PsiDocumentManager.getInstance(project).getDocument(file);
+        for (var entry : issues.entrySet()) {
+            for (ProblemDescriptor problem : entry.getValue()) {
+                var fixes = problem.getFixes();
+                var line = document.getLineNumber(problem.getPsiElement().getTextOffset()) + 1;
+                if (fixes == null) continue;
+                for (var fix : fixes) out.add("fix\t" + entry.getKey() + "\t" + line + "\t" + fix.getName());
+            }
+        }
+    }
+}

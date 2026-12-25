@@ -1,0 +1,92 @@
+# Editor integration
+
+Start `java-lsp --stdio` and send LSP JSON-RPC messages with `Content-Length` framing. Supply `workspaceFolders` or `rootUri`. With no workspace root the server can still analyze open buffers and installed platform APIs. URI parameters use absolute `file:` URIs.
+
+## File synchronization
+
+Send `didOpen`, ordered incremental or full `didChange` notifications, `didSave` and `didClose`. Positions are zero-based UTF-16 code units. Use increasing document versions. Closing a document drops its unsaved overlay. Attach all three languages to a single server for live resolution and cross-language edits. Workspace folder changes and watched-file notifications refresh the disk snapshot.
+
+The server honors completion snippets, Markdown hover, hierarchical document symbols, versioned workspace edits, file operations and progress capabilities. It supports pull diagnostics with `previousResultId`, or push diagnostics for clients without pull support. Forward `$/cancelRequest` for superseded work. Discard outdated responses and request again against the latest document when the server reports a content change or a busy queue.
+
+## Optional initialization settings
+
+All keys go in `initializationOptions`. Omit settings for automatic discovery.
+
+| Key | Meaning |
+| --- | --- |
+| `trusted` | Boolean for all roots in this session. Avoid granting trust globally. |
+| `trustedRoots` | Array of absolute paths or folder URIs. Used when `trusted` is absent. Roots outside the list stay local. |
+| `offline` | Request offline imports, skip wrapper bootstrap and skip source downloads. The server uses installed tools. Cached artifacts and plugins must already be available. |
+| `downloadSources` | Set to `false` to keep definition requests local. |
+| `classpath` | Nonempty ordered array of JAR paths or directories of JARs. Replaces automatic imports, retaining the Java platform. Relative paths resolve against each workspace root. |
+| `release`, `javaHome` | Java API release as a number from 8 to 25 and an absolute JDK directory for local analysis. Imported targets use their own settings. |
+| `preview` | Boolean for preview API access in unmanaged files. Build targets use their preview flag. Enabling this does not add unsupported preview syntax. |
+| `kotlinVersion`, `scalaVersion` | Optional strings for language versions. Explicit settings precede target, source directive and library inference. |
+| `kotlinModule`, `kotlinFlags` | Module name for JVM name mangling and an array of Kotlin feature flags. |
+| `watchFiles` | Set to `false` to disable fallback filesystem watching. A client with dynamic registration supplies watched-file events. |
+| `disabledInspections`, `ignoredSizeTypes` | Lists of inspection identifiers and fully qualified types to ignore for the collection size inspection. |
+
+When trust is unspecified, handle `window/showMessageRequest` for each unfamiliar build root. Only the explicit **Trust and import** response allows execution. A build may run arbitrary project code even in offline mode. Keep credentials and proxy settings in the existing build environment.
+
+Through `workspace/executeCommand`, send `javaLsp.trust` with the root URI as its first argument, `javaLsp.reload` with no arguments, or `javaLsp.offline` with a boolean. Trust is session-local. Reload forces a scan and reimport of trusted builds. Quitting the server clears in-memory trust. `javaLsp.showCause` and `javaLsp.ignoreSizeType` are also used by returned code actions.
+
+## Dependency navigation
+
+A `textDocument/definition` or `textDocument/typeDefinition` request waits for the selected classpath and any source lookup. The server replies once with a standard file location. Clients can cancel the request. The Neovim adapter disables modelines, swap and edits for these files.
+
+- Local lookup covers JDK source ZIPs, Eclipse `sourcepath` attachments within the workspace, sources embedded in JARs, adjacent source archives, previous verified downloads and matching Maven, Gradle, Ivy and Coursier caches.
+- In trusted online builds, managed dependencies use the existing resolver. For unmanaged JARs, the server reads Maven metadata and checks the published binary fingerprint before downloading the sources classifier over HTTPS from Maven Central. When metadata is absent, it can look up the binary fingerprint at `central.sonatype.com`. The server sends coordinates or a SHA-1 fingerprint, never the contents of the binary. Repository fingerprints are matching identifiers. HTTPS authenticates the connection.
+- An unmanaged root with unspecified trust prompts only when local lookup misses. Answer `window/showMessageRequest` to finish that same jump. Declining, setting `trusted` to `false`, using `offline` or disabling `downloadSources` keeps source lookup local.
+- Downloaded classifiers live under `$XDG_CACHE_HOME/java-lsp/source-jars-v1`, keyed by binary fingerprint. Extracted documents live under `java-lsp/sources-v1` in the same cache. The default cache root is `~/.cache`. No source JAR is written into the project. Restarting offline reuses verified downloads.
+- Unpublished or mismatched artifacts, failed lookups, and missing declarations fall back to a read-only Java API outline. This view has signatures and available parameter names, without implementation bodies. The direct repository lookup has a 12-second deadline and a 64 MiB source archive limit. Individual source files are limited to 4 MiB. `javaLsp.reload` allows another attempt after a failed download.
+
+## Inspecting a dependency
+
+The following request helps explain why an import is offered for a test class or absent in production.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 21,
+  "method": "javaLsp/projectModel",
+  "params": {
+    "textDocument": {"uri": "file:///work/src/test/java/demo/JobTest.java"},
+    "className": "org.apache.spark.sql.SparkSession",
+    "includeAnalysis": true
+  }
+}
+```
+
+Read `target`, `scope`, `sourceRoots`, `sourceDependencies`, `release`, `jdk`, `archive`, `coordinates` and `dependencyModule`. Unknown values can be null. `stale` indicates an outstanding or failed model update. `incomplete` warns that some workspace data is missing. For an indexed Java document, `includeAnalysis` adds the version, source count and a `limited` flag for partial analysis. The model describes selected artifacts. Existing JARs elsewhere on disk need not belong to this target.
+
+## Additional requests
+
+These extensions are experimental. A position request has `textDocument` and `position` as in standard LSP. Editing requests return a `WorkspaceEdit` for the client to preview and apply. Include the relevant document version when available. A client that supports versioned edits must verify the versions before applying the changes. Public class file renames and moves need `documentChanges`, resource operation `rename` and failure handling `transactional` or `undo`.
+
+| Method | Input and result |
+| --- | --- |
+| `javaLsp/resolve` | Position. Inspect a binding's result type, declaration, parameters and JVM descriptor when available. `includeLocation: false` skips optional source lookup. Use standard definition requests for navigation. |
+| `javaLsp/beans` | Position on a supported Spring declaration or injection point. Returns candidate locations, type, qualifiers and status when recognized. |
+| `javaLsp/prepareChangeSignature` | Position. Returns the resolved declaration's name, owner, parameters, return type and version. |
+| `javaLsp/changeSignature` | Position plus `parameters`, optional `newName` and the declaration `version` from preparation. |
+| `javaLsp/move` | Document plus `newPackage` or `newUri`. Moves one compilation unit within its source root, preserving its filename. |
+| `javaLsp/extract` | Document and `range`. Use `kind` of `variable`, `constant` or `method`, with an optional `name`. |
+| `javaLsp/inline` | Position on a supported local variable or private method. |
+| `javaLsp/generate` | Class position. Choose `kind` from `getters`, `setters`, `accessors`, `constructor`, `toString`, `equalsHashCode`, `all`, `implement` and `override`. Optional `fields` or `methods` select members. |
+
+For a signature change, send the desired parameter order. Each integer denotes an existing zero-based parameter index. An object can rename or retype an existing parameter. Omitting an existing index removes that parameter. A new parameter requires a literal default for existing callers, written as source code.
+
+```json
+{
+  "textDocument": {"uri": "file:///work/src/main/java/demo/Greeting.java"},
+  "position": {"line": 6, "character": 17},
+  "version": 4,
+  "parameters": [
+    1,
+    {"index": 0, "name": "text"},
+    {"name": "suffix", "type": "String", "defaultValue": "\"!\""}
+  ]
+}
+```
+
+The server can refuse ambiguous or unsafe edits, including argument reordering that might change evaluation order. On a refusal, leave files untouched. If another edit or build refresh intervenes, repeat preparation before retrying.

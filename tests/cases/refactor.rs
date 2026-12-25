@@ -1,0 +1,684 @@
+use super::*;
+
+fn rename(c: &mut Client, u: &str, src: &str, mark: &str, name: &str) -> lsp_server::Response {
+    let mut p = at(u, src, mark);
+    p["newName"] = json!(name);
+    c.response("textDocument/rename", p)
+}
+fn changed(edit: &Value, uri: &str, s: &str) -> String {
+    let docs = edit["documentChanges"].as_array().unwrap();
+    let doc = docs
+        .iter()
+        .find(|x| x["textDocument"]["uri"] == uri)
+        .unwrap();
+    apply(s, &doc["edits"])
+}
+fn transactional() -> Value {
+    json!({"capabilities":{"workspace":{"workspaceEdit":{"documentChanges":true,"resourceOperations":["rename"],"failureHandling":"transactional"}}}})
+}
+
+#[test]
+fn shadowing_and_new_overload_capture_fail_without_mutation() {
+    let mut c = Client::start(Value::Null, Value::Null);
+    let s = "class Person {int x; int look(){int n = 0; return x + n;} void call(String s){} void take(Object o){} }";
+    let u = "file:///example/Orders.java";
+    let caller = r#"class Orders { void test(Person a){a.call("one");a.take("two");} }"#;
+    c.open(J, s);
+    c.open(u, caller);
+    c.ready();
+    for (old, new) in [("n =", "x"), ("call(", "take")] {
+        assert!(rename(&mut c, J, s, old, new).error.is_some());
+    }
+    assert_eq!(
+        c.call("textDocument/definition", at(u, caller, "take("))["range"]["start"],
+        pos(s, "take(")
+    );
+    let caller = caller.replace("\"two\"", "42");
+    c.change(u, 2, json!([{"text":caller}]));
+    let r = rename(&mut c, J, s, "call(", "take").result.unwrap();
+    assert!(changed(&r, u, &caller).contains("a.take(\"one\");a.take(42)"));
+    let r = rename(&mut c, J, s, "n =", "total").result.unwrap();
+    assert!(changed(&r, J, s).contains("int total = 0; return x + total"));
+    c.shutdown()
+}
+
+#[test]
+fn file_operations_need_rollback_and_cannot_overwrite() {
+    let java = "package example; public class Person { public Person(){} }";
+    let kt = "package demo\nimport example.Person as Subject\nfun fresh() = Subject()";
+    for caps in [
+        json!({"documentChanges":true}),
+        json!({"documentChanges":true,"resourceOperations":["rename"],"failureHandling":"abort"}),
+    ] {
+        let mut c = Client::init(json!({"capabilities":{"workspace":{"workspaceEdit":caps}}}));
+        c.open(J, java);
+        assert!(rename(&mut c, J, java, "Person", "Client").error.is_some());
+        c.shutdown()
+    }
+    let mut c = Client::init(transactional());
+    c.open(J, java);
+    c.open(K, kt);
+    let edit = rename(&mut c, J, java, "Person", "Client").result.unwrap();
+    assert!(changed(&edit, J, java).contains("public class Client { public Client()"));
+    assert_eq!(changed(&edit, K, kt), kt.replace("Person", "Client"));
+    let op = &edit["documentChanges"][2];
+    assert_eq!(op["kind"], "rename");
+    assert_eq!(op["newUri"], "file:///example/Client.java");
+    assert_eq!(op["options"]["overwrite"], false);
+    c.open(
+        "file:///example/Client.java",
+        "package example; class Other {}",
+    );
+    assert!(rename(&mut c, J, java, "Person", "Client").error.is_some());
+    let alias = rename(&mut c, K, kt, "Subject", "User").result.unwrap();
+    assert_eq!(alias["documentChanges"].as_array().unwrap().len(), 1);
+    assert_eq!(changed(&alias, K, kt), kt.replace("Subject", "User"));
+    c.shutdown()
+}
+
+#[test]
+fn kotlin_scala_properties_and_jvm_bridges() {
+    for (owner, model, java, expected) in [
+        (
+            K,
+            "data class Model(var name: String)",
+            "class A { String use(Model m){ m.setName(\"x\");return m.getName();} }",
+            "m.setLabel(\"x\");return m.getLabel()",
+        ),
+        (
+            S,
+            "case class Model(var name:String)",
+            "class A { String use(Model m){ m.name_$eq(\"x\");return m.name();} }",
+            "m.label_$eq(\"x\");return m.label()",
+        ),
+    ] {
+        let mut c = Client::start(Value::Null, Value::Null);
+        c.open(owner, model);
+        c.open(J, java);
+        let r = rename(&mut c, owner, model, "name", "label");
+        assert!(r.error.is_none(), "{r:?}");
+        let edit = r.result.unwrap();
+        assert!(changed(&edit, J, java).contains(expected));
+        c.shutdown()
+    }
+    let mut c = Client::start(Value::Null, Value::Null);
+    let model = r#"class Model {
+ @JvmName("exposed") fun value(s: String): String = s
+ @JvmOverloads fun label(s:String,n:Int=1):String = s
+}
+fun text(m:Model) = m.value("t") + m.label("v")"#;
+    let java =
+        r#"class A {String use(Model m){return m.exposed("a")+m.label("a")+m.label("b",2);} }"#;
+    c.open(K, model);
+    c.open(J, java);
+    let name = rename(&mut c, K, model, "value(", "render").result.unwrap();
+    assert_eq!(changed(&name, K, model), model.replace("value", "render"));
+    assert_eq!(name["documentChanges"].as_array().unwrap().len(), 1);
+    let overloads = rename(&mut c, K, model, "label(", "identifier")
+        .result
+        .unwrap();
+    assert_eq!(
+        changed(&overloads, J, java),
+        java.replace("label", "identifier")
+    );
+    c.shutdown()
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn respect_binary_overrides_and_method_references() {
+    let mut c = Client::start(Value::Null, Value::Null);
+    let s = r#"class Person implements Runnable {
+ @Override public void run() {}
+ String read(String s) { return s; }
+ int read(int i) {return i;}
+ java.util.function.Function<String,String> bind() {return this::read;}
+}"#;
+    c.open(J, s);
+    c.ready();
+    assert!(rename(&mut c, J, s, "run()", "execute").error.is_some());
+    let edit = rename(&mut c, J, s, "read(String", "parse").result.unwrap();
+    let src = changed(&edit, J, s);
+    assert!(
+        src.contains("int read(int i)") && src.contains("this::parse"),
+        "{src}"
+    );
+    c.shutdown()
+}
+
+#[test]
+fn mixed_signature_reordering_and_literal_argument() {
+    let mut c = Client::init(transactional());
+    let src = "class Person {String format(String name, int num){return name+num;} String go(){return format(\"x\",3);} }";
+    let k = "fun test(p:Person) = p.format(\"x\",3)";
+    let s = "object Use { def text(p:Person) = p.format(\"x\",3) }";
+    c.open(J, src);
+    c.open(K, k);
+    c.open(S, s);
+    let mut p = at(K, k, "format");
+    let info = c.call("javaLsp/prepareChangeSignature", p.clone());
+    assert_eq!(info["parameters"][0]["name"], "name");
+    assert_eq!(info["parameters"][1]["type"], "int");
+    p["parameters"] = json!([1,{"index":0,"name":"text"},{"name":"suffix","type":"String","defaultValue":"\"!\""}]);
+    p["newName"] = json!("render");
+    let edit = c.call("javaLsp/changeSignature", p.clone());
+    for (uri, code) in [(J, src), (K, k), (S, s)] {
+        let result = changed(&edit, uri, code);
+        assert!(result.contains("render(3, \"x\", \"!\")"), "{result}");
+        if uri == J {
+            assert!(result.contains("render(int num, String text, String suffix){return text+num;"))
+        }
+    }
+    for ps in [
+        json!([0]),
+        json!([0, 0]),
+        json!([0,{"index":1,"type":"String"}]),
+        json!([0,1,{"name":"newArg","type":"int","defaultValue":"danger()"}]),
+    ] {
+        p["parameters"] = ps;
+        assert!(
+            c.response("javaLsp/changeSignature", p.clone())
+                .error
+                .is_some()
+        );
+    }
+    c.shutdown()
+}
+
+#[test]
+fn signature_preserves_side_effects_and_body_bindings() {
+    let mut c = Client::init(transactional());
+    let s = "class Person { int read(int x){return 1;} int read(long x){return 2;} int calc(int i,int j){return read(i);} int f(){return calc(read(2),3);} }";
+    c.open(J, s);
+    c.ready();
+    let mut p = at(J, s, "calc(int");
+    for (ps, reason) in [
+        (json!([1, 0]), "side effects"),
+        (json!([{"index":0,"type":"long"},1]), "binding"),
+    ] {
+        p["parameters"] = ps;
+        let error = c
+            .response("javaLsp/changeSignature", p.clone())
+            .error
+            .unwrap();
+        assert!(error.message.contains(reason), "{error:?}");
+    }
+    p["parameters"] = json!([0]);
+    let edit = c.call("javaLsp/changeSignature", p);
+    let out = changed(&edit, J, s);
+    assert!(out.contains("int calc(int i)"));
+    assert!(out.contains("calc(read(2))"));
+    c.shutdown()
+}
+
+#[test]
+fn moving_packages_handles_siblings_static_grouped_aliases_and_fully_qualified_uses() {
+    let mut c = Client::init(transactional());
+    let person = "package example; public class Person { public Helper value; public static int read(){return 1;} }";
+    let helper = "package example; public class Helper { Person p; }";
+    let h = "file:///example/Helper.java";
+    let app = "file:///app/Main.java";
+    let s = "package app; import example.*; import static example.Person.read; class Main { Person p; example.Person q; int n=read(); }";
+    let sc =
+        "package app\nimport example.{Person => User, Helper}\nclass C { def run(user: User) = 1 }";
+    for (uri, src) in [(J, person), (h, helper), (app, s), (S, sc)] {
+        c.open(uri, src)
+    }
+    c.ready();
+    let params = json!({"textDocument":{"uri":J},"newPackage":"api.models"});
+    let edit = c.call("javaLsp/move", params.clone());
+    assert!(changed(&edit, J, person).contains("package api.models;\nimport example.Helper;"));
+    assert!(changed(&edit, h, helper).contains("import api.models.Person;"));
+    let text = changed(&edit, app, s);
+    assert!(text.contains("import static api.models.Person.read;"));
+    assert!(text.contains("import api.models.Person;"));
+    assert!(text.contains("api.models.Person q;"));
+    let text = changed(&edit, S, sc);
+    assert!(
+        text.contains("import example.{Helper}\nimport api.models.{Person => User}"),
+        "{text}"
+    );
+    let target = "file:///api/models/Person.java";
+    let mut expected = edit.clone();
+    let rename = expected["documentChanges"]
+        .as_array_mut()
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(rename["newUri"], target);
+    let will = c.call(
+        "workspace/willRenameFiles",
+        json!({"files":[{"oldUri":J,"newUri":target}]}),
+    );
+    assert_eq!(will, expected);
+    c.change(
+        h,
+        2,
+        json!([{"text":helper.replace("public class","class")}]),
+    );
+    assert!(c.response("javaLsp/move", params).error.is_some());
+    c.shutdown()
+}
+
+#[test]
+fn last_type_in_package_and_external_file_rename() {
+    let mut c = Client::init(transactional());
+    let person = "package example; public class Person {}";
+    let k = "package user\nimport example.*\nfun test(p:Person) = 1";
+    c.open(J, person);
+    c.open(K, k);
+    let edit = c.call(
+        "javaLsp/move",
+        json!({"textDocument":{"uri":J},"newPackage":"newplace"}),
+    );
+    assert_eq!(changed(&edit, K, k), k.replace("example.*", "newplace.*"));
+    let will = c.call(
+        "workspace/willRenameFiles",
+        json!({"files":[{"oldUri":J,"newUri":"file:///example/Client.java"}]}),
+    );
+    assert_eq!(changed(&will, K, k), k.replace("Person", "Client"));
+    assert_eq!(
+        changed(&will, J, person),
+        person.replace("Person", "Client")
+    );
+    assert_eq!(will["documentChanges"].as_array().unwrap().len(), 2);
+    c.shutdown()
+}
+
+fn selection(s: &str, text: &str) -> Value {
+    let a = s.find(text).unwrap();
+    let b = &s[..a + text.len()];
+    let end = json!({"line":b.matches('\n').count(),"character":b.rsplit('\n').next().unwrap().encode_utf16().count()});
+    json!({"start":pos(s,text),"end":end})
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn actions_extract_and_inline_have_checked_ranges() {
+    let src = "class Person {\r\n    int calc(int a, int b) {\r\n        /* 😀 */ int val = a * b;\r\n        return val + 2;\r\n    }\r\n}";
+    let mut c = Client::init(transactional());
+    c.open(J, src);
+    c.ready();
+    let range = selection(src, "a * b");
+    let actions = c.call(
+        "textDocument/codeAction",
+        json!({"textDocument":{"uri":J},"range":range,"context":{"only":["refactor.extract"]}}),
+    );
+    assert_eq!(actions.as_array().unwrap().len(), 2, "{actions}");
+    let out = changed(&actions[1]["edit"], J, src);
+    assert!(out.contains("private int extracted(int a, int b)"), "{out}");
+    assert!(!out.replace("\r\n", "").contains('\n'));
+    let p = pos(src, "val =");
+    let actions=c.call("textDocument/codeAction",json!({"textDocument":{"uri":J},"range":{"start":p,"end":p},"context":{"only":["refactor.inline"]}}));
+    assert_eq!(actions.as_array().unwrap().len(), 1, "{actions}");
+    let out = changed(&actions[0]["edit"], J, src);
+    assert!(
+        out.contains("return (a * b) + 2;") && out.contains("😀"),
+        "{out}"
+    );
+    c.shutdown();
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn unsafe_extraction_and_inline_are_rejected() {
+    let src = r#"class Person {
+        private int inc(int x){return x+x;}
+        private int dangerous(int x){return 1/x;}
+        private int safe(int x){return x;}
+        int test(boolean b, int x){
+            int a=inc(x++);
+            int n=x;
+            n++;
+            int repeated=dangerous(x);
+            int moved=safe(x);
+            if (b) return a;
+            return n + repeated + repeated + moved;
+        }
+        int change(int k){return k+k++;}
+        boolean condition(boolean b,String value){return b && value.isEmpty();}
+        int many(){int start=1; int end=2; return start+end;}
+    }"#;
+    let mut c = Client::init(transactional());
+    c.open(J, src);
+    c.ready();
+    for (text, kind, name, version) in [
+        ("k++", "variable", "m", 1),
+        ("k++", "method", "m", 1),
+        ("value.isEmpty()", "variable", "m", 1),
+        ("int start=1; int end=2;", "method", "m", 1),
+        ("return k+k++;", "method", "m", 1),
+        ("n++;", "method", "m", 1),
+        ("if (b) return a;", "method", "m", 1),
+        ("inc(x++)", "constant", "M", 1),
+        ("x+x", "variable", "x", 1),
+        ("x+x", "method", "class", 1),
+        ("x+x", "method", "ok", 0),
+    ] {
+        let r=c.response("javaLsp/extract",json!({"textDocument":{"uri":J},"range":selection(src,text),"kind":kind,"name":name,"version":version}));
+        assert!(r.error.is_some(), "{text} {r:?}");
+    }
+    for text in ["n=x", "inc(int", "repeated=", "moved=", "test("] {
+        let r = c.response("javaLsp/inline", at(J, src, text));
+        assert!(r.error.is_some(), "{text} {r:?}");
+    }
+    c.shutdown();
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn generate_checks_duplicates_and_offers_fixes() {
+    let src = "class Person implements Runnable {\n    private final String id;\n    int count;\n    String getId(){return id;}\n}";
+    let mut c = Client::init(transactional());
+    c.open(J, src);
+    c.ready();
+    for (needle, expected) in [
+        ("Person", "public void run()"),
+        ("id;", "public Person(String id, int count)"),
+    ] {
+        let actions=c.call("textDocument/codeAction",json!({"textDocument":{"uri":J},"range":selection(src,needle),"context":{"only":["quickfix"]}}));
+        assert_eq!(actions.as_array().unwrap().len(), 1, "{actions}");
+        let after = changed(&actions[0]["edit"], J, src);
+        assert!(after.contains(expected), "{after}");
+    }
+    let mut request = at(J, src, "Person");
+    request["kind"] = json!("accessors");
+    let edit = c.call("javaLsp/generate", request.clone());
+    let after = changed(&edit, J, src);
+    assert_eq!(after.matches("getId(").count(), 1);
+    assert!(after.contains("setCount(") && !after.contains("setId("));
+    request["fields"] = json!(["missing"]);
+    assert!(c.response("javaLsp/generate", request).error.is_some());
+    c.shutdown();
+}
+
+#[test]
+fn overloaded_method_passed_as_a_scala_function() {
+    let mut c = Client::start(Value::Null, Value::Null);
+    let s = r#"class Data {
+ def convert(x:String): Int = 0
+ def convert(x:Int): String = ""
+ def consume(f: String => Int): Int = 1
+ def use(d:Data):Int = d.consume(d.convert)
+}"#;
+    c.open(S, s);
+    c.ready();
+    let mut p = at(S, s, "convert)");
+    let def = c.call("textDocument/definition", p.clone());
+    assert_eq!(def["range"]["start"], pos(s, "convert(x:String)"));
+    p["context"] = json!({"includeDeclaration":true});
+    assert_eq!(
+        c.call("textDocument/references", p)
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let res = rename(&mut c, S, s, "convert)", "parse");
+    assert!(res.error.is_none(), "{res:?}");
+    assert_eq!(
+        changed(&res.result.unwrap(), S, s),
+        s.replace("convert(x:String)", "parse(x:String)")
+            .replace("d.convert", "d.parse")
+    );
+    c.shutdown();
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn kotlin_annotation_named_and_positional_java_arguments() {
+    let kotlin = "package api\nenum class Key { A, B }\nannotation class Tag(val value: String, val k: Key = Key.A)";
+    let java = r#"import api.*;
+@Tag("main") class Person {
+   @Tag(value = "other", k = Key.B) int id;
+   String show(Tag t) { return t.value(); }
+}"#;
+    let mut c = Client::init(transactional());
+    c.open(K, kotlin);
+    c.open(J, java);
+    c.ready();
+    let errors = |c: &mut Client| {
+        c.call("textDocument/diagnostic", json!({"textDocument":{"uri":J}}))["items"].clone()
+    };
+    assert_eq!(errors(&mut c), json!([]));
+    let def = c.call("textDocument/definition", at(J, java, "k ="));
+    assert_eq!(def["range"]["start"], pos(kotlin, "k: Key"));
+    let edit = rename(&mut c, J, java, "value =", "label").result.unwrap();
+    assert_eq!(changed(&edit, K, kotlin), kotlin.replace("value", "label"));
+    assert_eq!(
+        changed(&edit, J, java),
+        java.replace("value", "label")
+            .replace("(\"main", "(label = \"main")
+    );
+    for (v, invalid) in [(2, "@Tag"), (3, "@Tag(12)")] {
+        c.change(
+            J,
+            v,
+            json!([{"text":java.replace("@Tag(\"main\")",invalid)}]),
+        );
+        assert_eq!(errors(&mut c)[0]["code"], "J0200");
+    }
+    c.shutdown()
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn kotlin_multifile_facade_tracks_all_parts_and_common_sources() {
+    let second = "file:///example/Second.kt";
+    let common = "file:///example/Common.kt";
+    let pre =
+        "@file:kotlin.jvm.JvmMultifileClass\n@file:kotlin.jvm.JvmName(\"Tools\")\npackage api\n";
+    let a = format!("{pre}fun twice(n:Int) = n * 2\n");
+    let b = format!(
+        "{}fun triple(n:Int):Int = n * 3\nactual fun title(n:Int): String = \"value\"",
+        pre.replace("kotlin.jvm.", "")
+    );
+    let expect = "package api\nexpect fun title(n:Int): String";
+    let java = "import api.Tools; class Person { String show() { return Tools.title(Tools.twice(3) + Tools.triple(2)); } }";
+    let mut c = Client::init(transactional());
+    for (uri, code) in [
+        (second, b.as_str()),
+        (K, a.as_str()),
+        (common, expect),
+        (J, java),
+    ] {
+        c.open(uri, code)
+    }
+    c.ready();
+    let errors = |c: &mut Client| {
+        c.call("textDocument/diagnostic", json!({"textDocument":{"uri":J}}))["items"].clone()
+    };
+    assert_eq!(errors(&mut c), json!([]));
+    let def = c.call("textDocument/definition", at(J, java, "triple("));
+    assert_eq!(def["uri"], second);
+    assert_eq!(def["range"]["start"], pos(&b, "triple("));
+    for (name, target) in [("triple", second), ("twice", K), ("title", common)] {
+        let edit = rename(&mut c, J, java, name, "other").result.unwrap();
+        assert_eq!(changed(&edit, J, java), java.replace(name, "other"));
+        assert!(
+            edit["documentChanges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["textDocument"]["uri"] == target)
+        );
+    }
+    assert!(rename(&mut c, J, java, "twice", "triple").error.is_some());
+    assert!(rename(&mut c, J, java, "Tools", "Rename").error.is_some());
+    c.change(
+        second,
+        2,
+        json!([{"text":b.replace("triple(n:Int)","triple(n:String)")}]),
+    );
+    assert_eq!(errors(&mut c)[0]["code"], "J0201");
+    c.change(second, 3, json!([{"text":b}]));
+    assert_eq!(errors(&mut c), json!([]));
+    c.shutdown()
+}
+
+#[test]
+fn type_parameters_have_scoped_navigation_and_rename() {
+    let mut c = Client::start(Value::Null, Value::Null);
+    let s = "class Person<T extends Number & Comparable<T>, U> {
+      int T; T primary;
+      class Inner { T outer() { return primary; } }
+      <T> T id(T t) { return t; }
+      void test() { T++; }
+    }";
+    let k = "class Box<T : Any>(val x: T) {\n fun <T> echo(y: T): T = y\n fun get(): T = x\n}";
+    let a = "class Cell[+T](val x: T) { def get: T = x; def echo[T](y: T): T = y }";
+    for (u, s) in [(J, s), (K, k), (S, a)] {
+        c.open(u, s);
+    }
+    c.ready();
+    for (u, s, decl, usage, expected) in [
+        (
+            J,
+            s,
+            "T extends",
+            "T primary",
+            s.replace("T extends", "Elem extends")
+                .replace("Comparable<T>", "Comparable<Elem>")
+                .replace("T primary", "Elem primary")
+                .replace("T outer", "Elem outer"),
+        ),
+        (
+            K,
+            k,
+            "T : Any",
+            "T = x",
+            k.replace("T : Any", "Elem : Any")
+                .replace("x: T", "x: Elem")
+                .replace("T = x", "Elem = x"),
+        ),
+        (
+            S,
+            a,
+            "T](",
+            "T = x",
+            a.replace("+T]", "+Elem]")
+                .replace("x: T", "x: Elem")
+                .replace("T = x", "Elem = x"),
+        ),
+    ] {
+        let loc = c.call("textDocument/definition", at(u, s, usage));
+        assert_eq!(loc["range"]["start"], pos(s, decl), "{u}: {loc}");
+        let resp = rename(&mut c, u, s, usage, "Elem");
+        assert_eq!(
+            changed(
+                resp.result
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("{u}: {resp:?}")),
+                u,
+                s
+            ),
+            expected
+        );
+    }
+    for conflict in ["Number", "U"] {
+        assert!(rename(&mut c, J, s, "T outer", conflict).error.is_some());
+    }
+    let hover = c.call("textDocument/hover", at(J, s, "T outer"));
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("T extends Number & Comparable<T>"),
+        "{hover}"
+    );
+    let res = c.call("textDocument/completion", at(J, s, " primary"));
+    assert!(
+        res["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kind"] == 25 && i["label"] == "T")
+    );
+    c.shutdown();
+}
+
+#[test]
+fn constructor_signature_edits_follow_only_the_selected_overload() {
+    let mut c = Client::start(Value::Null, Value::Null);
+    let s = r#"class Person {
+        Person(String name, int n) {}
+        Person() {this("box", 5);}
+        Person(int n){this("other", n);}
+    }"#;
+    let u = "file:///example/Child.java";
+    let child = r#"class Child extends Person {
+        Child(){super("yes", 42);}
+        Person make(){return new Person("start", 2);}
+        Person other(){return new Person(7);}
+    }"#;
+    c.open(J, s);
+    c.open(u, child);
+    c.ready();
+    for (uri, code, mark) in [(J, s, "this("), (u, child, "super(")] {
+        let d = c.call("textDocument/definition", at(uri, code, mark));
+        assert_eq!(d["range"]["start"], pos(s, "Person(String"));
+    }
+    let sig = c.call("textDocument/signatureHelp", at(u, child, "42"));
+    let idx = sig["activeSignature"].as_u64().unwrap() as usize;
+    assert_eq!(
+        sig["signatures"][idx]["parameters"][1]["documentation"],
+        "n"
+    );
+    let mut change = at(u, child, "super(");
+    change["parameters"] = json!([1, 0]);
+    let edit = c.call("javaLsp/changeSignature", change.clone());
+    assert_eq!(
+        changed(&edit, J, s),
+        s.replace("String name, int n", "int n, String name")
+            .replace("\"box\", 5", "5, \"box\"")
+            .replace("\"other\", n", "n, \"other\"")
+    );
+    assert_eq!(
+        changed(&edit, u, child),
+        child
+            .replace("\"yes\", 42", "42, \"yes\"")
+            .replace("\"start\", 2", "2, \"start\"")
+    );
+    let reference = "class C {java.util.function.BiFunction<String,Integer,Person> f=Person::new;}";
+    c.open("file:///example/C.java", reference);
+    assert!(
+        c.response("javaLsp/changeSignature", change)
+            .error
+            .is_some()
+    );
+    c.open(
+        "file:///example/Implicit.java",
+        "class Implicit extends Person {}",
+    );
+    let mut implicit = at(J, s, "Person()");
+    implicit["parameters"] = json!([{"name":"flag","type":"boolean","defaultValue":"false"}]);
+    assert!(
+        c.response("javaLsp/changeSignature", implicit)
+            .error
+            .is_some()
+    );
+    c.shutdown();
+}
+
+#[test]
+fn escaped_kotlin_identifiers_preserve_jvm_names() {
+    let mut c = Client::start(Value::Null, json!({}));
+    c.ready();
+    let java = "public class Person { public String when() { return new Use().is(); } }";
+    let kotlin = r#"class Use {
+ fun `is`(): String = "value"
+ fun test(p: Person) = p.`when`()
+}"#;
+    c.open(J, java);
+    c.open(K, kotlin);
+    for (uri, code, name, target) in [(K, kotlin, "`when`()", J), (J, java, "is()", K)] {
+        let v = c.call("textDocument/definition", at(uri, code, name));
+        assert_eq!(v["uri"], target, "{v:?}");
+        let e = rename(&mut c, uri, code, name, "ready");
+        assert!(e.error.is_none(), "{e:?}");
+        for (u, s) in [(J, java), (K, kotlin)] {
+            assert!(changed(e.result.as_ref().unwrap(), u, s).contains("ready()"));
+        }
+    }
+    c.shutdown();
+}

@@ -1,0 +1,12 @@
+<idea-plugin>
+  <id>org.java_lsp.test.probe</id>
+  <name>Java LSP comparison fixture</name>
+  <vendor>java-lsp tests</vendor>
+  <version>1.0</version>
+  <idea-version since-build="252.28539" until-build="252.*"/>
+  <depends>com.intellij.modules.platform</depends>
+  <depends>com.intellij.java</depends>
+  <extensions defaultExtensionNs="com.intellij">
+    <appStarter id="java-lsp-probe" implementation="probe.EditorProbe"/>
+  </extensions>
+</idea-plugin>

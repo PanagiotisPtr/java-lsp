@@ -1,0 +1,270 @@
+"""Opt-in first-gd tests against Maven Central, isolated from editor and user caches."""
+from pathlib import Path
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess as sp
+import tempfile
+import urllib.request
+import zipfile
+
+from fixtures import ROOT
+
+JAVA = """import org.apache.commons.lang3.StringUtils;
+class JavaJob {
+    StringUtils utils;
+    String empty = StringUtils.EMPTY;
+    int a = StringUtils.indexOf("hello", "el");
+    int b = StringUtils.indexOf("hello", 'l');
+}
+"""
+KOTLIN = """import kotlin.Pair;
+import kotlin.text.Regex;
+class KotlinJob {
+    Regex pattern = new Regex("ab");
+    Pair<String, String> pair;
+    String first() { return pair.getFirst(); }
+    String use() { return pattern.replace("abc", "x"); }
+    boolean test() { return pattern.matches("abc"); }
+}
+"""
+SCALA = """import org.apache.spark.SparkConf;
+class Job {
+    SparkConf conf = new SparkConf(false);
+    SparkConf run() {
+        return conf.setAppName("smoke").setMaster("local")
+            .setExecutorEnv("KEY", "value").setJars(new String[]{"a.jar"});
+    }
+    String first() { return conf.get("key"); }
+    String second() { return conf.get("key", "default"); }
+}
+"""
+JAVA_CASES = [
+    ["StringUtils utils", "StringUtils.java", "java", "public class StringUtils", "StringUtils"],
+    ["EMPTY;", "StringUtils.java", "java", "String EMPTY =", "EMPTY"],
+    ['indexOf("hello", "el")', "StringUtils.java", "java", "indexOf(final CharSequence seq, final CharSequence searchSeq)", "indexOf"],
+    ['indexOf("hello", \'l\')', "StringUtils.java", "java", "indexOf(final CharSequence seq, final int searchChar)", "indexOf"],
+]
+KOTLIN_CASES = [
+    ["Regex pattern", "Regex.kt", "kotlin", "class Regex", "Regex"],
+    ["Pair<String", "Tuples.kt", "kotlin", "class Pair", "Pair"],
+    ["getFirst()", "Tuples.kt", "kotlin", "val first: A", "first"],
+    ["replace(", "Regex.kt", "kotlin", "fun replace(input: CharSequence, replacement: String)", "replace"],
+    ["matches(", "Regex.kt", "kotlin", "fun matches(input: CharSequence)", "matches"],
+]
+
+
+def spark_cases(extra):
+    cases = [
+        ["SparkConf conf", "class SparkConf(loadDefaults: Boolean)", "SparkConf"],
+        ["SparkConf(false)", "class SparkConf(loadDefaults: Boolean)", "SparkConf"],
+        ["setMaster(", "def setMaster(master: String)", "setMaster"],
+        ["setAppName(", "def setAppName(name: String)", "setAppName"],
+    ]
+    if extra:
+        cases.extend([
+            ["setExecutorEnv(", "def setExecutorEnv(variable: String, value: String)", "setExecutorEnv"],
+            ["setJars(", "def setJars(jars: Array[String])", "setJars"],
+            ['get("key")', "def get(key: String)", "get"],
+            ['get("key",', "def get(key: String, defaultValue: String)", "get"],
+        ])
+    return [[mark, "SparkConf.scala", "scala", line, word] for mark, line, word in cases]
+
+
+def materialize(group, name, version):
+    rel = f"{group.replace('.', '/')}/{name}/{version}/{name}-{version}.jar"
+    path = ROOT / "repo" / rel
+    if not path.exists():
+        url = f"https://repo.maven.apache.org/maven2/{rel}"
+        body = urllib.request.urlopen(url, timeout=30).read()
+        expected = urllib.request.urlopen(url + ".sha1", timeout=10).read().decode().strip()
+        assert hashlib.sha1(body).hexdigest() == expected
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+    return path
+
+
+def session(root, doc, cases, label, prompts=0, allow=True, **options):
+    config = root / "session.json"
+    report = root / "visited"
+    binary = Path(os.environ.get("JAVA_LSP", "target/release/java-lsp")).resolve()
+    config.write_text(json.dumps(dict(doc=str(doc), binary=str(binary), cases=cases, prompts=prompts,
+                                      allow=allow, options={"watchFiles": False, **options}, report=str(report))))
+    env = dict(os.environ, HOME=str(root / "home"), XDG_CACHE_HOME=str(root / "cache"),
+               XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
+               XDG_STATE_HOME=str(root / "state"))
+    for name in ("GRADLE_USER_HOME", "IVY_HOME", "COURSIER_CACHE", "MAVEN_REPO_LOCAL", "NVIM_APPNAME"):
+        env.pop(name, None)
+    print(label, flush=True)
+    sp.run([os.environ.get("NVIM_BIN", "nvim"), "--headless", "-i", "NONE", "-u", "NONE",
+            "-l", "tests/tools/navigation.lua", str(config)], check=True, env=env, timeout=55)
+    return [Path(p) for p in report.read_text().splitlines()]
+
+
+def archives(root):
+    return sorted((root / "cache/java-lsp/source-jars-v1").glob("*.jar"))
+
+
+def replay(root, doc, cases):
+    assert not archives(root)
+    cold = session(root, doc, cases, "Cold first gd", prompts=1)
+    jars = archives(root)
+    assert jars, "No downloaded classifier"
+    source = {}
+    for path in jars:
+        with zipfile.ZipFile(path) as jar:
+            for filename in jar.namelist():
+                key = Path(filename).name
+                if any(c[1] == key for c in cases):
+                    source.setdefault(key, set()).add(jar.read(filename))
+    for path in cold:
+        assert path.read_bytes() in source[path.name], path
+    stamps = [p.stat().st_mtime_ns for p in jars]
+    cached = session(root, doc, cases, "New process offline", offline=True, trusted=False)
+    assert cached == cold and [p.stat().st_mtime_ns for p in jars] == stamps
+
+
+STUB = [
+    ["SparkConf conf", "SparkConf.java", "java", "public class SparkConf implements ReadOnlySparkConf", "SparkConf"],
+    ["setAppName(", "SparkConf.java", "java", "setAppName(String name);", "setAppName"],
+    ["setExecutorEnv(", "SparkConf.java", "java", "setExecutorEnv(String variable, String value)", "setExecutorEnv"],
+    ["setJars(", "SparkConf.java", "java", "setJars(String[] jars)", "setJars"],
+    ['get("key")', "SparkConf.java", "java", "String get(String key)", "get"],
+]
+
+
+def restricted(root, doc):
+    for label, options in [
+            ("Trust declined", dict(prompts=1, allow=False)),
+            ("Explicitly untrusted", dict(trusted=False)),
+            ("Offline before download", dict(trusted=True, offline=True)),
+            ("Downloads disabled", dict(trusted=True, downloadSources=False))]:
+        paths = session(root, doc, STUB, label, **options)
+        assert not archives(root)
+        text = paths[0].read_text()
+        assert "import java.io.Serializable;" in text and "\n\n    public SparkConf setAppName" in text
+        for clutter in ("$default$", "$anonfun", "$$", "java.lang.String", "arg0"):
+            assert clutter not in text, clutter
+
+
+def local_sources(root, doc):
+    """Provide an explicitly attached source and exercise the no-sources fallback."""
+    source = """package demo;
+
+import java.util.ArrayList;
+import java.io.Closeable;
+import java.util.Date;
+import java.util.List;
+
+public final class Values<T> extends ArrayList<T> implements Closeable {
+    public Values(int capacity) { super(capacity); }
+    public void close() {}
+    public void push(long count, double score, String label, List<T> items) {}
+    public static void take(Date instant) {}
+    public static void take(java.sql.Date day) {}
+}
+"""
+    tmp = root / "build"
+    tmp.mkdir()
+    java = tmp / "Values.java"
+    java.write_text(source)
+    sp.run(["javac", "-g", "--release", "17", "-d", tmp, java], check=True)
+    lib = doc.parent / "lib/values.jar"
+    with zipfile.ZipFile(lib, "w") as jar:
+        jar.write(tmp / "demo/Values.class", "demo/Values.class")
+    doc.write_text("""import demo.Values;
+class Uses {
+    Values<String> values = new Values<>(10);
+    void run(java.sql.Date day, java.util.Date instant) {
+        values.push(10L, 3.14, "name", values);
+        Values.take(day);
+        Values.take(instant);
+    }
+}
+""")
+    cases = [
+        ["Values<String>", "Values.java", "java", "class Values<T> extends ArrayList<T> implements Closeable", "Values"],
+        ["Values<>", "Values.java", "java", "Values(int capacity)", "Values"],
+        ["push(", "Values.java", "java", "push(long count, double score, String label, List<T> items)", "push"],
+        ["take(day)", "Values.java", "java", "take(java.sql.Date day)", "take"],
+        ["take(instant)", "Values.java", "java", "take(Date instant)", "take"],
+    ]
+    paths = session(root, doc, cases, "No published sources", trusted=True)
+    assert "Source code is unavailable" in paths[0].read_text()
+    assert not archives(root)
+    with zipfile.ZipFile(doc.parent / "linked-archive.zip", "w") as jar:
+        jar.writestr("source-set/demo/Values.java", source)
+    cp = doc.parent / ".classpath"
+    cp.write_text('<classpath><classpathentry kind="lib" path="lib/values.jar" sourcepath="linked-archive.zip"/></classpath>')
+    paths = session(root, doc, cases, "Explicit local attachment", trusted=False, offline=True)
+    assert all(p.read_text() == source for p in paths)
+    cp.unlink()
+    with zipfile.ZipFile(lib, "a") as jar:
+        jar.writestr("demo/Values.java", source)
+    paths = session(root, doc, cases, "Source embedded in binary JAR", trusted=False, offline=True)
+    assert all(p.read_text() == source for p in paths)
+
+
+def recover(root, doc, lib):
+    binary = lib / "spark-core_2.13-4.2.1.jar"
+    sha = hashlib.sha1(binary.read_bytes()).hexdigest()
+    jar = next(p for p in archives(root) if p.name.startswith(sha))
+    pristine = jar.read_bytes()
+    jar.write_bytes(b"partial download")
+    session(root, doc, STUB, "Corrupt cache offline", offline=True)
+    session(root, doc, spark_cases(True), "Corrupt cache online", trusted=True)
+    assert jar.read_bytes() == pristine
+    jar.unlink()
+    # Find this unmanaged binary's sources in another tool's cache.
+    for rel in (".m2/repository/org/apache/spark/spark-core_2.13/4.2.1",
+                ".gradle/caches/modules-2/files-2.1/org.apache.spark/spark-core_2.13/4.2.1/hash",
+                ".ivy2/cache/org.apache.spark/spark-core_2.13/srcs",
+                ".cache/coursier/v1/https/repo1.maven.org/maven2/org/apache/spark/spark-core_2.13/4.2.1"):
+        local = root / "home" / rel / "spark-core_2.13-4.2.1-sources.jar"
+        local.parent.mkdir(exist_ok=True, parents=True)
+        local.write_bytes(pristine)
+        session(root, doc, spark_cases(False), f"Local cache {rel.split('/')[0]}", trusted=False)
+        local.unlink()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--proof", type=Path, help="Also test an existing Spark 4.2.1 Proof.java read-only")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        project = root / "unmanaged project"
+        lib = project / "lib"
+        lib.mkdir(parents=True)
+        for group, name, version in [
+            ("org.apache.commons", "commons-lang3", "3.17.0"),
+            ("org.jetbrains.kotlin", "kotlin-stdlib", "2.4.0"),
+            ("org.apache.spark", "spark-core_2.13", "4.2.1"),
+            ("org.apache.spark", "spark-common-utils_2.13", "4.2.1"),
+            ("org.scala-lang", "scala-library", "2.13.18"),
+        ]:
+            path = materialize(group, name, version)
+            shutil.copyfile(path, lib / ("renamed.jar" if name == "kotlin-stdlib" else path.name))
+        doc = project / "Job.java"
+        imports = []
+        classes = []
+        for line in (JAVA + KOTLIN + SCALA).splitlines():
+            (imports if line.startswith("import ") else classes).append(line)
+        doc.write_text("\n".join(imports + classes) + "\n")
+        restricted(root, doc)
+        replay(root, doc, JAVA_CASES + KOTLIN_CASES + spark_cases(True))
+        recover(root, doc, lib)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        doc = root / "local project/Uses.java"
+        (doc.parent / "lib").mkdir(parents=True)
+        local_sources(root, doc)
+    if args.proof:
+        with tempfile.TemporaryDirectory() as tmp:
+            replay(Path(tmp).resolve(), args.proof.resolve(), spark_cases(False))
+
+
+if __name__ == "__main__":
+    main()

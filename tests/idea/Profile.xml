@@ -1,0 +1,13 @@
+<profile version="1.0">
+  <option name="myName" value="JVM checks"/>
+  <inspection_tool class="DataFlowIssue" enabled="true" level="WARNING" enabled_by_default="true"/>
+  <inspection_tool class="ConstantValue" enabled="true" level="WARNING" enabled_by_default="true"/>
+  <inspection_tool class="NullableProblems" enabled="true" level="WARNING" enabled_by_default="true"/>
+  <inspection_tool class="IOResource" enabled="false" level="WARNING" enabled_by_default="false"/>
+  <inspection_tool class="DeclarativeUnresolvedReference" enabled="false" level="WARNING" enabled_by_default="false"/>
+  <inspection_tool class="AutoCloseableResource" enabled="true" level="WARNING" enabled_by_default="true"/>
+  <inspection_tool class="StringEquality" enabled="true" level="WARNING" enabled_by_default="true"/>
+  <inspection_tool class="SizeReplaceableByIsEmpty" enabled="true" level="WARNING" enabled_by_default="true"/>
+  <inspection_tool class="OptionalGetWithoutIsPresent" enabled="true" level="WARNING" enabled_by_default="true"/>
+  <inspection_tool class="ArrayEquals" enabled="true" level="WARNING" enabled_by_default="true"/>
+</profile>
