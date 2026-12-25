@@ -459,7 +459,7 @@ fn completion_replaces_only_the_identifier_at_a_utf16_cursor() {
             apply(s, &json!([row["textEdit"]])),
             s.replace("valυes", expected)
         );
-        assert!(row["data"].is_null());
+        assert_eq!(row["data"], json!({"javaLsp":[J,1,s.find('υ').unwrap()]}));
         let s = s.replace("valυes", "valυes /* keep */ ()");
         c.change(J, 2, json!([{"text":s}]));
         let items = complete(&mut c, J, &s, "υes");
@@ -516,6 +516,120 @@ fn classpath_completions_quickfix_and_snippet_negotiation() {
         "class Demo { int x = 1; }"
     );
     c.shutdown()
+}
+
+#[test]
+fn completion_documentation_follows_overrides_and_live_edits() {
+    let contract = "file:///Base.java";
+    let api = r#"package demo; interface Base<T> {
+  /** Fetch {@code T} using {@link #find(int) a key}.
+   * @param key intended key
+   * @return value
+   */ String find(T key);
+  /// Integer lookup.
+  int find(int index);
+}"#;
+    let code = r#"package demo;
+ /** Documented object. */
+ class Choice implements Base<String> {
+    /** Name of item. */ public String name;
+    /** Local override. {@inheritDoc} */ public String find(String key) {return "";}
+    public int find(int index) {return index;}
+    /** <b>Try</b> [click](file:///tmp/other) <img src='no'> */
+    public void escape(){}
+ }
+ interface Picker { int pick(int id); }
+ class Use { void run(Choice c){
+    String a = c.fi/*pick*/;
+    int b = c.fi/*integer*/;
+    String n = c.na/*field*/;
+    Choi/*class*/ thing;
+    c.es/*escape*/;
+    c.find("hello");
+    Picker f = c::fi/*ref*/;
+ } }"#;
+    let resolve = "completionItem/resolve";
+    for format in ["markdown", "plaintext"] {
+        let mut c = Client::init(json!({
+            "capabilities":{"textDocument":{"completion":{"completionItem":{"documentationFormat":[format]}}}},
+            "initializationOptions":{"offline":true}
+        }));
+        if format == "plaintext" {
+            c.ready();
+        }
+        c.open(contract, api);
+        c.open(J, code);
+        let item = complete(&mut c, J, code, "/*pick*/").remove(0);
+        assert_eq!(item["label"], "find");
+        assert!(item["documentation"].is_null());
+        let mut result = c.call(resolve, item.clone());
+        let doc = result
+            .as_object_mut()
+            .unwrap()
+            .remove("documentation")
+            .unwrap();
+        assert_eq!(doc["kind"], format);
+        let value = doc["value"].as_str().unwrap();
+        assert!(
+            value.starts_with("Local override. Fetch T using a key."),
+            "{value}"
+        );
+        assert!(value.contains("key intended key") && value.contains("Returns"));
+        assert_eq!(result, item);
+        for (marker, label, part) in [
+            ("/*integer*/", "find", "Integer lookup."),
+            ("/*class*/", "Choice", "Documented object."),
+            ("/*field*/", "name", "Name of item."),
+            (
+                "/*escape*/",
+                "escape",
+                if format == "markdown" {
+                    r"Try \[click\](file:///tmp/other)"
+                } else {
+                    "Try [click](file:///tmp/other)"
+                },
+            ),
+            ("/*ref*/", "find", "Integer lookup."),
+        ] {
+            let item = complete(&mut c, J, code, marker)
+                .into_iter()
+                .find(|r| r["label"] == label)
+                .unwrap();
+            assert_eq!(
+                c.call(resolve, item)["documentation"]["value"],
+                part,
+                "{marker}"
+            );
+        }
+        c.change(
+            contract,
+            2,
+            json!([{"text":api.replace("Fetch", "Update")}]),
+        );
+        let refreshed = c.call(resolve, item.clone());
+        assert!(
+            refreshed["documentation"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("Update T")
+        );
+        for method in ["textDocument/hover", "textDocument/signatureHelp"] {
+            let query = at(
+                J,
+                code,
+                if method.ends_with("hover") {
+                    "find(\"hello"
+                } else {
+                    "\"hello\""
+                },
+            );
+            let response = c.call(method, query);
+            assert!(response.to_string().contains("Update T"), "{response}");
+        }
+        c.change(J, 2, json!([{"text":code.replace("c.fi/*","c.find/*")}]));
+        assert_eq!(c.call(resolve, item.clone()), item);
+        c.shutdown()
+    }
 }
 
 #[test]

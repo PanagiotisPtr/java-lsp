@@ -29,7 +29,7 @@ impl Expected<'_> {
 }
 
 impl Resolver<'_> {
-    fn reference_site(&self, end: usize) -> Option<Site> {
+    pub(super) fn reference_site(&self, end: usize) -> Option<Site> {
         let t = &self.f.text;
         if t.word(end).ends_with(['>', ']']) {
             let bytes = t.tokens[end].bytes();

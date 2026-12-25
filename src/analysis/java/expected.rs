@@ -311,7 +311,9 @@ impl World {
         }
         if reference
             && node.kind() == "method_reference"
-            && let Some(mut target) = self.java(f)?.functional_goal(f, node.byte_range())
+            && let Some(mut target) = self
+                .java(f)
+                .and_then(|view| view.functional_goal(f, node.byte_range()))
         {
             for ty in std::iter::once(&mut target.ty)
                 .chain(&mut target.params)

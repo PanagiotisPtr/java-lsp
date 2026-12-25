@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as work:
         source = root / "Model.java"
         source.write_text(f"""package api;
 class Base<T> {{ public T value() {{ return null; }} }}
-public class Model extends Base<String> {{ public int since{v}() {{return {v};}} }}
+public class Model extends Base<String> {{ /** From release {v}. */ public int since{v}() {{return {v};}} }}
 """)
         declarations[v] = source.read_bytes()
         sp.run(["javac", "-Xlint:-options", "--release", str(v), "-d", root / str(v), source], check=True)
@@ -48,10 +48,16 @@ public class Model extends Base<String> {{ public int since{v}() {{return {v};}}
             methods = result["methods"]["api.Model"]
             assert [m["name"] for m in methods if m["name"].startswith("since")] == [f"since{v}"], methods
             assert next(m for m in methods if m["name"] == "value")["generic"][1] == "java.lang.String"
-            with Lsp(options={"release": release, "classpath": [str(first), str(second)]}) as lsp:
+            with Lsp(options={"release": release, "classpath": [str(first), str(second)],
+                              "trusted": False, "offline": True}) as lsp:
                 lsp.ready()
                 uri, text = probe.as_uri(), probe.read_text()
                 lsp.open(uri, text)
+                query = at(uri, text, text.index("since") + 3)
+                items = lsp.call("textDocument/completion", query)["items"]
+                item = next(i for i in items if i["label"] == f"since{v}")
+                doc = lsp.call("completionItem/resolve", item)["documentation"]
+                assert doc["value"] == f"From release {v}.", (first, release, doc)
                 for key in ["Model()", f"since{v}"]:
                     info = lsp.call("javaLsp/projectModel", at(uri, text, key))
                     assert info["className"] == "api.Model" and info["archive"] == str(first), info
@@ -60,7 +66,7 @@ public class Model extends Base<String> {{ public int since{v}() {{return {v};}}
                     loc = loc[0] if isinstance(loc, list) else loc
                     path = Path(unquote(urlparse(loc["uri"]).path))
                     assert path.read_bytes() == declarations[v], (first, release, key, path)
-    print("10 classpath and multi-release selections matched javac and opened the matching sources")
+    print("10 classpath and multi-release selections matched javac, documentation and source definitions")
     with Lsp(options={"release": 17, "classpath": [str(a), str(b)], "offline": True}) as lsp:
         lsp.ready()
         code = "class Use { api.Model value = new api.Model(); }"

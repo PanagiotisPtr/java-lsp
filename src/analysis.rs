@@ -4,6 +4,7 @@ mod actions;
 mod assist;
 mod calls;
 mod completion;
+mod documentation;
 mod editor;
 mod hierarchy;
 pub mod highlight;
@@ -67,6 +68,7 @@ pub struct World {
     pub hierarchy: bool,
     pub snippets: bool,
     pub completion_edits: bool,
+    pub completion_markdown: bool,
     pub markdown: bool,
     pub disabled_inspections: Arc<BTreeSet<String>>,
     pub ignored_size_types: Arc<BTreeSet<String>>,
@@ -270,6 +272,15 @@ impl World {
         owner: &str,
         m: Option<&Method>,
     ) -> Option<(Arc<File>, usize)> {
+        self.dependency_original(f, owner, m)
+            .or_else(|| crate::sources::fallback(self.libraries(f), owner, m))
+    }
+    fn dependency_original(
+        &self,
+        f: &File,
+        owner: &str,
+        m: Option<&Method>,
+    ) -> Option<(Arc<File>, usize)> {
         let libs = self.libraries(f);
         if let Some(location) = crate::sources::lookup(libs, owner, m) {
             return Some(location);
@@ -297,7 +308,7 @@ impl World {
         {
             return Some(location);
         }
-        crate::sources::fallback(libs, owner, m)
+        None
     }
     fn visible(&self, from: &File, uri: &str) -> bool {
         if from.uri == uri {
@@ -553,6 +564,9 @@ impl World {
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<Value, &'static str> {
         let search = Search { w: self, cancel };
+        if method == "completionItem/resolve" {
+            return Ok(self.resolve_completion(p));
+        }
         if method.starts_with("typeHierarchy/") || method.starts_with("callHierarchy/") {
             return search.hierarchy(method, &p["item"]);
         }

@@ -3,53 +3,6 @@ use super::*;
 use resolve::Entity;
 
 impl File {
-    fn documentation(&self, token: usize) -> Option<String> {
-        let t = &self.text;
-        let start = self
-            .classes
-            .iter()
-            .filter(|c| c.token == token)
-            .map(|c| c.span.start)
-            .chain(
-                self.methods
-                    .iter()
-                    .filter(|m| m.token == token)
-                    .map(|m| m.span.start),
-            )
-            .min()?;
-        let at = t.tokens.get(start)?.start();
-        let comments = &t.comments[..t.comments.partition_point(|c| c.end() <= at)];
-        let last = comments.last()?;
-        if !t.source[last.end()..at].trim().is_empty() {
-            return None;
-        }
-        let mut lines = vec![];
-        let text = &t.source[last.bytes()];
-        if let Some(doc) = text.strip_prefix("/**").and_then(|s| s.strip_suffix("*/")) {
-            for line in doc.lines() {
-                let line = line.trim();
-                lines.push(line.strip_prefix('*').unwrap_or(line).trim());
-            }
-        } else {
-            let mut end = at;
-            for comment in comments.iter().rev() {
-                let gap = &t.source[comment.end()..end];
-                if !gap.trim().is_empty() || gap.lines().count() > 2 {
-                    break;
-                }
-                let Some(line) = t.source[comment.bytes()].strip_prefix("///") else {
-                    break;
-                };
-                lines.push(line.trim());
-                end = comment.start()
-            }
-            lines.reverse();
-        }
-        let doc = lines.join("\n");
-        let text = doc.trim();
-        (!text.is_empty()).then(|| text.chars().take(8192).collect())
-    }
-
     pub(super) fn call_site(&self, offset: usize) -> Option<(usize, usize)> {
         let t = &self.text;
         let mut i = t.index(offset);
@@ -85,15 +38,14 @@ impl Resolver<'_> {
             e.display()
         };
         let label = scala::label(f.text.lang, &label);
-        let doc = if let Some((src, token)) = e.decl {
+        let doc = if let Some(m) = &e.member {
+            self.w.member_doc(f, i, m)
+        } else if let Some((src, token)) = e.decl {
             src.documentation(token)
+        } else if e.site.static_ {
+            self.w.class_doc(f, types::base(&e.site.ty))
         } else {
-            let method = e.member.as_ref().map(|m| &m.m);
-            let owner = method.map_or_else(|| types::base(&e.site.ty), |m| m.owner.as_str());
-            (method.is_some() || e.site.static_)
-                .then(|| self.w.dependency_declaration(f, owner, method))
-                .flatten()
-                .and_then(|(src, token)| src.documentation(token))
+            None
         };
         let (kind, mut value) = if self.w.markdown {
             let fence = "\x60\x60\x60";
@@ -111,13 +63,7 @@ impl Resolver<'_> {
         };
         if let Some(doc) = doc {
             value.push_str("\n\n");
-            // Comments may come from an untrusted dependency. Keep them literal.
-            for c in doc.chars() {
-                if self.w.markdown && "\\\x60*_<>&[]!#|".contains(c) {
-                    value.push('\\')
-                }
-                value.push(c)
-            }
+            value.push_str(&documentation::render(&doc, self.w.markdown));
         }
         json!({"contents":{"kind":kind,"value":value},"range":f.text.range(i)})
     }
@@ -188,7 +134,8 @@ impl World {
         }
         let signatures: Vec<_> = methods
             .iter()
-            .map(|item| {
+            .enumerate()
+            .map(|(index, item)| {
                 let m = &item.m;
                 let (args, _) = m.signature();
                 let params: Vec<_> = args
@@ -204,10 +151,13 @@ impl World {
                     })
                     .collect();
                 let mut info = json!({"label":item.display(f.text.lang),"parameters":params});
-                if let Some(src) = item.source
-                    && let Some(doc) = src.documentation(m.token)
-                {
-                    info["documentation"] = json!(doc)
+                let doc = if index == choice {
+                    self.member_doc(f, token, item)
+                } else {
+                    item.source.and_then(|src| src.documentation(m.token))
+                };
+                if let Some(doc) = doc {
+                    info["documentation"] = json!(documentation::render(&doc, false))
                 }
                 info
             })

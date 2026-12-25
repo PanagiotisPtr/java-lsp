@@ -150,7 +150,7 @@ fn capabilities(caps: &Value) -> Value {
         "workspaceSymbolProvider":true,"signatureHelpProvider":{"triggerCharacters":["(",","]},
         "implementationProvider":true,"typeHierarchyProvider":true,"callHierarchyProvider":true,
         "definitionProvider":true,"typeDefinitionProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"documentSymbolProvider":true,
-        "hoverProvider":true,"completionProvider":{"triggerCharacters":[".",":"]},"renameProvider":{"prepareProvider":true},
+        "hoverProvider":true,"completionProvider":{"resolveProvider":true,"triggerCharacters":[".",":"]},"renameProvider":{"prepareProvider":true},
         "executeCommandProvider":{"commands":["javaLsp.trust","javaLsp.reload","javaLsp.offline","javaLsp.showCause","javaLsp.ignoreSizeType"]},
         "workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true}}
     });
@@ -217,6 +217,9 @@ pub fn serve(conn: &Connection) -> Result<()> {
         preview_workspace_edits: caps["experimental"]["javaLsp"]["previewWorkspaceEdits"] == true,
         completion_edits: caps["experimental"]["javaLsp"]["completionEdits"] == true,
         markdown: caps["textDocument"]["hover"]["contentFormat"][0] == "markdown",
+        completion_markdown: caps["textDocument"]["completion"]["completionItem"]["documentationFormat"]
+            [0]
+            == "markdown",
         snippets: caps["textDocument"]["completion"]["completionItem"]["snippetSupport"] == true,
         hierarchy: caps["textDocument"]["documentSymbol"]["hierarchicalDocumentSymbolSupport"]
             == true,

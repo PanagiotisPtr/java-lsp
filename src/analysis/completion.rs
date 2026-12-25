@@ -1,5 +1,6 @@
 //! Rank visible declarations before reading class files or allocating LSP items.
 mod construct;
+mod docs;
 mod reference;
 use super::*;
 use std::collections::HashSet;
@@ -814,9 +815,7 @@ impl World {
             }
         }
         let mut result = items.finish(ready, snippets);
-        if (end > offset || self.completion_edits)
-            && let Some(rows) = result["items"].as_array_mut()
-        {
+        if let Some(rows) = result["items"].as_array_mut() {
             // An implicit insertion replaces only the typed prefix in many
             // clients. Replace the whole identifier but leave existing calls.
             let range = (end > offset).then(|| t.span(before.len()..end));
@@ -831,7 +830,12 @@ impl World {
                         || row["additionalTextEdits"].is_array()
                         || row["insertTextFormat"] == 2)
                 {
-                    row["data"] = json!({"javaLspSuffix":&t.source[offset..end]});
+                    row["data"]["javaLspSuffix"] = json!(&t.source[offset..end]);
+                }
+                if row["documentation"].is_null()
+                    && matches!(row["kind"].as_u64(), Some(2 | 4 | 5 | 7 | 8 | 10 | 13))
+                {
+                    row["data"]["javaLsp"] = json!([f.uri, f.ver, offset]);
                 }
             }
         }

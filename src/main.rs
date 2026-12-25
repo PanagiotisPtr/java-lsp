@@ -53,6 +53,7 @@ const METHODS: &[&str] = &[
     "textDocument/references",
     "textDocument/documentHighlight",
     "textDocument/completion",
+    "completionItem/resolve",
     "textDocument/codeAction",
     "textDocument/hover",
     "textDocument/documentSymbol",
