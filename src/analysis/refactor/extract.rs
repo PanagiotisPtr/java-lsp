@@ -197,6 +197,7 @@ impl Search<'_> {
             ("variable", "Extract local variable"),
             ("constant", "Extract constant"),
             ("method", "Extract method"),
+            ("parameter", "Extract parameter"),
         ] {
             if let Ok(edit) = self.extract(f, &json!({"range":p["range"],"kind":kind})) {
                 out.push(json!({"kind":"refactor.extract","title":title,"edit":edit}));
@@ -226,10 +227,10 @@ impl Search<'_> {
             .filter(|m| t.token_bytes(&m.body).is_some_and(|b| bytes.end < b.end))
             .ok_or("The selection must be inside one method body")?;
         let default = match kind {
-            "variable" => "value",
+            "variable" | "parameter" => "value",
             "method" => "extracted",
             "constant" => "VALUE",
-            _ => return Err("Expected method, variable or constant"),
+            _ => return Err("Expected method, variable, parameter or constant"),
         };
         let free = |name: &str| {
             !m.span.clone().any(|j| t.word(j) == name)
@@ -261,6 +262,19 @@ impl Search<'_> {
         let view = self.java_edit(f, p)?;
         let n = node(f, &bytes)?;
         let ty = view.selection(bytes.clone());
+        if kind == "parameter" {
+            if n.byte_range() != bytes {
+                return Err("Select one complete expression");
+            }
+            return self.extract_parameter(
+                f,
+                m,
+                &view,
+                n,
+                name,
+                &ty.ok_or("Select an expression with a denotable type")?,
+            );
+        }
         let src = &t.source[bytes.clone()];
         let nl = t.line_ending();
         let mut patch = Patch::default();

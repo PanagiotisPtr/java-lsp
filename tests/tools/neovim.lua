@@ -316,6 +316,28 @@ class Wrappers {
   end
   print("Primitive conversion and collection quick fixes with undo passed")
 
+  local original = "package demo; class Area { static int cost(int n){ /* 😀 */ return n * n + 1; } }"
+  local caller = "package demo; class Shop { int quote(int units){ return Area.cost(units); } }"
+  local area = open("demo/Area.java", "java", original)
+  local shop = open("demo/Shop.java", "java", caller)
+  ready(shop)
+  for _, key in ipairs({ "q", "a" }) do
+    cursor(area, "n * n")
+    vim.cmd("normal! v4l\027")
+    local diff = preview("'<,'>JavaLspExtract parameter total")
+    for _, word in ipairs({ "int total", "return total + 1", "cost(units, units * units)" }) do
+      assert(diff:find(word, 1, true), diff)
+    end
+    press(key)
+    if key == "a" then
+      includes(area, "int n, int total")
+      includes(shop, "Area.cost(units, units * units)")
+      vim.cmd("JavaLspUndo")
+    end
+    assert(content(area) == original and content(shop) == caller)
+  end
+  print("Visual parameter extraction, cross-file preview, cancellation and undo passed")
+
   local profile = [[package demo;
 class Profile implements java.io.Serializable {
     private static final long serialVersionUID = 1L;

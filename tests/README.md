@@ -83,6 +83,7 @@ python3 tests/tools/archives.py
 JAVA_HOME="$JDK25" python3 tests/tools/modules.py
 python3 tests/tools/transform.py 8 11 17 21
 python3 tests/tools/functions.py 8 11 17 21
+python3 tests/tools/parameters.py 8 11 17 21
 python3 tests/tools/imports.py 8 11 17 21
 python3 tests/tools/patterns.py 16 17 21
 python3 tests/tools/doc_links.py
@@ -104,6 +105,8 @@ python3 tests/tools/spring.py
 `patterns.py` takes target releases and checks each pattern-variable fix alone and together. Run it with JDK 25 for releases 16 through 25. With the production sources and classpath below, `python3 tests/tools/patterns.py --projects` on JDK 21 also compiles Commons Lang for Java 21 and Spring Core for Java 17. Where pattern matching changes branch instructions, the test compares the ordered symbolic operands reported by `javap`.
 
 `imports.py` compares 80 Java files with the IntelliJ results in `imports.tsv`. It checks repeatability, compiles the original and changed sources without debug offsets, compares every class file, runs the methods and checks documentation links with `javadoc`. With JDK 25 on `PATH` and in `JAVA_HOME` add `25` to the release list. Reproduce the observations with `--idea "$IDEA_HOME"` in the isolated IDE environment described below.
+
+`parameters.py` checks the 12 Extract Parameter examples in `Parameters.java` and their caller against `parameters.tsv`. Use `--idea /path/to/idea` to rerun the refactoring processor in the pinned IDE. The normal run compiles and executes the original, every single edit and the sequence of edits. It also checks nine evaluation and reference cases in `ParameterEffects.java`, stale versions and 19 unsafe or unsupported cases. With JDK 25, include `25` in the release list. The compiled `refactors.py --all` matrix also checks literal values across Java, Kotlin and Scala callers.
 
 `functions.py` compares Java lambda and method reference rewrites with the two IntelliJ inspections recorded in `functions.tsv`. It compiles each accepted edit in isolation, the original program and a combined edit, runs assertions on each, and checks the unsaved changes and undo. `spark.py --run` applies both directions to a mixed-language job and executes the original and revised RDD operations in one Spark session.
 

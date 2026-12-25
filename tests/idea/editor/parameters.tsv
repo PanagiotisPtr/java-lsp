@@ -1,0 +1,13 @@
+greet	(String text)	{ return text; }
+retry	(int count, int limit)	{ return count < limit; }
+mark	(String name, char separator)	{ return name + separator; }
+enable	(boolean first, boolean fallback)	{ return first ? first : fallback; }
+price	(int units, int cost, int subtotal)	{ return subtotal + cost; }
+mask	(int bits, int low)	{ return low; }
+square	(int side, int area)	{ return area; }
+scale	(double amount, double factor)	{ return amount * factor; }
+positive	(int value, boolean test)	{ return test ? value : 0; }
+names	(String start, String... values)	{ return start + values[0]; }
+repeat	(int value, int extra)	{ return value + extra + 4; }
+threshold	(long value, long limit)	{ return Math.min(value, limit); }
+main	(String[] args)	{ int n = 7, c = 5; assert greet("Hello").equals("Hello"); assert retry(2, 3) && !retry(3, 3); assert mark("key", ':').equals("key:"); assert !enable(false, false); assert price(n, c, n * c) == 40; assert mask(258, 258 & 255) == 2; assert square(n, n * n) == 49; assert scale(20, 1.5) == 30; assert positive(n, n > 0) == 7; assert names("@", "one", "two").equals("@one"); assert repeat(2, 4) == 10; assert threshold(101, 100L) == 100; }

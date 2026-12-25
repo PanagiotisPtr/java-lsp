@@ -208,13 +208,14 @@ def compare(source, classpath, expected_edits):
 
 def run_variants(work, release, sample, driver_name, programs):
     """Compile the original, every individual change and the combined edit in separate packages."""
-    driver = (BASE / f"{driver_name}.java").read_text()
+    driver = (BASE / f"{driver_name}.java").read_text() if driver_name != sample else None
     checks = []
     for i, program in enumerate(programs):
         package = f"case{i}"
         checks.append(f"{package}.{driver_name}.main(args);")
         for name, body in ((sample, program), (driver_name, driver)):
-            write(work / package / f"{name}.java", body.replace("package sample;", f"package {package};"))
+            if body is not None:
+                write(work / package / f"{name}.java", body.replace("package sample;", f"package {package};"))
     write(work / "Main.java", "class Main { public static void main(String[] args) throws Exception {" + "".join(checks) + "}}")
     sp.run(["javac", "-proc:none", "--release", str(release), "-d", work, *sorted(work.rglob("*.java"))], check=True)
     sp.run(["java", "-ea", "-cp", work, "Main"], check=True)

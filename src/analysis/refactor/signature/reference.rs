@@ -126,7 +126,9 @@ impl Plan {
             let name = patch.local(f, parameter(src, m, i));
             inputs.push(name.clone());
             let actual = &goal.params[i + skip];
-            if (types::boxed(actual) != actual) != (types::boxed(formal) != formal) {
+            if (types::boxed(actual) != actual) != (types::boxed(formal) != formal)
+                || self.uses(i) && actual != formal
+            {
                 let ty = r.w.scoped_ty(src, decl, &m.owner, formal);
                 let ty = source_type(&r.w.java_spelling(f, &ty.replace('$', ".")), Lang::Java)?;
                 let saved = patch.local(f, &format!("{name}Value"));
@@ -193,12 +195,12 @@ impl Plan {
         let mut args = vec![];
         for p in self.fixed(m) {
             args.push(if let Some(old) = p.index {
-                values.get(old).ok_or(UNSAFE)?.as_str()
+                values.get(old).ok_or(UNSAFE)?.clone()
             } else {
-                default_argument(p.default_value.as_deref().ok_or(UNSAFE)?, Lang::Java)?
+                p.initial(Lang::Java, |i| values.get(i).cloned().ok_or(UNSAFE))?
             });
         }
-        args.extend(inputs[fixed + skip..].iter().map(String::as_str));
+        args.extend_from_slice(&inputs[fixed + skip..]);
         lambda.push_str(&args.join(", "));
         lambda.push(')');
         if !conversions.is_empty() {

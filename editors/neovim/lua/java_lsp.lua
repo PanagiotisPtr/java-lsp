@@ -210,6 +210,19 @@ local function attach(c, buf)
       "implement", "override", "setters", "toString",
     })
   end)
+  api.nvim_buf_create_user_command(buf, "JavaLspExtract", function(arg)
+    local first, last = api.nvim_buf_get_mark(buf, "<"), api.nvim_buf_get_mark(buf, ">")
+    if arg.range == 0 or first[1] ~= arg.line1 or last[1] ~= arg.line2 or vim.fn.visualmode() ~= "v" then
+      return report("Select an expression or complete statements with v")
+    end
+    if #arg.fargs > 2 then return report("Expected an extraction kind and optional name") end
+    local params = vim.lsp.util.make_given_range_params(first, last, buf, "utf-16")
+    params.kind, params.name = arg.fargs[1], arg.fargs[2]
+    params.version = vim.lsp.util.buf_versions[buf]
+    request(buf, "javaLsp/extract", params)
+  end, { range = true, nargs = "+", force = true, complete = function(lead)
+    return vim.tbl_filter(function(s) return vim.startswith(s, lead) end, { "variable", "constant", "method", "parameter" })
+  end })
   cmd("ExtractInterface", function(arg)
     local params = current_position()
     params.kind = "interface"

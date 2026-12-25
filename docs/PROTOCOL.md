@@ -130,7 +130,7 @@ These extensions are experimental. A position request has `textDocument` and `po
 | `javaLsp/prepareChangeSignature` | Position. Returns the resolved declaration's name, owner, parameters, return type and version. |
 | `javaLsp/changeSignature` | Position plus `parameters`, optional `newName` and the declaration `version` from preparation. |
 | `javaLsp/move` | Document plus `newPackage` or `newUri`. Moves one compilation unit within its source root, preserving its filename. |
-| `javaLsp/extract` | Document and `range`. Use `kind` of `variable`, `constant`, `method` or `interface`, with an optional `name`. Interface extraction also accepts a `position`. |
+| `javaLsp/extract` | Document and `range`. Use `kind` of `variable`, `constant`, `method`, `parameter` or `interface`, with an optional `name`. Interface extraction also accepts a `position`. |
 | `javaLsp/inline` | Position on a supported local variable, private static constant or private method. |
 | `javaLsp/generate` | Class position. Choose `kind` from `getters`, `setters`, `accessors`, `constructor`, `toString`, `equalsHashCode`, `all`, `implement`, `override` and `delegate`. Optional `fields` or `methods` select members. |
 
@@ -139,6 +139,10 @@ For method generation, `methods` accepts names for all overloads or signatures s
 Inline replaces verified uses in the open Java document and removes the declaration. Constants must have a primitive or `String` type and a supported literal initializer. Private methods can contain local declarations and expression statements, with a final return expression for value methods. Where necessary the edit introduces typed locals to evaluate arguments once, in order. Unsupported control flow, ambiguous references, detached comments, complex receivers and changes to resolved overloads can prevent inlining.
 
 For Spring, `textDocument/implementation` on a supported injection point or `getBean(Type.class)` shows the selected candidates. Definition on the class literal remains Java navigation. String completion distinguishes qualifiers from registered names and aliases. The server models declarations in the workspace statically. It never creates an application context. Changing a registered name may add an explicit `name` to `@Resource` to preserve its target. Renames that would silently switch a known injection are rejected. Computed strings and application-specific registration still need review.
+
+For [Extract Parameter](https://www.jetbrains.com/help/idea/extract-parameter.html), use `kind: "parameter"` with the range of one Java expression. Include `version` from the open document. This replaces the selected occurrence with a new parameter, inserted before any varargs, and supplies the old value at each resolved call. It can adapt Java method references and update explicit Javadoc signatures. For example, extracting `x * x` from `square(int x)` changes `square(n)` to `square(n, n * n)`. An argument with side effects can require a local variable.
+
+Use a literal, a supported constant expression, or arithmetic and comparisons on unchanged primitive parameters. For Kotlin and Scala callers, the server can translate supported Java constants to literals in the caller's language. Computed expressions using parameters require Java callers. The server refuses edits that could change evaluation order, constant string identity or overload selection. Review public signature changes for users outside the indexed workspace.
 
 For `kind: "interface"`, position the cursor on a named type to extract its declared public instance methods, on one method for a single overload, or select a range containing the method names. An optional `methods` array selects all declared overloads of each given name. The edit creates a public interface in the same directory and changes the original type in one transaction. File creation and rollback support are required. The server refuses signatures that do not compile in the new scope.
 

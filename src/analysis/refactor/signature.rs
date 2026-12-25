@@ -1,5 +1,6 @@
 //! Parameter mappings are by original index. Never evaluate an argument
 //! twice, silently discard a side effect, or guess a method reference target.
+mod parameter;
 mod reference;
 use super::*;
 pub(super) use reference::capture_receiver;
@@ -40,6 +41,8 @@ struct Parameter {
     #[serde(rename = "type")]
     ty: Option<String>,
     default_value: Option<String>,
+    #[serde(skip)]
+    extracted: Option<parameter::Expression>,
 }
 pub(super) fn source_type(ty: &str, lang: Lang) -> Result<String, &'static str> {
     if ty.len() > 512
@@ -90,6 +93,14 @@ fn callable(f: &File, i: usize) -> Option<&Method> {
                             || c.name == m.owner && c.flags.intersects(Flags::ENUM | Flags::RECORD)
                     }))
     })
+}
+fn unchanged(m: &Method) -> Vec<Parameter> {
+    (0..m.params.len())
+        .map(|i| Parameter {
+            index: Some(i),
+            ..Default::default()
+        })
+        .collect()
 }
 fn fixed_len(m: &Method) -> usize {
     m.params
@@ -481,7 +492,9 @@ impl Plan {
                 text.push_str(&suffix)
             } else {
                 let ty = ty.ok_or("Missing parameter type")?;
-                default_argument(spec.default_value.as_deref().unwrap(), t.lang)?;
+                if spec.extracted.is_none() {
+                    default_argument(spec.default_value.as_deref().unwrap(), t.lang)?;
+                }
                 text.push_str(&if t.lang == Lang::Java {
                     format!("{ty} {name}")
                 } else {
@@ -663,8 +676,11 @@ impl Plan {
             .collect::<BTreeSet<_>>();
         let member = ent.member.as_ref().ok_or("Missing invocation signature")?;
         let formal = member.m.signature().0;
+        let computed = specs
+            .iter()
+            .any(|p| p.extracted.as_ref().is_some_and(|v| !v.inputs.is_empty()));
         let bind = args.iter().any(|(i, (_, range))| {
-            (changed_order || !kept.contains(i))
+            (changed_order || computed || !kept.contains(i))
                 && formal.get(*i).is_none_or(|ty| !movable(r, range, ty))
         });
         let temps = bind
@@ -673,6 +689,7 @@ impl Plan {
         let mut text = String::new();
         let mut gap = false;
         for spec in specs {
+            let added;
             let value = if let Some(i) = spec.index {
                 let Some((_, range)) = args.get(&i) else {
                     if !m.params[i].optional {
@@ -687,7 +704,33 @@ impl Plan {
                     t.code(range)
                 }
             } else {
-                default_argument(spec.default_value.as_deref().unwrap(), t.lang)?
+                added = spec.initial(t.lang, |i| {
+                    let range = &args.get(&i).ok_or("Missing parameter input")?.1;
+                    let ty = formal.get(i).ok_or("Missing parameter type")?;
+                    if let Some(names) = &temps {
+                        let name = &names[i];
+                        if literal_type(name).is_none() {
+                            return Ok(name.clone());
+                        }
+                    }
+                    // Use the formal type for arithmetic (an int actual
+                    // can be widened to long at the original call).
+                    let actual = r
+                        .java
+                        .as_ref()
+                        .and_then(|v| v.selection(t.token_bytes(range)?))
+                        .or_else(|| literal_type(t.word(range.end - 1)).map(str::to_owned))
+                        .ok_or("Unknown argument type")?;
+                    let raw = t.code(range);
+                    Ok(if &actual != ty {
+                        format!("(({ty}) {raw})")
+                    } else if range.len() > 1 {
+                        format!("({raw})")
+                    } else {
+                        raw.into()
+                    })
+                })?;
+                &added
             };
             if !text.is_empty() {
                 text.push_str(", ")
@@ -773,12 +816,7 @@ impl Search<'_> {
         {
             return None;
         }
-        let mut parameters = (0..m.params.len())
-            .map(|i| Parameter {
-                index: Some(i),
-                ..Default::default()
-            })
-            .collect::<Vec<_>>();
+        let mut parameters = unchanged(m);
         let mut watch = None;
         if let Some((name, ty, value)) = add {
             watch = Some(name);

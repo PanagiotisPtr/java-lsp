@@ -433,7 +433,19 @@ fn actions_extract_and_inline_have_checked_ranges() {
         "textDocument/codeAction",
         json!({"textDocument":{"uri":J},"range":range,"context":{"only":["refactor.extract"]}}),
     );
-    assert_eq!(actions.as_array().unwrap().len(), 2, "{actions}");
+    assert_eq!(actions.as_array().unwrap().len(), 3, "{actions}");
+    let parameter = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["title"] == "Extract parameter")
+        .unwrap();
+    let result = changed(&parameter["edit"], J, src);
+    assert!(
+        result.contains("int calc(int a, int b, int value)")
+            && result.contains("/* 😀 */ int val = value;"),
+        "{result}"
+    );
     let out = changed(&actions[1]["edit"], J, src);
     assert!(out.contains("private int extracted(int a, int b)"), "{out}");
     assert!(!out.replace("\r\n", "").contains('\n'));

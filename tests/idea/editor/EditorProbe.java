@@ -38,6 +38,23 @@ public final class EditorProbe implements ApplicationStarter {
             dumb.waitForSmartMode();
             var app = ApplicationManager.getApplication();
             var lines = new ArrayList<String>();
+            Path parameters = root.resolve("src/sample/Parameters.java");
+            if (Files.exists(root.resolve("parameter-checks.txt"))) {
+                PsiJavaFile file = javaFile(project, parameters);
+                for (String line : Files.readAllLines(parameters)) {
+                    if (!line.strip().startsWith("// ")) continue;
+                    String[] spec = line.strip().substring(3).split("\\|", 3);
+                    app.invokeAndWait(() -> extractParameter(project, file, spec));
+                }
+                app.invokeAndWait(() -> {
+                    for (PsiMethod m : file.getClasses()[0].getMethods()) {
+                        lines.add(m.getName() + "\t" + m.getParameterList().getText() + "\t"
+                            + m.getBody().getText().replaceAll("\\s+", " "));
+                    }
+                });
+                Files.write(Path.of(args.get(2)), lines);
+                System.exit(0);
+            }
             Path importTests = root.resolve("import-checks.txt");
             if (Files.exists(importTests)) {
                 var style = com.intellij.psi.codeStyle.JavaCodeStyleManager.getInstance(project);
@@ -95,6 +112,21 @@ public final class EditorProbe implements ApplicationStarter {
             t.printStackTrace();
             System.exit(1);
         }
+    }
+
+    private static void extractParameter(Project project, PsiJavaFile file, String[] spec) {
+        PsiMethod m = file.getClasses()[0].findMethodsByName(spec[0], false)[0];
+        PsiCodeBlock body = m.getBody();
+        int start = body.getTextOffset() + body.getText().indexOf(spec[2]);
+        PsiExpression expression = Objects.requireNonNull(com.intellij.psi.util.PsiTreeUtil.findElementOfClassAtRange(
+            file, start, start + spec[2].length(), PsiExpression.class));
+        var processor = new com.intellij.refactoring.introduceParameter.IntroduceParameterProcessor(
+            project, m, m, expression, expression, null, false, spec[1],
+            com.intellij.refactoring.introduceVariable.IntroduceVariableBase.JavaReplaceChoice.NO,
+            0, false, false, false, expression.getType(), it.unimi.dsi.fastutil.ints.IntList.of());
+        processor.setPreviewUsages(false);
+        processor.run();
+        PsiDocumentManager.getInstance(project).commitAllDocuments();
     }
 
     private static PsiJavaFile javaFile(Project project, Path name) {

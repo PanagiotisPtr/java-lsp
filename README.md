@@ -81,7 +81,7 @@ Most projects need no configuration file. Local analysis recognizes Java pins fr
 - Check Java errors, flow warnings and resource usage. Format Java code, add missing imports or organize imports with checks for symbol collisions and Javadoc links. In Neovim, use `:JavaLspAddMissingImports` or `:JavaLspOrganizeImports` to preview the changes.
 - Request a quick fix at an error to import or qualify a static member, create missing types, members, parameters or locals from usage, handle checked exceptions, convert a value or repair a missing return. The server checks proposed repairs against a temporary revision before returning edits.
 - Use Java code actions to switch between a forwarding lambda and a method reference, including calls inside stream and Spark pipelines.
-- Rename across languages, move files, change parameters, extract an interface, extract or inline selected Java code and generate common members. The server returns edits for the client to review. Keep a clean working tree before broad refactorings.
+- Rename across languages, move files, change signatures, extract interfaces and turn selected Java expressions into parameters, local variables, constants or methods. Inline selected Java declarations and generate common members. The server returns edits for the client to review. Keep a clean working tree before broad refactorings.
 - Resolve common Lombok-generated members and inspect candidate Spring beans. Dynamic framework behavior has [known limits](docs/COMPATIBILITY.md).
 
 ## Troubleshooting
