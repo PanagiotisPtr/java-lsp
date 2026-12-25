@@ -504,9 +504,9 @@ impl Plan {
                 }
             }
         }
-        let erased = |args: &[String]| {
+        let erased = |method: &Method, args: &[String]| {
             args.iter()
-                .map(|ty| types::erase(&search.w.ty(f, ty)))
+                .map(|ty| search.w.erased_parameter(f, method, ty))
                 .collect::<Vec<_>>()
         };
         let target = self.rename.as_ref().unwrap_or(&m.name);
@@ -515,7 +515,7 @@ impl Plan {
                 && x.owner == m.owner
                 && x.name == *target
                 && !x.field()
-                && erased(&x.args) == erased(&types)
+                && erased(x, &x.args) == erased(m, &types)
         }) {
             return Err("The new parameter list conflicts with another overload");
         }

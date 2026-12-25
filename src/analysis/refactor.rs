@@ -445,8 +445,8 @@ impl<'a> Search<'a> {
                             && (m.field()
                                 || v.args.len() == m.args.len()
                                     && v.args.iter().zip(&m.args).all(|(a, b)| {
-                                        types::erase(&self.w.ty(file, a))
-                                            == types::erase(&self.w.ty(f, b))
+                                        self.w.erased_parameter(file, v, a)
+                                            == self.w.erased_parameter(f, m, b)
                                     }))
                             || m.flags.contains(Flags::PROPERTY)
                                 && (v.name == getter && v.args.is_empty()

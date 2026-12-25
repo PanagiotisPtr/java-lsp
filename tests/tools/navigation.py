@@ -41,6 +41,22 @@ class Job {
     String second() { return conf.get("key", "default"); }
 }
 """
+DOCS = """/**
+ * See {@link SparkConf#setAppName(String)}.
+ * See {@link StringUtils#indexOf(CharSequence, int)} and
+ * {@linkplain Regex#replace(CharSequence, String) the pattern}.
+ * @see SparkConf#get(String)
+ * @see SparkConf#get(String, String)
+ */
+class Guide {}
+"""
+DOC_CASES = [
+    ["setAppName(String)", "SparkConf.scala", "scala", "def setAppName(name: String)", "setAppName"],
+    ["indexOf(CharSequence, int)", "StringUtils.java", "java", "indexOf(final CharSequence seq, final int searchChar)", "indexOf"],
+    ["replace(CharSequence, String)", "Regex.kt", "kotlin", "fun replace(input: CharSequence, replacement: String)", "replace"],
+    ["get(String)", "SparkConf.scala", "scala", "def get(key: String)", "get"],
+    ["get(String, String)", "SparkConf.scala", "scala", "def get(key: String, defaultValue: String)", "get"],
+]
 JAVA_CASES = [
     ["StringUtils utils", "StringUtils.java", "java", "public class StringUtils", "StringUtils"],
     ["EMPTY;", "StringUtils.java", "java", "String EMPTY =", "EMPTY"],
@@ -290,9 +306,9 @@ def main():
         classes = []
         for line in (JAVA + KOTLIN + SCALA).splitlines():
             (imports if line.startswith("import ") else classes).append(line)
-        doc.write_text("\n".join(imports + classes) + "\n")
+        doc.write_text("\n".join(imports + classes) + "\n" + DOCS)
         restricted(root, doc)
-        replay(root, doc, JAVA_CASES + KOTLIN_CASES + spark_cases(True))
+        replay(root, doc, DOC_CASES + JAVA_CASES + KOTLIN_CASES + spark_cases(True))
         recover(root, doc, lib)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()

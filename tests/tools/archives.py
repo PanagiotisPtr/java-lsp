@@ -172,3 +172,50 @@ class Client extends Outer {
                 probe.write_text(applied)
                 sp.run([*cmd, "-Xlint:rawtypes", "-Werror", "-cp", lib, "-d", root/"classes", probe], check=True)
     print("Cold and cached generic constructor suggestions compiled with their imports")
+
+    # A generic type variable has a different erasure in each overload.
+    bound = root / "Bound.java"
+    body = """package api;
+public class Bound {
+  public static <T extends Number> String show(T n){return "number";}
+  public static <T extends CharSequence> String show(T text){return "text";}
+  public static <T> String show(T value){return "value";}
+}
+"""
+    bound.write_text(body)
+    lib = root / "bounds.jar"
+    sp.run([*cmd, "-parameters", "-d", root/"bounds", bound], check=True)
+    sp.run(["jar", "cf", lib, "-C", root/"bounds", "."], check=True)
+    with zipfile.ZipFile(root/"bounds-sources.jar", "w") as jar:
+        jar.writestr("api/Bound.java", body)
+    source = """import api.Bound;
+/** {@link Bound#show(Number)} {@link Bound#show(CharSequence)} {@link Bound#show(Object)} */
+class Client {
+  public static void main(String[] args) {
+    System.out.print(Bound.show(3) + Bound.show("ok") + Bound.show(new Object()));
+  }
+}
+"""
+    probe = root / "Client.java"
+    probe.write_text(source)
+    sp.run([*cmd, "-cp", lib, "-d", root/"bounds", probe], check=True)
+    assert sp.check_output(["java", "-cp", root/"bounds", "Client"]) == b"numbertextvalue"
+    for compiled in [False, True]:
+        with Lsp(options={"release": 17, "classpath": [str(lib)] if compiled else [],
+                          "trusted": False, "offline": True}) as lsp:
+            lsp.ready()
+            if not compiled:
+                lsp.open(bound.as_uri(), body)
+            lsp.open(uri, source)
+            for ty, arg, name in [("Number", "3", "n"), ("CharSequence", '"ok"', "text"), ("Object", "new Object()", "value")]:
+                help_ = lsp.call("textDocument/signatureHelp", at(uri, source, arg))
+                labels = [r["label"] for r in help_["signatures"]]
+                assert len(set(labels)) == 3, help_
+                active = help_["signatures"][help_["activeSignature"]]
+                assert active["parameters"][0]["documentation"] == name, (compiled, ty, help_)
+                for key in [ty, arg]:
+                    dest = lsp.call("textDocument/definition", at(uri, source, f"show({key})"))
+                    dest = dest[0] if isinstance(dest, list) and len(dest) == 1 else dest
+                    assert dest["range"]["start"] == at(uri, body, f"show(T {name})")["position"], dest
+                    assert Path(unquote(urlparse(dest["uri"]).path)).read_text() == body
+    print("Three generic overloads matched javac in signature help, Javadoc and source and binary definitions")

@@ -165,7 +165,17 @@ impl World {
                         param
                     })
                     .collect();
-                let mut info = json!({"label":item.display(f.text.lang),"parameters":params});
+                let mut label = item.display(f.text.lang);
+                if f.text.lang == Lang::Java && !m.types.is_empty() {
+                    let formals = m
+                        .types
+                        .iter()
+                        .map(|p| p.label(Lang::Java))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    label = format!("<{formals}> {label}");
+                }
+                let mut info = json!({"label":label,"parameters":params});
                 if let Some(doc) = doc {
                     info["documentation"] = json!(documentation::render(&doc, false))
                 }

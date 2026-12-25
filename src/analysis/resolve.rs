@@ -59,7 +59,7 @@ impl<'a> Entity<'a> {
             precise: true,
         }
     }
-    fn member(member: Member<'a>, ty: String) -> Self {
+    pub(super) fn member(member: Member<'a>, ty: String) -> Self {
         Self {
             decl: member.decl(),
             site: Site {
@@ -191,7 +191,7 @@ impl<'a> Resolver<'a> {
             traversal: self.traversal.clone(),
         })
     }
-    fn class(&self, i: usize, ty: &str) -> Option<Entity<'a>> {
+    pub(super) fn class(&self, i: usize, ty: &str) -> Option<Entity<'a>> {
         let name = if self.f.text.lang == Lang::Kotlin
             && self.f.classes.len() > 1
             && !ty.contains('.')

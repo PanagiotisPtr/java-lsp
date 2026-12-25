@@ -705,7 +705,7 @@ impl Libraries {
                     continue;
                 }
                 let m = m.specialize(&env);
-                if signatures.insert(m.dispatch_key(crate::text::Lang::Java, types::erase)) {
+                if signatures.insert(m.dispatch_key(crate::text::Lang::Java, |t| m.erased_arg(t))) {
                     found.push(m)
                 }
             }

@@ -1165,6 +1165,28 @@ impl World {
         }
     }
 
+    pub(super) fn erased_parameter(&self, f: &File, m: &Method, ty: &str) -> String {
+        if f.text.lang != Lang::Java {
+            return types::erase(&self.ty(f, ty));
+        }
+        let mut erased = m.erased_arg(ty);
+        if erased.contains('.') {
+            return erased;
+        }
+        let name = erased.trim_end_matches("[]");
+        if !m.static_()
+            && f.owner(m.token).is_some_and(|c| !c.types.is_empty())
+            && let Some(bounds) = self.variable_bounds(f, m.token, name)
+        {
+            let base = bounds
+                .first()
+                .map_or("java.lang.Object", |s| types::base(s));
+            erased.replace_range(..name.len(), base);
+            return erased;
+        }
+        self.ty_at(f, m.token, &erased)
+    }
+
     // For C[X] <: View[X], selecting through C[String] must first
     // specialize the bound to View[String], then select its members.
     pub(super) fn variable_bounds(&self, f: &File, at: usize, ty: &str) -> Option<Vec<String>> {
@@ -1991,6 +2013,14 @@ impl World {
                     m.generic = Some((args.iter().map(|v| ty(v)).collect(), ty(r)));
                 }
                 let key = m.dispatch_key(f.text.lang, |ty| {
+                    if let Some(src) = source
+                        && src.text.lang == Lang::Java
+                    {
+                        return self.erased_parameter(src, &m, ty);
+                    }
+                    if source.is_none() && !m.flags.intersects(Flags::KOTLIN | Flags::SCALA) {
+                        return m.erased_arg(ty);
+                    }
                     let erased = types::erase(ty);
                     if let Some(src) = source
                         && !erased.contains('.')

@@ -147,3 +147,51 @@ fn rename_a_generic_override_family_once() {
     }
     c.shutdown()
 }
+
+#[test]
+fn javadoc_links_disambiguate_by_erasure_and_ignore_example_text() {
+    let mut c = Client::start(Value::Null, json!({"release":25,"offline":true}));
+    let src = r#"package demo;
+/// See 🌱 [Page#read(int)] and [Page].
+/// `[Page#read(long)]` and [read](https://example.test).
+/// ~~~java
+/// {@link #read(byte)}
+/// ~~~
+class Page {
+  String read(int i) {return "";}
+  String read(long n) {return "";}
+  String read(byte b) {return "";}
+  /** {@link #read} and {@link #read(short)}.
+   * {@code {@link #read(int x)}} and {@linkplain
+   * Page#read(long n) read-label}.
+   * @see Page#read(byte b)
+   */
+  void run() {}
+}"#;
+    c.open(J, src);
+    for (from, to) in [
+        ("read(int)]", "read(int i)"),
+        ("Page].", "Page {"),
+        ("read(long n) read-label", "read(long n) {"),
+        ("read(byte b)\n", "read(byte b) {"),
+    ] {
+        let d = c.call("textDocument/definition", at(J, src, from));
+        assert_eq!(d["range"]["start"], pos(src, to), "{from} {d}");
+    }
+    for from in [
+        "read(long)]",
+        "read](",
+        "read(byte)}",
+        "read(int x)",
+        "read(short)",
+        "read-label",
+    ] {
+        let d = c.call("textDocument/definition", at(J, src, from));
+        assert!(d.is_null(), "{from} {d}");
+    }
+    let p = at(J, src, "read} and");
+    let all = c.call("textDocument/definition", p.clone());
+    assert_eq!(all.as_array().unwrap().len(), 3);
+    assert!(c.call("textDocument/prepareRename", p).is_null());
+    c.shutdown()
+}

@@ -649,23 +649,49 @@ impl World {
             }
             return Ok(self.completion(f, offset));
         }
-        let direct = t.at(offset);
-        let doc = if direct.is_none() {
-            f.doc_parameter_at(offset)
+        let (i, doc, linked) = if let Some(i) = t.at(offset) {
+            if method == "javaLsp/resolve"
+                && let Some(v) = self.java(f)
+                && let Some(value) = v.probe(self, f, i)
+            {
+                return Ok(value);
+            }
+            (i, None, None)
+        } else if let Some(owner) = f.documented_at(offset) {
+            if let Some((token, range)) = f
+                .parameter_links(owner)
+                .into_iter()
+                .find(|(_, r)| r.start <= offset && offset <= r.end)
+            {
+                (token, Some(range), None)
+            } else if let Some((range, mut choices)) =
+                Resolver::outline(self, f).doc_link(owner, offset)
+            {
+                if matches!(
+                    method,
+                    "textDocument/prepareRename"
+                        | "textDocument/rename"
+                        | "javaLsp/changeSignature"
+                        | "javaLsp/prepareChangeSignature"
+                ) {
+                    return Ok(Value::Null);
+                }
+                if choices.len() != 1 {
+                    return Ok(self.link_alternatives(f, method, range, choices));
+                }
+                (owner, Some(range), choices.pop())
+            } else {
+                return Ok(Value::Null);
+            }
         } else {
-            None
-        };
-        let Some(i) = direct.or_else(|| doc.as_ref().map(|(i, _)| *i)) else {
             return Ok(Value::Null);
         };
-        if method == "javaLsp/resolve"
-            && let Some(v) = self.java(f)
-            && let Some(value) = v.probe(self, f, i)
-        {
-            return Ok(value);
-        }
-        let resolver = Resolver::new(self, f);
-        let Some(entity) = resolver.at(i) else {
+        let resolver = if linked.is_some() {
+            Resolver::outline(self, f)
+        } else {
+            Resolver::new(self, f)
+        };
+        let Some(entity) = linked.or_else(|| resolver.at(i)) else {
             if matches!(method, "textDocument/rename" | "javaLsp/changeSignature") {
                 return Err("The symbol could not be resolved");
             }
@@ -687,7 +713,7 @@ impl World {
             "javaLsp/resolve" => Ok(
                 json!({"result":entity.result_type(f.text.lang),"precise":entity.precise,"issue":entity.issue,
                "owner":entity.member.as_ref().map(|m|scala::unscoped(&m.m.owner)),"name":entity.member.as_ref().map(|m|&m.m.name),
-               "arguments":entity.member.as_ref().map(|x|x.m.signature().0),
+               "arguments":entity.member.as_ref().map(|x|if doc.is_some() && x.source.is_none(){ x.m.args.as_slice() } else {x.m.signature().0}),
                "location":if p["includeLocation"]==false || f.text.lang==Lang::Java && p["includeLocation"]!=true{None}else{entity.location(self,f)}}),
             ),
             "textDocument/references" | "textDocument/documentHighlight" => {
@@ -714,7 +740,7 @@ impl World {
             ),
             _ => Err("Unsupported request"),
         };
-        if let Some((_, range)) = doc
+        if let Some(range) = doc
             && matches!(method, "textDocument/hover" | "textDocument/prepareRename")
         {
             let mut value = result?;

@@ -1,5 +1,6 @@
 //! Render documentation from live declarations and local source attachments.
 //! Only markup generated here is active. Never follow links or include files.
+mod links;
 use super::*;
 use std::ops::Range;
 
@@ -240,6 +241,48 @@ fn lines(raw: &str) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
+fn markup(raw: &str) -> impl Iterator<Item = (usize, &str, Option<usize>)> {
+    let mut braces = 0usize;
+    let mut fence = None;
+    let mut pre = false;
+    lines(raw)
+        .filter(|(_, l)| !l.is_empty())
+        .map(move |(pos, line)| {
+            let mut prose = (braces == 0 && !pre && fence.is_none()).then_some(0);
+            // Code examples can contain text that looks like a real block tag.
+            if let Some(mark) = fence {
+                if line.starts_with(mark) {
+                    fence = None;
+                }
+            } else if braces == 0 && !pre && (line.starts_with("```") || line.starts_with("~~~")) {
+                fence = Some(&line[..3])
+            } else {
+                if line.contains("<pre") {
+                    pre = true;
+                }
+                if line.contains("</pre>") {
+                    pre = false;
+                }
+                let mut chars = line.char_indices().peekable();
+                while let Some((i, c)) = chars.next() {
+                    match c {
+                        '{' if braces > 0 || chars.peek().is_some_and(|(_, ch)| *ch == '@') => {
+                            braces += 1
+                        }
+                        '}' if braces > 0 => {
+                            braces -= 1;
+                            if braces == 0 && !pre && prose.is_none() {
+                                prose = Some(i + 1)
+                            }
+                        }
+                        _ => (),
+                    }
+                }
+            }
+            (pos, line, prose)
+        })
+}
+
 pub(super) struct ParamTag {
     pub name: Range<usize>,
     pub span: Range<usize>,
@@ -247,15 +290,9 @@ pub(super) struct ParamTag {
 pub(super) fn parameters(raw: &str) -> Vec<ParamTag> {
     let mut tags = Vec::<ParamTag>::new();
     let mut active = false;
-    let mut braces = 0usize;
-    let mut fence = None;
-    let mut pre = false;
-    for (pos, line) in lines(raw) {
-        if line.is_empty() {
-            continue;
-        }
+    for (pos, line, prose) in markup(raw) {
         let end = pos + line.len();
-        if braces == 0 && !pre && fence.is_none() && line.starts_with('@') {
+        if prose == Some(0) && line.starts_with('@') {
             active = false;
             if let Some(("@param", tail)) = line.split_once(char::is_whitespace)
                 && let Some(name) = tail.split_whitespace().next()
@@ -269,29 +306,6 @@ pub(super) fn parameters(raw: &str) -> Vec<ParamTag> {
             }
         } else if active {
             tags.last_mut().unwrap().span.end = end;
-        }
-        // Code examples can contain text that looks like a real block tag.
-        if let Some(mark) = fence {
-            if line.starts_with(mark) {
-                fence = None;
-            }
-        } else if braces == 0 && !pre && (line.starts_with("```") || line.starts_with("~~~")) {
-            fence = Some(&line[..3])
-        } else {
-            if line.contains("<pre") {
-                pre = true;
-            }
-            if line.contains("</pre>") {
-                pre = false;
-            }
-            let mut chars = line.chars().peekable();
-            while let Some(c) = chars.next() {
-                match c {
-                    '{' if braces > 0 || chars.peek() == Some(&'@') => braces += 1,
-                    '}' => braces = braces.saturating_sub(1),
-                    _ => (),
-                }
-            }
         }
     }
     tags
@@ -376,7 +390,7 @@ impl File {
             .collect()
     }
 
-    pub(super) fn doc_parameter_at(&self, offset: usize) -> Option<(usize, Range<usize>)> {
+    pub(super) fn documented_at(&self, offset: usize) -> Option<usize> {
         let t = &self.text;
         if t.lang != Lang::Java
             || !t
@@ -388,8 +402,7 @@ impl File {
             return None;
         }
         let start = t.index(offset);
-        let owner = self
-            .classes
+        self.classes
             .iter()
             .find(|c| c.span.start == start)
             .map(|c| c.token)
@@ -398,10 +411,8 @@ impl File {
                     .iter()
                     .find(|m| m.span.start == start)
                     .map(|m| m.token)
-            })?;
-        self.parameter_links(owner)
-            .into_iter()
-            .find(|(_, r)| r.start <= offset && offset <= r.end)
+            })
+            .or_else(|| matches!(t.word(start), "package" | "module").then_some(start))
     }
 
     pub(super) fn doc_comment(&self, token: usize) -> Option<Range<usize>> {
@@ -417,13 +428,24 @@ impl File {
                     .filter(|m| m.token == token)
                     .map(|m| m.span.start),
             )
-            .min()?;
+            .min()
+            .or_else(|| matches!(t.word(token), "package" | "module").then_some(token))?;
         let at = t.tokens.get(start)?.start();
-        let comments = &t.comments[..t.comments.partition_point(|c| c.end() <= at)];
-        let last = comments.last()?;
-        if !t.source[last.end()..at].trim().is_empty() {
-            return None;
+        let prev = t.tokens.get(start.wrapping_sub(1)).map_or(0, |t| t.end());
+        let comments = &t.comments[t.comments.partition_point(|c| c.end() <= prev)
+            ..t.comments.partition_point(|c| c.end() <= at)];
+        // Ordinary comments between a Java declaration and its Javadoc
+        // do not detach the preceding documentation.
+        let mut comments = comments;
+        if t.lang == Lang::Java {
+            while let Some(c) = comments.last()
+                && !(t.source[c.bytes()].starts_with("/**")
+                    || t.source[c.bytes()].starts_with("///"))
+            {
+                comments = &comments[..comments.len() - 1];
+            }
         }
+        let last = comments.last()?;
         let text = &t.source[last.bytes()];
         if text.starts_with("/**") && text.len() >= 5 && text.ends_with("*/") {
             return Some(last.bytes());

@@ -58,7 +58,7 @@ public class Bindings extends TreePathScanner<Void, Void> {
         return "";
     }
 
-    private String destination(Element method) {
+    String destination(Element method) {
         TreePath path = trees.getPath(method);
         if (path == null || !(path.getLeaf() instanceof MethodTree)) return "-";
         MethodTree declaration = (MethodTree)path.getLeaf();
@@ -84,7 +84,7 @@ public class Bindings extends TreePathScanner<Void, Void> {
 
     // The positions exposed by javac are tree spans, not identifier
     // spans. Locate declaration names in the original UTF-16 source.
-    private String declaredAt(Element el) {
+    String declaredAt(Element el) {
         TreePath path = trees.getPath(el);
         if (path == null) return "-";
         CompilationUnitTree file = path.getCompilationUnit();

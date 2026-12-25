@@ -405,6 +405,21 @@ impl Method {
             self.instantiate(env)
         }
     }
+    // Java method type variables are local to the overload. T can mean
+    // Number in one declaration and CharSequence in its neighbor.
+    pub fn erased_arg(&self, ty: &str) -> String {
+        let mut result = erase(ty);
+        for _ in 0..self.types.len().min(64) {
+            let name = result.trim_end_matches("[]");
+            let Some(param) = self.types.iter().find(|p| p.name == name) else {
+                break;
+            };
+            let bound = param.bounds.first().map_or("java.lang.Object", |s| base(s));
+            result.replace_range(..name.len(), bound);
+        }
+        result
+    }
+
     pub fn dispatch_key(&self, lang: Lang, erase_arg: impl Fn(&str) -> String) -> u64 {
         let (args, _) = self.signature();
         let erased: Vec<_> = args.iter().map(|t| erase_arg(t)).collect();

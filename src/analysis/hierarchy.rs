@@ -104,6 +104,27 @@ impl World {
             return false;
         };
         let mut env = types::bind(&self.parameters(child, &b.owner), &parent);
+        if child.text.lang == Lang::Java && base.lang() == Lang::Java {
+            // Apply Base<String> before erasing Base<T>.accept(T). Method
+            // variables which shadow the class parameter keep their own bound.
+            let inherited = b.specialize(&env);
+            return m
+                .args
+                .iter()
+                .zip(inherited.signature().0)
+                .all(|(ty, expected)| {
+                    let parent_ty = inherited.erased_arg(expected);
+                    let name = parent_ty.trim_end_matches("[]");
+                    let want = if child.type_variable(m.token, name).is_some() && !env.is_empty() {
+                        self.erased_parameter(child, m, &parent_ty)
+                    } else if let Some(src) = base.source {
+                        self.erased_parameter(src, &inherited, expected)
+                    } else {
+                        parent_ty
+                    };
+                    self.erased_parameter(child, m, ty) == want
+                });
+        }
         for (src, dst) in b.types.iter().zip(&m.types) {
             env.insert(src.name.clone(), dst.name.clone());
         }
