@@ -1,3 +1,8 @@
+attribute	annoExcept	otherwise
+attribute	annoMany	otherwise,overwrite = false,overwrite = true
+attribute	annoRemoval	forRemoval = false,forRemoval = true
+attribute	annoSince	since
+attribute	annoValueName	value
 completion	access	getClass,getDescription,getTitle
 completion	annotation	getAnnotatedInterfaces,getAnnotatedSuperclass,getAnnotation,getAnnotations,getAnnotationsByType
 completion	arrayClone	clone
@@ -164,6 +169,38 @@ declaration	skipFinal	-
 declaration	skipFinalSetter	-
 declaration	skipPrivate	-
 declaration	skipStatic	-
+enum	annoArray	LAST,LATER
+enum	annoName	NEXT,NORMAL,NOW
+enum	annoRetention	RUNTIME
+enum	annoScalar	LAST,LATER
+enum	annoTarget	TYPE,TYPE_PARAMETER,TYPE_USE
+enum	annoValue	NEXT,NORMAL,NOW
+enum	caseCompound	NEXT,NORMAL,NOW
+enum	caseEmpty	LAST,LATER,NEXT,NORMAL,NOW
+enum	caseEmptyComma	LAST,LATER,NEXT,NORMAL,NOW
+enum	caseExcluded	LAST,LATER
+enum	caseGeneric	LAST,LATER
+enum	caseGrouped	THURSDAY,TUESDAY
+enum	caseInner	NEXT,NORMAL,NOW
+enum	caseJdk	THURSDAY,TUESDAY
+enum	caseNested	TAIL,TOP
+enum	caseOuter	NEXT,NORMAL,NOW
+enum	caseQualified	NEXT,NORMAL,NOW
+enum	caseSmart	NEXT,NORMAL,NOW
+enum	caseSome	NEXT,NORMAL,NOW
+enum	enumArg	LAST,LATER
+enum	enumArray	NEXT,NORMAL,NOW
+enum	enumAssign	LAST,LATER
+enum	enumBlank	LAST,LATER,NEXT,NORMAL,NOW
+enum	enumBlankField	LAST,LATER,NEXT,NORMAL,NOW
+enum	enumDay	FRIDAY
+enum	enumElse	LAST,LATER
+enum	enumEmptyArgument	LAST,LATER,NEXT,NORMAL,NOW
+enum	enumEqual	NEXT,NORMAL,NOW
+enum	enumField	NEXT,NORMAL,NOW
+enum	enumInner	TAIL,TOP
+enum	enumList	NEXT,NORMAL,NOW
+enum	enumThen	LAST,LATER
 fix	ArrayEquals	107	Replace with 'Arrays.equals()'
 fix	DataFlowIssue	10	Assert 'name != null'
 fix	DataFlowIssue	10	Find cause

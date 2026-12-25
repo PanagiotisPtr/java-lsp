@@ -1742,3 +1742,89 @@ fn requires_fix_preserves_qualified_exports_and_refuses_cycles() {
     assert_eq!(suggestions(&mut c).len(), 1);
     c.shutdown()
 }
+
+#[test]
+fn java_enum_completion_tracks_unsaved_kotlin_and_scala_selectors() {
+    let mut c = Client::start(Value::Null, json!({"trusted":false}));
+    let k = "package demo\nenum class Mode { START, STOP, PAUSE }\nannotation class Params(val mode: Mode)\nclass FromKt { fun next(): Mode = Mode.START }";
+    c.open(K, k);
+    c.open(
+        S,
+        "package demo\nclass FromScala { def next(): Mode = Mode.PAUSE }",
+    );
+    let s = r#"package demo;
+@Params(m/*attribute*/) class Demo {
+    @Params(mode=S/*param*/) int n;
+    int use(FromKt k) { return switch(k.next()){case START, S/*kt*/ -> 0; default -> 1;}; }
+    int use(FromScala s) { return switch(s.next()){case S/*scala*/ -> 0; case START -> 1; default -> 2;}; }
+}"#;
+    c.open(J, s);
+    c.ready();
+    assert_eq!(
+        complete(&mut c, J, s, "/*attribute*/")[0]["insertText"],
+        "mode = "
+    );
+    for (ver, name) in [(1, "STOP"), (2, "SUSPEND")] {
+        let changed = k.replace("STOP", name);
+        if ver == 2 {
+            c.change(K, ver, json!([{"text":changed}]))
+        }
+        let params = complete(&mut c, J, s, "/*param*/");
+        assert_eq!(params.len(), 2, "{params:?}");
+        assert_eq!(params[1]["insertText"], format!("Mode.{name}"));
+        for at in ["/*kt*/", "/*scala*/"] {
+            let items = complete(&mut c, J, s, at);
+            assert_eq!(items.len(), 1, "{at} {items:?}");
+            assert_eq!(items[0]["label"], name);
+            assert!(items[0]["insertText"].is_null());
+        }
+    }
+    let accepted = s.replace("S/*scala*/", "SUSPEND");
+    c.change(J, 2, json!([{"text":accepted}]));
+    let dest = c.call("textDocument/definition", at(J, &accepted, "SUSPEND"));
+    assert_eq!(dest["uri"], K);
+    assert_eq!(
+        dest["range"]["start"],
+        pos(&k.replace("STOP", "SUSPEND"), "SUSPEND")
+    );
+    c.shutdown()
+}
+
+#[test]
+fn enum_values_honor_shadowing_static_imports_and_annotation_keys() {
+    let mut c = Client::start(Value::Null, json!({"trusted":false}));
+    let s = r#"import java.time.DayOfWeek;
+import static java.time.DayOfWeek.TUESDAY;
+class Demo {
+    enum Direction { /** Upward. */ UP, DOWN }
+    DayOfWeek day() {return TU/*imported*/;}
+    DayOfWeek hidden(int DayOfWeek, int TUESDAY) {return TU/*hidden*/;}
+    Direction nested(int Direction) {return U/*nested*/;}
+    int run(Direction Direction) {switch(Direction) { case U/*case*/: return 1; default: return 0; }}
+    @Deprecated(s/*key*/ince="1", forRemoval = t/*true*/) int number;
+}"#;
+    c.open(J, s);
+    c.ready();
+    let item = &complete(&mut c, J, s, "/*imported*/")[0];
+    assert_eq!(item["label"], "TUESDAY");
+    assert!(item["insertText"].is_null() && item["additionalTextEdits"].is_null());
+    let item = &complete(&mut c, J, s, "/*hidden*/")[0];
+    assert_eq!(item["insertText"], "java.time.DayOfWeek.TUESDAY");
+    assert!(item["additionalTextEdits"].is_null());
+    let nested = &complete(&mut c, J, s, "/*nested*/")[0];
+    assert_eq!(nested["insertText"], "Demo.Direction.UP");
+    let item = &complete(&mut c, J, s, "/*case*/")[0];
+    assert_eq!(item["kind"], 20);
+    assert_eq!(
+        c.call("completionItem/resolve", item.clone())["documentation"]["value"],
+        "Upward."
+    );
+    assert_eq!(complete(&mut c, J, s, "/*true*/")[0]["label"], "true");
+    let clean = s.replace("/*key*/", "");
+    c.change(J, 2, json!([{"text":clean}]));
+    assert_eq!(
+        complete(&mut c, J, &clean, "ince=")[0]["textEdit"]["newText"],
+        "since"
+    );
+    c.shutdown()
+}

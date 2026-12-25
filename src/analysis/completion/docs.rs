@@ -49,6 +49,15 @@ impl World {
             self.class_flags_at(f, at, &owner)?;
             return self.class_doc(f, &owner);
         }
+        if kind == 20 {
+            let owner = self.absolute(f, detail)?;
+            self.class_flags_at(f, at, &owner)?;
+            let m = self
+                .select_members(f, at, &Site::class(owner), false, false, Some(label))
+                .into_iter()
+                .find(|m| m.m.flags.contains(Flags::ENUM))?;
+            return self.member_doc(f, at, &m);
+        }
         let resolver = Resolver::new(self, f);
         let mut members = vec![];
         let selection = f.java_witness(at);

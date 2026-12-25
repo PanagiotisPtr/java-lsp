@@ -169,11 +169,13 @@ public final class EditorProbe implements ApplicationStarter {
     }
 
     private static void completion(List<String> out, Project project, PsiJavaFile file, Editor editor) {
-        var marks = java.util.regex.Pattern.compile("(\\w*)/\\*([?~%])(\\w+)\\*/").matcher(file.getText());
+        var marks = java.util.regex.Pattern.compile("(\\w*)/\\*([?~%!^+])(\\w+)\\*/").matcher(file.getText());
         while (marks.find()) {
             String prefix = marks.group(1), key = marks.group(3);
             boolean declaration = marks.group(2).equals("%");
-            boolean smart = marks.group(2).equals("~");
+            boolean constants = "!^".contains(marks.group(2));
+            boolean attributes = marks.group(2).equals("+");
+            boolean smart = "~!".contains(marks.group(2));
             int offset = marks.end(1);
             // Include the completion suffix the IDE supplies while parsing
             // an unfinished identifier, e.g. the keyword in number.int|.
@@ -199,6 +201,10 @@ public final class EditorProbe implements ApplicationStarter {
                         return;
                     }
                     String s = element.getLookupString();
+                    if (constants) {
+                        if (!(element.getPsiElement() instanceof PsiEnumConstant e)) return;
+                        s = e.getName();
+                    }
                     if (!s.startsWith(prefix)) return;
                     results.add(s);
                     if (result.getLookupElement().getPsiElement() instanceof PsiClass cls &&
@@ -206,6 +212,10 @@ public final class EditorProbe implements ApplicationStarter {
                         types.add(cls.getQualifiedName());
                     }
                 });
+                if (constants || attributes) {
+                    out.add((constants ? "enum" : "attribute") + "\t" + key + "\t" + String.join(",", results));
+                    continue;
+                }
                 if (declaration) {
                     out.add("declaration\t" + key + "\t" + (results.isEmpty() ? "-" : String.join("|", results)));
                     continue;

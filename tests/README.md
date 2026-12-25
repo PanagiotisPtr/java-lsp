@@ -93,6 +93,7 @@ python3 tests/tools/doc_links.py --commons
 python3 tests/tools/javadoc.py --home "$JDK25" 11 17 21 23 25
 python3 tests/tools/idea.py
 python3 tests/tools/editor.py
+python3 tests/tools/values.py 8 11 17 21
 python3 tests/tools/templates.py 8 11 17 21
 python3 tests/tools/lombok.py --all
 python3 tests/tools/spring.py
@@ -119,6 +120,8 @@ python3 tests/tools/spring.py
 `spring.py` compares unsaved bean targets, qualifier completion, aliases, collection injection and typed context lookups against an isolated Spring application started by the test. Rerun `python3 tests/tools/fixtures.py spring` when upgrading an existing test cache to include Jakarta annotations.
 
 For a specific native JDK, pass `--home /absolute/jdk` to `releases.py` and `bindings.py` without `--releases`. The former compares Java-visible platform methods. The latter compares types, descriptors, overloads, declarations and diagnostics at specific positions. Use the actual JDK, including its platform files. The `--release` sweep on JDK 25 and the per-JDK runs answer different questions.
+
+`values.py` checks enum constants and annotation attributes against IntelliJ and compiles every insertion. In `Completion.java`, `/*^...*/` records Basic Completion for enum constants, `/*!...*/` records Smart Completion for constants, and `/*+...*/` records annotation attributes. The probe compares constant names before adding qualifiers. The test runs the edited switches and requires a duplicate-label error for every excluded constant. JDK 25 can also target release 25.
 
 `editor.py` compares the first group of Java suggestions with Smart Completion in the pinned IDEA build. Entries marked `/*~...*/` in `Completion.java` use the SMART request. The script applies each promoted result to the expression, expands argument placeholders and compiles complete classes with `javac --release 21`. This includes method and constructor references, primitive and boxed receivers, checked exceptions and ambiguous calls. Bare method references have a marker immediately after `::`. Separate probes check the compiler errors for six incompatible values, 17 incompatible choices after explicit type arguments and 18 methods incompatible with a comparator bound or a later `orElse` call. Basic completion observations use `/*?...*/` and continue to compare all prefix-matching labels. Class body markers `/*%...*/` also inspect alternate method lookup strings and the rendered signature. The test compiles all suggested declarations and calls the generated methods, including overrides that forward to a superclass or interface default.
 

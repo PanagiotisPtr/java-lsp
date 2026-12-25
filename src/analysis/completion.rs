@@ -4,6 +4,7 @@ mod declarations;
 mod docs;
 mod reference;
 mod templates;
+mod values;
 use super::*;
 use std::collections::HashSet;
 
@@ -689,6 +690,10 @@ impl World {
         if !call && self.declarations(f, at, prefix, items) {
             return self.keywords(f, at, prefix, items);
         }
+        if !call && let Some(e) = &items.expected {
+            let ty = e.goal.ty.clone();
+            self.enum_values(f, at, prefix, &ty, None, items);
+        }
         for b in f.vars.iter().rev() {
             let name = t.word(b.token);
             let Some(q) = quality(name, prefix) else {
@@ -854,6 +859,8 @@ impl World {
             let static_ = path.strip_prefix("static ").map(str::trim_start);
             self.package_items(f, static_.unwrap_or(path), static_.is_some(), &mut items);
             snippets = false;
+        } else if self.contextual_values(f, at, prefix, &mut items).is_some() {
+            snippets = false;
         } else if matches!(op, "." | "?." | "::") {
             let reference = op == "::";
             snippets &= !reference;
@@ -984,7 +991,7 @@ impl World {
                         json!(&t.source[offset..end + usize::from(block)]);
                 }
                 if row["documentation"].is_null()
-                    && matches!(row["kind"].as_u64(), Some(2 | 4 | 5 | 7 | 8 | 10 | 13))
+                    && matches!(row["kind"].as_u64(), Some(2 | 4 | 5 | 7 | 8 | 10 | 13 | 20))
                 {
                     row["data"]["javaLsp"] = json!([f.uri, f.ver, offset]);
                 }

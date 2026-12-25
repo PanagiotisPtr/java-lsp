@@ -395,7 +395,8 @@ impl World {
         } else if prev == "." {
             selection.checked_sub(2)?
         } else {
-            return None;
+            let expected = self.incomplete_goal(f, selection, 0)?;
+            return self.value_goal(f, at, expected);
         };
         let span = t.tokens.get(token)?.bytes();
         let mut node = t
@@ -477,6 +478,9 @@ impl World {
         if reference {
             return self.reference_goal(f, at, expected);
         }
+        self.value_goal(f, at, expected)
+    }
+    fn value_goal(&self, f: &File, at: usize, expected: Goal) -> Option<Goal> {
         let ty = self.ty_at(f, at, &expected.ty);
         (!matches!(ty.as_str(), "void" | "var" | "" | "?" | "java.lang.Object"))
             .then_some(Goal { ty, ..expected })

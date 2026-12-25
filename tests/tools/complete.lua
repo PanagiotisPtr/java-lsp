@@ -60,6 +60,19 @@ local cases = {
   { "values.fo|", "for", "for (var value : values) {\n        \n    }", "value", nil, nil, "class Demo { void run(int[] values) {", true },
   { "s.trim().sou|", "sout", "s.trim().sou", "<C-e>", nil, nil, "class Demo { void run(String s) {", true },
   { "s.isEmpty().no|", "not", "!s.isEmpty()" },
+  { "TH|", "THURSDAY", "DayOfWeek.THURSDAY", nil, "java.time.DayOfWeek", "java.time.DayOfWeek" },
+  { "FR|OZEN", "FRIDAY", "DayOfWeek.FRIDAY", nil, "java.time.DayOfWeek", "java.time.DayOfWeek" },
+  { "FR|OZEN", "FRIDAY", "FROZEN", "<C-e>", nil, "java.time.DayOfWeek" },
+  { "case TUESDAY, T|EST -> 1; default -> 0; }; }", "THURSDAY",
+    "case TUESDAY, THURSDAY -> 1; default -> 0; }; }", nil, nil, nil,
+    "class Demo { int f(java.time.DayOfWeek d) { return switch(d) {" },
+  { "@Deprecated(si|n) int x;", "since", '@Deprecated(since = "1.2") int x;',
+    "1.2", nil, nil, "class Demo {" },
+  { "@Deprecated(f|lag) int x;", "forRemoval = true", "@Deprecated(forRemoval = true) int x;",
+    nil, nil, nil, "class Demo {" },
+  { "@java.lang.annotation.Retention(RU|N) @interface Check {}", "RUNTIME",
+    "@java.lang.annotation.Retention(RetentionPolicy.RUNTIME) @interface Check {}",
+    nil, "java.lang.annotation.RetentionPolicy", nil, "class Demo {" },
 }
 
 local function test(i)
@@ -80,7 +93,8 @@ local function test(i)
   vim.cmd(cases[i][7] and initial:sub(-1) == "|" and "startinsert!" or "startinsert")
   local function verify()
     local result = table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-    local code = (import and ("import java.util." .. import .. ";\n\n") or "") .. left .. expected .. right
+    if import and not import:find(".", 1, true) then import = "java.util." .. import end
+    local code = (import and ("import " .. import .. ";\n\n") or "") .. left .. expected .. right
     assert(result == code, initial .. " produced\n" .. result .. "\nExpected\n" .. code)
     assert(vim.v.errmsg == "", vim.v.errmsg)
     vim.cmd("stopinsert")

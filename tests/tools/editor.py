@@ -399,7 +399,7 @@ def declarations(server, uri, code):
     expected = {key: result for kind, key, result, *_ in (line.split("\t") for line in EXPECTED)
                 if kind == "declaration"}
     start = code.index("interface Loader<T>")
-    source = "package sample;\n" + code[start:]
+    source = "package sample;\n" + code[start:code.index("enum Priority")]
     edits = []
     count = matched = 0
     for m in re.finditer(r"(\w+)/\*%(\w+)\*/", source):

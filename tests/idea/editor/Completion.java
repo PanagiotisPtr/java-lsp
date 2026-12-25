@@ -495,3 +495,133 @@ class NoPrivate extends Inherited {
 class NoStatic extends Inherited {
     enableP/*%skipStatic*/
 }
+
+enum Priority {
+    NEXT, NORMAL, NOW, LATER, LAST;
+    static final Priority NONE = LAST;
+}
+@interface Options {
+    Priority value() default Priority.LAST;
+    Priority[] otherwise() default {};
+    boolean overwrite() default false;
+}
+class EnumSites {
+    enum Edge { TOP, TAIL }
+    Priority field = N/*!enumField*/;
+    Priority any() { return /*!enumBlank*/; }
+    Edge nested() { return T/*!enumInner*/; }
+    java.time.DayOfWeek day() { return F/*!enumDay*/; }
+    boolean is(Priority p) { return p == N/*!enumEqual*/; }
+    Priority blank = /*!enumBlankField*/;
+    Priority conditional(boolean b) { return b ? L/*!enumThen*/ : Priority.NEXT; }
+    Priority test(Priority p) { return p == null ? Priority.NOW : L/*!enumElse*/; }
+    void call() { set(/*!enumEmptyArgument*/); }
+    void set(Priority p) {}
+    void pass() { set(L/*!enumArg*/); }
+    void local(Priority p) { p = L/*!enumAssign*/; }
+    Priority[] array() { return new Priority[]{ N/*!enumArray*/ }; }
+    int first(Priority p) {
+        switch (p) {
+            case NORMAL: return 1;
+            case N/*^caseSome*/: return 2;
+            default: return 3;
+        }
+    }
+    int middle(Priority p) {
+        switch (p) {
+            case N/*!caseSmart*/: return 1;
+            case NEXT: return 2;
+            default: return 3;
+        }
+    }
+    int day(java.time.DayOfWeek d) {
+        switch (d) {
+            case MONDAY: return 1;
+            case T/*^caseJdk*/: return 2;
+            default: return 3;
+        }
+    }
+    int blank(Priority p) {
+        switch (p) {
+            case NORMAL: return 1;
+            case /*^caseEmpty*/: return 2;
+            default: return 3;
+        }
+    }
+    int nested(Edge e) {
+        switch (e) {
+            case T/*^caseNested*/: return 1;
+            default: return 2;
+        }
+    }
+    @Deprecated(s/*+annoSince*/) int old;
+    @Deprecated(since = "1", f/*+annoRemoval*/) int other;
+    @Options(o/*+annoMany*/) int many;
+    @Options(overwrite = false, o/*+annoExcept*/) int skip;
+    @Options(value = N/*!annoName*/) int named;
+    @Options(N/*!annoValue*/) int single;
+    @Options(otherwise = { Priority.NEXT, L/*!annoArray*/ }) int array;
+    @Options(overwrite = true, v/*+annoValueName*/) int valueName;
+    @Options(otherwise = L/*!annoScalar*/) int scalar;
+    @java.lang.annotation.Target({T/*!annoTarget*/})
+    @java.lang.annotation.Retention(value = R/*!annoRetention*/)
+    @interface Demo {}
+    Priority from(java.util.List<Priority> items) {
+        return items.isEmpty() ? N/*!enumList*/ : items.get(0);
+    }
+    int nestedSwitch(Priority p, Priority other) {
+        switch (p) {
+            case NORMAL:
+                switch (other) {
+                    case NEXT: return 1;
+                    case N/*^caseInner*/: return 2;
+                    default: return 3;
+                }
+            case N/*^caseOuter*/: return 4;
+            default: return 5;
+        }
+    }
+    int grouped(java.time.DayOfWeek d) {
+        switch (d) {
+            case TUESDAY:
+            case T/*^caseGrouped*/: return 1;
+            default: return 2;
+        }
+    }
+}
+class EnumRules {
+    int another(Priority p) {
+        return switch (p) {
+            case NEXT, /*^caseEmptyComma*/ -> 1;
+            case NOW -> 2;
+            default -> 3;
+        };
+    }
+    int order(Priority p) {
+        return switch (p) {
+            case NEXT, N/*^caseCompound*/ -> 1;
+            case NOW -> 2;
+            default -> 3;
+        };
+    }
+    int first(List<Priority> items) {
+        return switch (items.get(0)) {
+            case L/*^caseGeneric*/ -> 1;
+            default -> 2;
+        };
+    }
+    int qualified(Priority p) {
+        return switch (p) {
+            case NEXT -> 1;
+            case Priority.N/*^caseQualified*/ -> 2;
+            default -> 3;
+        };
+    }
+    int current(Priority p) {
+        return switch (p) {
+            case Priority.LAST -> 1;
+            case L/*^caseExcluded*/ -> 2;
+            default -> 3;
+        };
+    }
+}
