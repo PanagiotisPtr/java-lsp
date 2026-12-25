@@ -542,6 +542,16 @@ impl Plan {
                 patch.edit(f, t.tokens[hit.token].bytes(), name)?;
             }
         }
+        patch.doc_parameters(f, m.token, |old| {
+            let index = m.params.iter().position(|p| f.text.word(p.token) == old)?;
+            Some(
+                self.parameters
+                    .iter()
+                    .enumerate()
+                    .find(|(_, p)| p.index == Some(index))
+                    .map(|(rank, p)| (rank, self.name(f, m, p))),
+            )
+        })?;
         replace_list(patch, f, bytes, text)
     }
 

@@ -4,6 +4,7 @@ mod extract;
 mod generate;
 mod inline;
 mod interface;
+mod javadoc;
 mod moving;
 mod patch;
 mod repair;
@@ -541,6 +542,7 @@ impl<'a> Search<'a> {
                 let (s, t) = k.source(self.w).unwrap();
                 self.conflicts(s, t, new, &mut patch)?;
                 self.implicit_bean(&mut patch, s, t, new)?;
+                patch.rename_tag(s, t, new)?;
             }
             keys
         };

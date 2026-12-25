@@ -69,11 +69,14 @@ python3 tests/tools/releases.py --home "$JDK25" --releases 8-25
 python3 tests/tools/bindings.py --home "$JDK25" --releases 8-25 --full
 python3 tests/tools/archives.py
 python3 tests/tools/transform.py 8 11 17 21
+python3 tests/tools/javadoc.py --home "$JDK25" 11 17 21 23 25
 python3 tests/tools/idea.py
 python3 tests/tools/editor.py
 python3 tests/tools/lombok.py --all
 python3 tests/tools/spring.py
 ```
+
+`javadoc.py` follows parameter tags back to declarations and checks hover, references and signature help after live renames and reordering. Both revisions must compile and pass `javadoc -Xdoclint:all -Werror`. From Java 23 it repeats the checks with Markdown comments.
 
 `transform.py` applies edits to Java buffers, compiles the original and modified classes side by side and checks the observable results. Generation cases exercise default interfaces, generic method bounds, varargs, checked exceptions, delegation and overload preservation. The headless Neovim suite previews, applies and undoes member generation and inlining.
 

@@ -1,6 +1,7 @@
 //! Render documentation from live declarations and local source attachments.
 //! Only markup generated here is active. Never follow links or include files.
 use super::*;
+use std::ops::Range;
 
 fn inline(text: &str) -> Option<(&str, &str)> {
     if let Some((link, rest)) = text.strip_prefix("[[").and_then(|s| s.split_once("]]")) {
@@ -222,8 +223,188 @@ impl World {
     }
 }
 
+// Byte offsets stay relative to the original source for edits. The same
+// tag scanner accepts the normalized documentation used in signature help.
+fn lines(raw: &str) -> impl Iterator<Item = (usize, &str)> {
+    let (mut offset, body, prefix) =
+        if let Some(inner) = raw.strip_prefix("/**").and_then(|s| s.strip_suffix("*/")) {
+            (3, inner, "*")
+        } else {
+            (0, raw, if raw.starts_with("///") { "///" } else { "" })
+        };
+    body.split_inclusive('\n').map(move |row| {
+        offset += row.len();
+        let row = row.trim_start();
+        let line = row.strip_prefix(prefix).unwrap_or(row).trim_start();
+        (offset - line.len(), line.trim_end())
+    })
+}
+
+pub(super) struct ParamTag {
+    pub name: Range<usize>,
+    pub span: Range<usize>,
+}
+pub(super) fn parameters(raw: &str) -> Vec<ParamTag> {
+    let mut tags = Vec::<ParamTag>::new();
+    let mut active = false;
+    let mut braces = 0usize;
+    let mut fence = None;
+    let mut pre = false;
+    for (pos, line) in lines(raw) {
+        if line.is_empty() {
+            continue;
+        }
+        let end = pos + line.len();
+        if braces == 0 && !pre && fence.is_none() && line.starts_with('@') {
+            active = false;
+            if let Some(("@param", tail)) = line.split_once(char::is_whitespace)
+                && let Some(name) = tail.split_whitespace().next()
+            {
+                let start = end - tail.trim_start().len();
+                tags.push(ParamTag {
+                    name: start..start + name.len(),
+                    span: pos..end,
+                });
+                active = true;
+            }
+        } else if active {
+            tags.last_mut().unwrap().span.end = end;
+        }
+        // Code examples can contain text that looks like a real block tag.
+        if let Some(mark) = fence {
+            if line.starts_with(mark) {
+                fence = None;
+            }
+        } else if braces == 0 && !pre && (line.starts_with("```") || line.starts_with("~~~")) {
+            fence = Some(&line[..3])
+        } else {
+            if line.contains("<pre") {
+                pre = true;
+            }
+            if line.contains("</pre>") {
+                pre = false;
+            }
+            let mut chars = line.chars().peekable();
+            while let Some(c) = chars.next() {
+                match c {
+                    '{' if braces > 0 || chars.peek() == Some(&'@') => braces += 1,
+                    '}' => braces = braces.saturating_sub(1),
+                    _ => (),
+                }
+            }
+        }
+    }
+    tags
+}
+
+pub(super) fn descriptions(doc: &str) -> BTreeMap<&str, &str> {
+    parameters(doc)
+        .into_iter()
+        .filter_map(|tag| {
+            let description = doc[tag.name.end..tag.span.end].trim();
+            (!description.is_empty()).then_some((&doc[tag.name], description))
+        })
+        .collect()
+}
+
 impl File {
-    pub(super) fn documentation(&self, token: usize) -> Option<String> {
+    pub(super) fn parameter_tag(&self, token: usize) -> Option<(usize, String)> {
+        if self.text.lang != Lang::Java || !self.text.source.contains("@param") {
+            return None;
+        }
+        let declared = |types: &[crate::syntax::TypeParam]| types.iter().any(|t| t.token == token);
+        let owner = self
+            .classes
+            .iter()
+            .find(|c| declared(c.declared_types()))
+            .map(|c| (c.token, true))
+            .or_else(|| {
+                self.methods.iter().find_map(|m| {
+                    if declared(&m.types) {
+                        Some((m.token, true))
+                    } else if m.params.iter().any(|p| p.token == token) {
+                        Some((m.token, false))
+                    } else {
+                        None
+                    }
+                })
+            });
+        let (owner, ty) = owner?;
+        let old = self.text.word(token);
+        let key = if ty {
+            format!("<{old}>")
+        } else {
+            old.to_owned()
+        };
+        Some((owner, key))
+    }
+
+    // Resolve only exact parameter names on the declaration that owns
+    // this comment, even when adjacent overloads use the same names.
+    pub(super) fn parameter_links(&self, owner: usize) -> Vec<(usize, Range<usize>)> {
+        let Some(doc) = self.doc_comment(owner) else {
+            return vec![];
+        };
+        let raw = &self.text.source[doc.clone()];
+        let method = self.methods.iter().find(|m| m.token == owner && !m.field());
+        let types = self
+            .classes
+            .iter()
+            .find(|c| c.token == owner)
+            .map(|c| c.declared_types())
+            .or_else(|| method.map(|m| m.types.as_slice()))
+            .unwrap_or_default();
+        parameters(raw)
+            .into_iter()
+            .filter_map(|tag| {
+                let name = &raw[tag.name.clone()];
+                let mut range = doc.start + tag.name.start..doc.start + tag.name.end;
+                let token =
+                    if let Some(var) = name.strip_prefix('<').and_then(|n| n.strip_suffix('>')) {
+                        range.start += 1;
+                        range.end -= 1;
+                        types.iter().find(|p| p.name == var)?.token
+                    } else {
+                        method?
+                            .params
+                            .iter()
+                            .find(|p| self.text.word(p.token) == name)?
+                            .token
+                    };
+                Some((token, range))
+            })
+            .collect()
+    }
+
+    pub(super) fn doc_parameter_at(&self, offset: usize) -> Option<(usize, Range<usize>)> {
+        let t = &self.text;
+        if t.lang != Lang::Java
+            || !t
+                .comments
+                .get(t.comments.partition_point(|c| c.end() <= offset))?
+                .bytes()
+                .contains(&offset)
+        {
+            return None;
+        }
+        let start = t.index(offset);
+        let owner = self
+            .classes
+            .iter()
+            .find(|c| c.span.start == start)
+            .map(|c| c.token)
+            .or_else(|| {
+                self.methods
+                    .iter()
+                    .find(|m| m.span.start == start)
+                    .map(|m| m.token)
+            })?;
+        self.parameter_links(owner)
+            .into_iter()
+            .find(|(_, r)| r.start <= offset && offset <= r.end)
+    }
+
+    pub(super) fn doc_comment(&self, token: usize) -> Option<Range<usize>> {
         let t = &self.text;
         let start = self
             .classes
@@ -243,29 +424,38 @@ impl File {
         if !t.source[last.end()..at].trim().is_empty() {
             return None;
         }
-        let mut lines = vec![];
         let text = &t.source[last.bytes()];
-        if let Some(doc) = text.strip_prefix("/**").and_then(|s| s.strip_suffix("*/")) {
-            for line in doc.lines() {
-                let line = line.trim();
-                lines.push(line.strip_prefix('*').unwrap_or(line).trim());
-            }
-        } else {
-            let mut end = at;
-            for comment in comments.iter().rev() {
-                let gap = &t.source[comment.end()..end];
-                if !gap.trim().is_empty() || gap.lines().count() > 2 {
-                    break;
-                }
-                let Some(line) = t.source[comment.bytes()].strip_prefix("///") else {
-                    break;
-                };
-                lines.push(line.trim());
-                end = comment.start()
-            }
-            lines.reverse();
+        if text.starts_with("/**") && text.len() >= 5 && text.ends_with("*/") {
+            return Some(last.bytes());
         }
-        let doc = lines.join("\n");
+        let mut start = at;
+        for comment in comments.iter().rev() {
+            let gap = &t.source[comment.end()..start];
+            if !gap.trim().is_empty()
+                || gap.matches('\n').count() > 1
+                || !t.source[comment.bytes()].starts_with("///")
+            {
+                break;
+            }
+            start = comment.start()
+        }
+        (start < at).then_some(start..last.end())
+    }
+
+    pub(super) fn documentation(&self, token: usize) -> Option<String> {
+        self.direct_doc(token).or_else(|| {
+            let (owner, key) = self.parameter_tag(token)?;
+            let doc = self.direct_doc(owner)?;
+            Some(descriptions(&doc).get(key.as_str())?.to_string())
+        })
+    }
+
+    fn direct_doc(&self, token: usize) -> Option<String> {
+        let raw = &self.text.source[self.doc_comment(token)?];
+        let doc = lines(raw)
+            .map(|(_, text)| text)
+            .collect::<Vec<_>>()
+            .join("\n");
         let text = doc.trim();
         (!text.is_empty()).then(|| text.chars().take(8192).collect())
     }

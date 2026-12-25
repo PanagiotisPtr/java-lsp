@@ -649,7 +649,13 @@ impl World {
             }
             return Ok(self.completion(f, offset));
         }
-        let Some(i) = t.at(offset) else {
+        let direct = t.at(offset);
+        let doc = if direct.is_none() {
+            f.doc_parameter_at(offset)
+        } else {
+            None
+        };
+        let Some(i) = direct.or_else(|| doc.as_ref().map(|(i, _)| *i)) else {
             return Ok(Value::Null);
         };
         if method == "javaLsp/resolve"
@@ -665,7 +671,7 @@ impl World {
             }
             return Ok(Value::Null);
         };
-        match method {
+        let result = match method {
             "javaLsp/prepareChangeSignature" | "javaLsp/changeSignature" => {
                 search.change_signature(&entity, p, method == "javaLsp/prepareChangeSignature")
             }
@@ -707,7 +713,17 @@ impl World {
                 false,
             ),
             _ => Err("Unsupported request"),
+        };
+        if let Some((_, range)) = doc
+            && matches!(method, "textDocument/hover" | "textDocument/prepareRename")
+        {
+            let mut value = result?;
+            if !value.is_null() {
+                value["range"] = t.span(range);
+            }
+            return Ok(value);
         }
+        result
     }
 }
 const KEYWORDS: &str = "abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null _ fun object val var when is in as typealias def trait with match implicit lazy sealed override yield forSome extends macro";

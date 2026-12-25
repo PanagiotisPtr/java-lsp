@@ -834,6 +834,67 @@ fn type_parameters_have_scoped_navigation_and_rename() {
 }
 
 #[test]
+fn javadoc_parameters_track_declarations_and_exclude_examples() {
+    let mut c = Client::init(transactional());
+    let src = "/** @param value content */ record Person(String value) {
+        /**
+         * {@code
+         * @param first example
+         * }
+         * @param first the initial {@code first}
+         *     on two lines 🌱
+         * @param ignored obsolete
+         *     remove this
+         * @param last final
+         * @return text
+         */
+        String join(String first,int ignored,String last){return first+last;}
+        /** @param first alternative */
+        String join(String first){return first;}
+        String use(){return join(value,0,value);}
+    }";
+    c.open(J, src);
+    c.ready();
+    assert!(
+        c.call("textDocument/definition", at(J, src, "first example"))
+            .is_null()
+    );
+    let param = at(J, src, "first the initial");
+    let d = c.call("textDocument/definition", param.clone());
+    assert_eq!(d["range"]["start"], pos(src, "first,int"));
+    let h = c.call("textDocument/hover", param.clone());
+    assert_eq!(h["range"]["start"], param["position"]);
+    assert!(
+        h["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("on two lines 🌱")
+    );
+    let out = changed(
+        &rename(&mut c, J, src, "value content", "label")
+            .result
+            .unwrap(),
+        J,
+        src,
+    );
+    assert!(out.contains("@param label content") && out.contains("Person(String label)"));
+    let mut p = at(J, src, "join(String");
+    p["parameters"] = json!([2,{"index":0,"name":"start"}]);
+    let out = changed(&c.call("javaLsp/changeSignature", p), J, src);
+    assert!(out.contains("@param last final\n         * @param start the initial {@code first}\n         *     on two lines 🌱"),"{out}");
+    assert!(!out.contains("obsolete") && !out.contains("remove this"));
+    assert!(out.contains("@param first example") && out.contains("@param first alternative"));
+    c.change(J, 2, json!([{"text":out}]));
+    let sig = c.call("textDocument/signatureHelp", at(J, &out, ", value)"));
+    let active = sig["activeSignature"].as_u64().unwrap() as usize;
+    assert_eq!(
+        sig["signatures"][active]["parameters"][1]["documentation"],
+        "start — the initial first\non two lines 🌱"
+    );
+    c.shutdown();
+}
+
+#[test]
 fn signature_changes_include_closed_callers_with_cold_and_cached_outlines() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();

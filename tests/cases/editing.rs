@@ -741,8 +741,13 @@ fn overload_documentation_and_type_definition_across_languages() {
         assert_eq!(help["activeParameter"], 1);
         assert_eq!(
             help["signatures"][1]["parameters"][0]["documentation"],
-            "key"
-        )
+            "key — ID"
+        );
+        assert_eq!(help["signatures"][1]["parameters"][1]["documentation"], "s");
+        assert_eq!(
+            help["signatures"][0]["parameters"][0]["documentation"],
+            "index"
+        );
     }
     c.shutdown()
 }

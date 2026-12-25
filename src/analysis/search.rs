@@ -376,8 +376,23 @@ impl<'a> Search<'a> {
         highlight: bool,
         include: bool,
     ) -> Result<Value, &'static str> {
-        let hits = self.hits(&BTreeSet::from([key]), highlight.then_some(f), false)?;
         let mut results = vec![];
+        if let Some((src, token)) = key.source(self.w)
+            && (!highlight || f.uri == src.uri)
+            && let Some((owner, _)) = src.parameter_tag(token)
+        {
+            for (target, tag) in src.parameter_links(owner) {
+                if target == token {
+                    let range = src.text.span(tag);
+                    results.push(if highlight {
+                        json!({"range":range,"kind":1})
+                    } else {
+                        json!({"uri":src.uri,"range":range})
+                    });
+                }
+            }
+        }
+        let hits = self.hits(&BTreeSet::from([key]), highlight.then_some(f), false)?;
         for hit in hits {
             if highlight {
                 let t = &f.text;

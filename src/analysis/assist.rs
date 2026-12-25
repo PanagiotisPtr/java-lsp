@@ -138,6 +138,15 @@ impl World {
             .map(|(index, item)| {
                 let m = &item.m;
                 let (args, _) = m.signature();
+                let doc = if index == choice {
+                    self.member_doc(f, token, item)
+                } else {
+                    item.source.and_then(|src| src.documentation(m.token))
+                };
+                let descriptions = doc
+                    .as_deref()
+                    .map(documentation::descriptions)
+                    .unwrap_or_default();
                 let params: Vec<_> = args
                     .iter()
                     .enumerate()
@@ -145,17 +154,18 @@ impl World {
                     .map(|(i, ty)| {
                         let mut param = json!({"label":ty});
                         if let Some(name) = item.param_name(i) {
-                            param["documentation"] = json!(name)
+                            param["documentation"] = match descriptions.get(name) {
+                                Some(text) => json!(format!(
+                                    "{name} — {}",
+                                    documentation::render(text, false)
+                                )),
+                                None => json!(name),
+                            }
                         }
                         param
                     })
                     .collect();
                 let mut info = json!({"label":item.display(f.text.lang),"parameters":params});
-                let doc = if index == choice {
-                    self.member_doc(f, token, item)
-                } else {
-                    item.source.and_then(|src| src.documentation(m.token))
-                };
                 if let Some(doc) = doc {
                     info["documentation"] = json!(documentation::render(&doc, false))
                 }
