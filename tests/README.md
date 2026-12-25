@@ -44,7 +44,7 @@ python3 tests/tools/navigation.py
 
 To repeat the completion stress test on another project, set `SPARK_PROJECT` to the absolute path of an unmanaged workspace with Spark SQL dependencies in `lib` or `.classpath`. Otherwise it uses the pinned Spark 4 classpath. Neovim runs without a user configuration. Its test includes Spark when those dependencies are present.
 
-`maven_builds.py` compares a clean quiet reactor with real Maven compilation. It checks a profile switch, custom and extra source roots, independent test releases, a runtime JAR and a dependency on a sibling’s test JAR. Run it online once to populate the local Maven plugin cache before the offline pass.
+`maven_builds.py` compares a clean quiet reactor with real Maven compilation. It checks a profile switch, custom and extra source roots, independent test releases, a runtime JAR and a dependency on a sibling’s test JAR. It uses an isolated Maven repository under `target/matrix/repo` and checks recovery after a missing test dependency appears. Run it online once to populate the plugin cache before the offline pass.
 
 The wrapper cache regression uses directory names from Gradle 9.7.1 and both Maven Wrapper 3.3.4 layouts for Maven 3.9.9. To exercise a real offline installation, populate the distribution and plugin caches online first, then restart a trusted workspace offline with a fresh server cache and no build tools on `PATH`. Check `javaLsp/projectModel` for resolved targets.
 

@@ -290,12 +290,12 @@ fn source_set(p: Node<'_, '_>, dir: &Path, test: bool) -> Option<SourceSet> {
     Some(set)
 }
 
-fn dependencies(
-    tree: &Value,
+fn dependencies<'a>(
+    tree: &'a Value,
     reactor: &HashMap<String, PathBuf>,
     set: &mut SourceSet,
-) -> Result<String> {
-    let mut xml = String::new();
+) -> Vec<&'a Value> {
+    let mut deps = vec![];
     let mut stack = vec![tree];
     while let Some(node) = stack.pop() {
         if let Some(children) = node["children"].as_array() {
@@ -316,25 +316,149 @@ fn dependencies(
                 .push(format!("{id}#{}", if test { "test" } else { "main" }));
             continue;
         }
-        xml.push_str("<dependency>");
-        for key in ["groupId", "artifactId", "version", "type", "classifier"] {
-            let value = field(node, key);
-            if value.contains(['&', '<', '>']) {
-                return Err("Invalid dependency coordinate".into());
-            }
-            if !value.is_empty() {
-                write!(xml, "<{key}>{value}</{key}>")?
-            }
-        }
-        xml.push_str("<exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions></dependency>");
+        deps.push(node);
     }
-    Ok(xml)
+    deps
+}
+
+fn write_dependency(node: &Value, xml: &mut String) -> Result<()> {
+    xml.push_str("<dependency>");
+    for key in ["groupId", "artifactId", "version", "type", "classifier"] {
+        let value = field(node, key);
+        if value.contains(['&', '<', '>']) {
+            return Err("Invalid dependency coordinate".into());
+        }
+        if !value.is_empty() {
+            write!(xml, "<{key}>{value}</{key}>")?
+        }
+    }
+    xml.push_str("<exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions></dependency>");
+    Ok(())
 }
 
 fn header(id: &str) -> String {
     format!(
         "<project><modelVersion>4.0.0</modelVersion><groupId>java.lsp.model</groupId><artifactId>{id}</artifactId><version>1</version><packaging>pom</packaging>"
     )
+}
+
+struct Fetch<'a> {
+    index: usize,
+    repositories: &'a str,
+    deps: Vec<&'a Value>,
+}
+
+// Match only complete artifact IDs from Maven's resolution error for this
+// specific temporary module. Never publish raw diagnostics or repository URLs.
+fn missing_artifacts(log: &str, index: usize) -> std::collections::HashSet<&str> {
+    log.split_once(&format!(
+        " on project target{index}: Could not resolve dependencies"
+    ))
+    .and_then(|(_, failure)| failure.split("Failed to execute goal").next())
+    .unwrap_or("")
+    .split_ascii_whitespace()
+    .map(|s| s.trim_matches([',', ';', ':']))
+    .filter(|s| s.contains(':'))
+    .collect()
+}
+fn artifact_key(dep: &Value) -> String {
+    let ext = match field(dep, "type") {
+        "test-jar" | "bundle" | "maven-plugin" => "jar",
+        other => other,
+    };
+    [
+        field(dep, "groupId"),
+        field(dep, "artifactId"),
+        ext,
+        field(dep, "classifier"),
+        field(dep, "version"),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(":")
+}
+
+fn classpaths(
+    root: &Path,
+    tmp: &Path,
+    offline: bool,
+    sets: &mut Model,
+    mut requests: Vec<Fetch<'_>>,
+) -> Result<()> {
+    let pom = tmp.join("pom.xml");
+    let log = tmp.join("resolution.log");
+    // Run once for the common case. On a partial failure keep all successful
+    // targets and retry only the failed ones without their missing artifacts.
+    for attempt in 0..2 {
+        if requests.is_empty() {
+            return Ok(());
+        }
+        let mut aggregator = header("resolved") + "<modules>";
+        for request in &requests {
+            let name = format!("target{}", request.index);
+            let folder = tmp.join(&name);
+            fs::create_dir_all(&folder)?;
+            write!(aggregator, "<module>{name}</module>")?;
+            let mut xml = header(&name) + request.repositories + "<dependencies>";
+            for node in &request.deps {
+                write_dependency(node, &mut xml)?;
+            }
+            fs::write(folder.join("pom.xml"), xml + "</dependencies></project>")?;
+        }
+        fs::write(&pom, aggregator + "</modules></project>")?;
+        let status = run(command(root, offline)
+            .arg("-f")
+            .arg(&pom)
+            .args(["-q", "--fail-at-end", CP, "-Dmdep.outputFile=classpath"])
+            .stdout(fs::File::create(&log)?));
+        if attempt != 0 && status.is_err() {
+            return status;
+        }
+        let log = if status.is_err() {
+            fs::read_to_string(&log)?
+        } else {
+            String::new()
+        };
+        let mut retry = vec![];
+        let mut partial = false;
+        for mut request in requests {
+            let index = request.index;
+            let file = tmp.join(format!("target{index}/classpath"));
+            if file.is_file() {
+                let data = fs::read_to_string(file)?;
+                sets[index]
+                    .classpath
+                    .extend(std::env::split_paths(data.trim()).filter(|p| p.is_absolute()));
+                continue;
+            }
+            let missing = missing_artifacts(&log, index);
+            request.deps.retain(|d| {
+                if !missing.contains(artifact_key(d).as_str()) {
+                    return true;
+                }
+                let id = if field(d, "classifier").is_empty() {
+                    coord(d)
+                } else {
+                    artifact_key(d)
+                };
+                sets[index].unresolved.push(id);
+                false
+            });
+            if sets[index].unresolved.is_empty() {
+                return Err("Missing Maven classpath".into());
+            }
+            partial = true;
+            if !request.deps.is_empty() {
+                retry.push(request);
+            }
+        }
+        if !partial {
+            return status;
+        }
+        requests = retry;
+    }
+    Ok(())
 }
 
 pub(super) fn maven(root: &Path, tmp: &Path, offline: bool) -> Result<Model> {
@@ -363,7 +487,6 @@ pub(super) fn maven(root: &Path, tmp: &Path, offline: bool) -> Result<Model> {
         .iter()
         .filter_map(|&p| Some((gav(p)?, module_dir(p, root)?)))
         .collect();
-    let mut aggregator = header("resolved") + "<modules>";
     let mut sets = vec![];
     let mut fetch = vec![];
     for p in projects {
@@ -376,7 +499,7 @@ pub(super) fn maven(root: &Path, tmp: &Path, offline: bool) -> Result<Model> {
         let repositories = child(p, "repositories").map_or("", |n| &text_xml[n.range()]);
         for test in [false, true] {
             let mut set = source_set(p, dir, test).ok_or("Missing Maven source roots")?;
-            let deps = dependencies(tree, &reactor, &mut set)?;
+            let deps = dependencies(tree, &reactor, &mut set);
             for d in child(p, "dependencies")
                 .into_iter()
                 .flat_map(|d| d.children())
@@ -386,33 +509,35 @@ pub(super) fn maven(root: &Path, tmp: &Path, offline: bool) -> Result<Model> {
                 }
             }
             if !deps.is_empty() {
-                let name = format!("target{}", sets.len());
-                let folder = tmp.join(&name);
-                fs::create_dir(&folder)?;
-                write!(aggregator, "<module>{name}</module>")?;
-                let xml = format!(
-                    "{}{repositories}<dependencies>{deps}</dependencies></project>",
-                    header(&name)
-                );
-                fs::write(folder.join("pom.xml"), xml)?;
-                fetch.push((sets.len(), folder.join("classpath")));
+                fetch.push(Fetch {
+                    index: sets.len(),
+                    repositories,
+                    deps,
+                });
             }
             sets.push(set);
         }
     }
-    if !fetch.is_empty() {
-        let pom = tmp.join("pom.xml");
-        fs::write(&pom, aggregator + "</modules></project>")?;
-        run(command(root, offline)
-            .arg("-f")
-            .arg(&pom)
-            .args([CP, "-Dmdep.outputFile=classpath"]))?;
-        for (index, output) in fetch {
-            let data = fs::read_to_string(output)?;
-            sets[index]
-                .classpath
-                .extend(std::env::split_paths(data.trim()).filter(|p| p.is_absolute()))
-        }
-    }
+    classpaths(root, tmp, offline, &mut sets, fetch)?;
     Ok(sets)
+}
+
+#[test]
+fn unavailable_artifacts_are_specific_to_the_target_classifier_and_version() {
+    let log = "[ERROR] Failed to execute goal on project target1: Could not resolve dependencies for project x
+[ERROR] dependency: com.example:app:jar:tests:1.0 (compile)
+[ERROR] Failed to execute goal on project target10: Could not resolve dependencies for project y
+[ERROR] dependency: com.example:app:jar:1.0 (compile)";
+    let mut dep = serde_json::json!({"groupId":"com.example","artifactId":"app",
+        "version":"1.0","type":"test-jar","classifier":"tests"});
+    let first = missing_artifacts(log, 1);
+    let other = missing_artifacts(log, 10);
+    assert!(first.contains(artifact_key(&dep).as_str()));
+    assert!(!other.contains(artifact_key(&dep).as_str()));
+    dep["classifier"] = Value::Null;
+    dep["type"] = "jar".into();
+    assert!(!first.contains(artifact_key(&dep).as_str()));
+    assert!(other.contains(artifact_key(&dep).as_str()));
+    dep["version"] = "1".into();
+    assert!(!other.contains(artifact_key(&dep).as_str()));
 }

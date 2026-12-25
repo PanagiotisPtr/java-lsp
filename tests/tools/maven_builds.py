@@ -1,10 +1,12 @@
 """Exercise a Maven reactor without packaging or installing its sibling artifacts."""
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 
-from discovery import write, model, imported, locate
+from discovery import write, model, imported, locate, library
+from fixtures import ROOT
 from lsp import Lsp
 
 def make(root):
@@ -72,7 +74,39 @@ def errors(client, doc):
     return [d["message"] for d in client.diagnostics(doc.as_uri()) if d["severity"] == 1]
 
 
+def missing_artifact(root, cache, docs, repo):
+    api, extra, fixture, app, check = docs
+    pom = root / "app/pom.xml"
+    original = pom.read_text()
+    group = repo / "fixture/java-lsp"
+    group.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="library-", dir=group) as tmp:
+        artifact = Path(tmp).name
+        gav = f"<groupId>fixture.java-lsp</groupId><artifactId>{artifact}</artifactId><version>1.0</version>"
+        dependency = f"<dependency>{gav}<scope>test</scope></dependency>"
+        pom.write_text(original.replace("</dependencies>", dependency + "</dependencies>"))
+        for complete in False, True:
+            if complete:
+                directory = Path(tmp) / "1.0"
+                write(directory / f"{artifact}-1.0.pom", f"<project><modelVersion>4.0.0</modelVersion>{gav}</project>")
+                library(directory / f"{artifact}-1.0.jar", "Late")
+            # Never send fixture-only coordinates to a public repository.
+            with Lsp(root=root, cache=cache, options={"trusted": True, "offline": True, "watchFiles": False}) as client:
+                imported(client, "Imported 4 ")
+                status = model(client, check, "dep.Late")
+                assert not status["stale"] and status["incomplete"] != complete, status
+                assert status["unresolved"] == ([] if complete else [f"fixture.java-lsp:{artifact}:1.0"]), status
+                assert bool(status["archive"]) == complete
+                assert model(client, check, "org.apache.commons.lang3.StringUtils")["archive"]
+                assert all(not model(client, p)["incomplete"] for p in (app, api, extra, fixture))
+                locate(client, check, "Fixture", fixture)
+        pom.write_text(original)
+    print("Maven partial classpath and offline recovery without a project edit passed")
+
+
 def verify(root, cache, offline):
+    repo = ROOT / "repo"
+    os.environ["JAVA_TOOL_OPTIONS"] = f'"-Dmaven.repo.local={repo}"'
     files = make(root)
     api, extra, fixture, app, check = files
     negative = check.read_text().replace("int value", "lib.Api hidden; int value")
@@ -109,6 +143,7 @@ def verify(root, cache, offline):
 
     # Independently compile the same positive and negative inputs with Maven.
     write(root / ".mvn/maven.config", "-q\n-Pmodern\n")
+    missing_artifact(root, cache, files, repo)
     command = ["mvn", "-B", "-ntp", "test-compile"]
     if offline:
         command.append("--offline")

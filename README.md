@@ -60,7 +60,7 @@ For an installed executable on `PATH`, point the runtime path at the extracted `
 | Project | Automatic import |
 | --- | --- |
 | Gradle, Groovy or Kotlin DSL | Exports source sets, compiler settings, toolchains and ordered classpaths. Links outputs from included builds to live source sets on clean checkouts, including test fixtures. |
-| Maven | Reads the effective project model and dependency trees. Resolves external JARs and connects reactor modules through source dependencies. |
+| Maven | Reads the effective project model and dependency trees. Resolves external JARs and connects reactor modules through source dependencies. When Maven identifies missing artifacts, the server retries just the affected classpaths with those entries omitted. |
 | sbt | Queries build targets and classpaths over BSP using an existing descriptor or `sbt -bsp`. Falls back to exported compile and test classpaths. |
 
 Build roots can be nested. When several tools describe the same directory, discovery favors Gradle, then Maven, then sbt. Online imports prefer local wrappers. Offline imports can use a cached wrapper distribution without running the bootstrap script. When a distribution is unavailable, the server checks `GRADLE_HOME`, `MAVEN_HOME` or `SBT_HOME` and then `PATH`. Existing repository, proxy and credential settings stay with the build tool. On the first go-to-definition, the server looks for matching source archives. Trusted online projects can fetch sources automatically, including for unmanaged JARs. See [dependency navigation](docs/PROTOCOL.md#dependency-navigation) for cache locations, trust and fallback behavior.
@@ -78,7 +78,7 @@ Most projects need no configuration file. Local analysis recognizes Java pins fr
 
 ## Troubleshooting
 
-- **Missing dependency.** Check the workspace root, trust decision, build logs and offline state. Request `javaLsp/projectModel` with the file URI and qualified class name to see which target and archive the server selected. See `unresolved` for missing Gradle dependencies or local JARs. Retry with `javaLsp.reload`.
+- **Missing dependency.** Check the workspace root, trust decision, build logs and offline state. Request `javaLsp/projectModel` with the file URI and qualified class name to see which target and archive the server selected. See `unresolved` for missing Maven or Gradle dependencies and local JARs. Retry with `javaLsp.reload`.
 - **Wrong Java API.** Check the target release and JDK home in the model. To inspect just the local filesystem, run `java-lsp --inspect ROOT [JAR_OR_DIRECTORY ...] [--release N] [--jdk PATH] [--class QUALIFIED_NAME]`. This command never evaluates the build.
 - **Old results.** Check that every open buffer uses the same server. If necessary, stop the server and move its rebuildable cache aside. It lives under `$XDG_CACHE_HOME/java-lsp` or `~/.cache/java-lsp`. It includes local source text, archive indexes, build models and extracted sources. Unsaved buffers stay in memory.
 
