@@ -49,6 +49,33 @@ pub(super) struct Entity<'a> {
     pub issue: Option<String>,
     pub precise: bool,
 }
+impl File {
+    // At a member name, skip an explicit Java type argument list in
+    // receiver.<A,B>method or Type::<A,B>method. A trailing comparison,
+    // a generic declaration and a shift must not start a selection.
+    pub(super) fn java_witness(&self, at: usize) -> usize {
+        let t = &self.text;
+        if t.lang != Lang::Java || t.word(at.wrapping_sub(1)) != ">" {
+            return at;
+        }
+        self.open_angle(at - 1)
+            .filter(|&i| i >= 2 && matches!(t.word(i - 1), "." | "::"))
+            .unwrap_or(at)
+    }
+    fn open_angle(&self, close: usize) -> Option<usize> {
+        let mut depth = 1;
+        for i in (0..close).rev() {
+            match self.text.word(i) {
+                ">" => depth += 1,
+                "<" if depth == 1 => return Some(i),
+                "<" => depth -= 1,
+                ";" | "{" | "}" | "=" => break,
+                _ => (),
+            }
+        }
+        None
+    }
+}
 impl<'a> Entity<'a> {
     fn simple(site: Site, decl: Option<(&'a File, usize)>) -> Self {
         Self {
@@ -1404,6 +1431,49 @@ impl<'a> Resolver<'a> {
         Some(e)
     }
 
+    // Java accepts redundant type witnesses on non-generic methods.
+    // Generic overloads must match the arity and every substituted bound.
+    pub(super) fn witness_methods(&self, at: usize, methods: &mut Vec<Member<'a>>) {
+        let start = self.f.java_witness(at);
+        if start == at {
+            return;
+        }
+        let args = self.generic_list(start, at - 1);
+        methods.retain_mut(|member| {
+            let m = &member.m;
+            if m.field() || args.is_empty() {
+                return false;
+            }
+            if m.types.is_empty() {
+                return true;
+            }
+            if m.types.len() != args.len() {
+                return false;
+            }
+            let env = m
+                .types
+                .iter()
+                .zip(&args)
+                .map(|(p, t)| (p.name.clone(), t.clone()))
+                .collect();
+            let mut method = m.instantiate(&env);
+            for (p, arg) in method.types.iter().zip(&args) {
+                for bound in &p.bounds {
+                    let ty = member.source.map_or_else(
+                        || bound.clone(),
+                        |src| self.w.scoped_ty(src, m.token, &m.owner, bound),
+                    );
+                    if self.w.convertible(self.f, at, arg, &ty, 0).is_none() {
+                        return false;
+                    }
+                }
+            }
+            method.types.clear();
+            member.m = method;
+            true
+        });
+    }
+
     fn generic_list(&self, open: usize, close: usize) -> Vec<String> {
         let ty = self.spell(open..close + 1);
         types::arguments(&ty)
@@ -1438,15 +1508,7 @@ impl<'a> Resolver<'a> {
             let start = if t.word(i) == "]" {
                 self.f.pair(i)?
             } else {
-                let mut n = 1;
-                (0..i).rev().find(|&j| {
-                    match t.word(j) {
-                        ">" => n += 1,
-                        "<" => n -= 1,
-                        _ => (),
-                    };
-                    n == 0
-                })?
+                self.f.open_angle(i)?
             };
             explicit = self.generic_list(start, i);
             i = start.checked_sub(1)?;
@@ -1604,6 +1666,7 @@ impl<'a> Resolver<'a> {
     }
     pub fn receiver(&self, i: usize) -> Option<Site> {
         let t = &self.f.text;
+        let i = self.f.java_witness(i);
         if i < 2
             || !matches!(t.word(i - 1), "." | "?." | "::")
             || t.lang == Lang::Scala && t.word(i - 1) == "::"
@@ -1642,6 +1705,9 @@ impl<'a> Resolver<'a> {
                 && (matches!(t.word(j), "}" | ")" | "]") || id(t.word(j))))
             .then(|| Site::instance("scala.Any"))
         })?;
+        if t.lang == Lang::Java {
+            site.ty = self.w.reference_type(self.f, j, site.ty);
+        }
         if t.lang == Lang::Kotlin
             && (t.word(i - 1) == "?." || j + 2 < i)
             && types::nullable(&site.ty)
@@ -2256,7 +2322,9 @@ impl<'a> Resolver<'a> {
                 return ctors;
             }
         }
-        self.lookup(i, true, self.receiver(i).as_ref())
+        let mut methods = self.lookup(i, true, self.receiver(i).as_ref());
+        self.witness_methods(i, &mut methods);
+        methods
     }
     fn import_symbol(&self, i: usize) -> Option<Entity<'a>> {
         let f = self.f;

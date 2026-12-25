@@ -53,7 +53,7 @@ impl Resolver<'_> {
         Some(site)
     }
 
-    pub(super) fn reference_items(&self, end: usize, prefix: &str, items: &mut Items) {
+    pub(super) fn reference_items(&self, end: usize, at: usize, prefix: &str, items: &mut Items) {
         let Some(site) = self.reference_site(end) else {
             return;
         };
@@ -68,7 +68,6 @@ impl Resolver<'_> {
             .collect::<Vec<_>>();
         let w = self.w;
         let f = self.f;
-        let at = end + 1;
         if site.static_
             && let Some(q) = quality("new", prefix)
             && let Some(fits) = self.new_reference(at, &site, goal, &args)
@@ -88,7 +87,9 @@ impl Resolver<'_> {
         };
         let instance = Site::instance(projected.as_ref().unwrap_or(&site.ty));
         let mut groups = BTreeMap::<(String, bool), Vec<_>>::new();
-        for m in self.on_site(at, &instance) {
+        let mut members = self.on_site(at, &instance);
+        self.witness_methods(at, &mut members);
+        for m in members {
             let label = m.exposed(Lang::Java);
             if m.m.field()
                 || quality(label, prefix).is_none()
@@ -166,6 +167,9 @@ impl Resolver<'_> {
         let f = self.f;
         let name = types::base(&site.ty);
         if site.ty.ends_with("[]") {
+            if f.java_witness(at) != at {
+                return None;
+            }
             return Some(
                 goal.is_some_and(|g| g.returns(&site.ty))
                     && args.len() == 1
@@ -183,6 +187,7 @@ impl Resolver<'_> {
         }
         let mut constructors = w.members(f, at, site, false, true);
         constructors.retain(|m| w.constructor_access(f, at, m.source, &m.m, false));
+        self.witness_methods(at, &mut constructors);
         if constructors.is_empty() {
             return Some(empty && args.is_empty());
         }

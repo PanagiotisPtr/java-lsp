@@ -70,6 +70,9 @@ def accept(server, code, name, args=""):
 
 def insertion_probes(server):
     samples = [
+        ("", "java.util.Collections.<String>emp", "emptyList", "", "tySet().isEmpty()"),
+        ("", "java.util.Collections.<String,java.util.List<Long>>emp", "emptyMap", "", ".isEmpty()"),
+        ('String s="test";', 's.<Long>sub', 'substring', '1', '.equals("est")'),
         ("", "new StringBui", "StringBuilder", "", ".length()==0"),
         ("", "new ArrayLi", "ArrayList", "", "ving<>(2).isEmpty()"),
         ('String s="test";', 's.sub', 'substring', '1', 'marine.equals("est")'),
@@ -262,6 +265,8 @@ def smart_completion(server, uri, code):
         "ternaryTest": {"pickValid"},
         "typedCall": {"pickName", "pickOther"},
         "equalInt": {"pickCount", "pickLength"},
+        "explicitOwn": {"takeOther", "takeString", "takeValue"},
+        "explicitSupplier": {"takeString", "takeValue"},
     }
     marker = re.compile(r"(\w+)/\*~(\w+)\*/")
     choices = {}
@@ -291,7 +296,8 @@ def smart_completion(server, uri, code):
                 for edit in row.get("additionalTextEdits", []):
                     imports.update(line.strip() for line in edit["newText"].splitlines() if line.strip())
                 snippet = row.get("insertText", row["label"])
-                return snippet.replace("$1", "0").replace("$0", "")
+                arg = '""' if mark[2] == "explicitOwn" else "0"
+                return snippet.replace("$1", arg).replace("$0", "")
 
             template = code[code.index("final class SmartValues"):code.index("interface Loader<T>")]
             body = marker.sub(insert, template).replace("class SmartValues", f"class SmartValues{col}")
@@ -387,6 +393,46 @@ class Verify {
     print(f"Matched {matched} of {len(edits)} declaration presentations, compiled {count} completions and ran checks")
 
 
+# IntelliJ also offers members that cannot follow the supplied type
+# arguments. Check every exclusion against javac, including the SMART cases.
+WITNESS_FILTERS = {
+    "explicitEmpty": {"emptyMap", "emptyNavigableMap", "emptySortedMap"},
+    "explicitPair": {"emptyEnumeration", "emptyIterator", "emptyList", "emptyListIterator",
+                     "emptyNavigableSet", "emptySet", "emptySortedSet"},
+    "explicitSelf": {"matchCount", "matchName"},
+    "explicitRef": {"singletonMap"},
+    "explicitSelfRef": {"matchCount", "matchAny"},
+}
+
+
+def witness_checks():
+    preamble = """import java.util.*;
+import java.util.function.*;
+class Invalid {
+    String matchName, takeField;
+    static <T> T matchAny(T t) {return t;}
+    <T extends Number> T matchCount(T t) {return t;}
+    <T extends Number> T takeNumeric() {return null;}
+"""
+    cases = [f"Object e{i} = Collections.<String>{n}();" for i,n in enumerate(sorted(WITNESS_FILTERS["explicitEmpty"]))]
+    cases += [f"Object p{i} = Collections.<String,List<Integer>>{n}();" for i,n in enumerate(sorted(WITNESS_FILTERS["explicitPair"]))]
+    cases += ['Object x = this.<String>matchCount("");',
+              'BiFunction<String,Integer,Map<String,Integer>> y = Collections::<String>singletonMap;',
+              'Function<String,String> a = this::<String>matchAny;',
+              'Function<String,String> b = this::<String>matchCount;',
+              'Supplier<String> c = this::<String>takeNumeric;']
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "Invalid.java"
+        for lines in (cases, ["String x = this.<String>matchName;", "String y = this.<String>takeField;"]):
+            path.write_text(preamble + "\n".join(lines) + "\n}\n")
+            r = sp.run(["javac", "--release", "21", "-proc:none", "-XDrawDiagnostics", path],
+                       capture_output=True, text=True)
+            errors = re.findall(r"Invalid.java:(\d+):\d+: compiler.err.", r.stderr)
+            start = preamble.count("\n") + 1
+            assert r.returncode and list(map(int, errors)) == list(range(start, start+len(lines))), r.stderr
+    print(f"Verified {len(cases)+2} rejected witness candidates")
+
+
 def compare():
     types, illegal = type_candidates()
     counts = collections.Counter()
@@ -413,6 +459,9 @@ def compare():
                     assert details == available, (key, details ^ available)
                     counts["visible types"] += len(details)
                     counts["excluded types"] += len(types[key] & illegal)
+                if key in WITNESS_FILTERS:
+                    for label in WITNESS_FILTERS[key]:
+                        want.remove(label)
                 if key == "arrayFind":
                     want.remove("finalize")
                 elif key == "collectionRef":
@@ -420,7 +469,7 @@ def compare():
                 elif key == "patternType":
                     want = sorted({name.split(".")[-1] for name in available})
                 assert actual == want, (key, actual, want)
-                if key in ("patternType", "arrayFind", "collectionRef"):
+                if key in WITNESS_FILTERS or key in ("patternType", "arrayFind", "collectionRef"):
                     counts["javac-filtered completion"] += 1
                     continue
             elif kind == "conflict":
@@ -433,6 +482,7 @@ def compare():
         declarations(server,uri,code)
         smart_completion(server,uri,code)
         insertion_probes(server)
+        witness_checks()
     print("IntelliJ comparison", dict(counts))
 
 

@@ -247,24 +247,30 @@ impl World {
 
     /// Find the expression being completed, including an incomplete member
     /// access where the parser only retained the receiver before the dot.
-    pub(in crate::analysis) fn completion_goal(&self, f: &File, start: usize) -> Option<Goal> {
+    pub(in crate::analysis) fn completion_goal(
+        &self,
+        f: &File,
+        start: usize,
+        selection: usize,
+    ) -> Option<Goal> {
         let t = &f.text;
         if t.lang != Lang::Java {
             return None;
         }
         let at = t.index(start);
-        let new = t.word(at.checked_sub(1)?) == "new";
-        let reference = t.word(at - 1) == "::";
+        let prev = t.word(selection.checked_sub(1)?);
+        let new = prev == "new";
+        let reference = prev == "::";
         let token = if reference {
-            at - 1
+            selection - 1
         } else if t.tokens.get(at).is_some_and(|tok| tok.start() == start)
             && t.word(at).starts_with(ident)
         {
             at
         } else if new {
             at - 1
-        } else if t.word(at - 1) == "." {
-            at.checked_sub(2)?
+        } else if prev == "." {
+            selection.checked_sub(2)?
         } else {
             return None;
         };
@@ -328,7 +334,7 @@ impl World {
             .filter(|ty| ty != "void")
             .or_else(|| {
                 (node.has_error() || parents(node).any(|p| p.is_error()))
-                    .then(|| self.incomplete_goal(f, at))?
+                    .then(|| self.incomplete_goal(f, selection))?
             })?;
         let ty = self.ty_at(f, at, &expected);
         if reference {

@@ -1335,3 +1335,53 @@ fn live_and_postfix_templates_respect_the_cursor_and_client() {
         c.shutdown()
     }
 }
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn explicit_java_types_drive_completion_and_signature_help() {
+    let mut c = Client::init(json!({
+        "capabilities":{"textDocument":{"completion":{"completionItem":{"snippetSupport":true}}}},
+        "initializationOptions":{"offline":true}
+    }));
+    c.ready();
+    let s = r#"import java.util.*;
+class Demo {
+    static class Source {
+        /** Chooses first. */
+        <X> X pick(X x, X other) {return x;}
+        <X extends Number> X pick(X x, boolean other) {return x;}
+        <X> X pickOnly(X x){return x;}
+    }
+    String use(Source src) {return src.<String>pick("x", "y");}
+    List<String> list() {return Collections./* keep */ <String>emptySet();}
+    Map<String,List<Long>> map() {return Collections.<String,List<Long>>emp/*pair*/;}
+    java.util.function.Function<String,String> ref(Source src){return src::<String>pic/*ref*/;}
+    long compare(long a, long b){return a > b ? a : b;}
+}"#;
+    c.open(J, s);
+    let list = complete(&mut c, J, s, "tySet()");
+    assert_eq!(list[0]["label"], "emptyList", "{list:?}");
+    assert!(list[0]["sortText"].as_str().unwrap().starts_with('0'));
+    assert_eq!(list[0]["textEdit"]["newText"], "emptyList");
+    let pair = complete(&mut c, J, s, "/*pair*/");
+    assert_eq!(pair.len(), 3, "{pair:?}");
+    assert!(
+        pair.iter()
+            .all(|i| i["label"].as_str().unwrap().ends_with("Map"))
+    );
+    let refs = complete(&mut c, J, s, "/*ref*/");
+    assert_eq!(refs[0]["label"], "pickOnly", "{refs:?}");
+    assert!(refs[0]["insertText"].is_null());
+    let first = complete(&mut c, J, s, "ck(\"x\"");
+    let pick = first.iter().find(|r| r["label"] == "pick").unwrap();
+    let doc = c.call("completionItem/resolve", pick.clone());
+    assert_eq!(doc["documentation"]["value"], "Chooses first.", "{doc}");
+    let info = c.call("textDocument/signatureHelp", at(J, s, "\"y\""));
+    assert_eq!(info["activeParameter"], 1);
+    assert_eq!(info["signatures"].as_array().unwrap().len(), 1, "{info}");
+    assert_eq!(
+        info["signatures"][0]["label"],
+        "java.lang.String Demo.Source.pick(java.lang.String, java.lang.String)"
+    );
+    c.shutdown()
+}

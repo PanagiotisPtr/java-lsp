@@ -725,13 +725,18 @@ impl World {
         }) {
             return items.finish(true, false);
         }
+        let at = t.index(before.len());
+        let selection = f.java_witness(at);
+        let op = t.word(selection.wrapping_sub(1));
         if !line.starts_with("import ") {
-            items.expected = self.completion_goal(f, before.len()).map(|goal| Expected {
-                world: self,
-                file: f,
-                goal,
-                at: t.index(before.len()),
-            });
+            items.expected = self
+                .completion_goal(f, before.len(), selection)
+                .map(|goal| Expected {
+                    world: self,
+                    file: f,
+                    goal,
+                    at,
+                });
         }
         let tail = t.source[offset..].trim_start_matches(ident);
         let end = t.source.len() - tail.len();
@@ -748,19 +753,15 @@ impl World {
             let static_ = path.strip_prefix("static ").map(str::trim_start);
             self.package_items(f, static_.unwrap_or(path), static_.is_some(), &mut items);
             snippets = false;
-        } else if let Some(rest) = before
-            .trim_end()
-            .strip_suffix('.')
-            .or_else(|| before.trim_end().strip_suffix("::"))
-        {
-            let reference = before.trim_end().ends_with("::");
+        } else if matches!(op, "." | "?." | "::") {
+            let reference = op == "::";
             snippets &= !reference;
-            let rest = rest.strip_suffix('?').unwrap_or(rest).trim_end();
-            let n = t.index(rest.len());
+            let n = selection - 1 - usize::from(t.word(selection.wrapping_sub(2)) == "?");
             if let Some(end) = n.checked_sub(1) {
                 if reference && t.lang == Lang::Java {
-                    Resolver::new(self, f).reference_items(end, prefix, &mut items);
+                    Resolver::new(self, f).reference_items(end, at, prefix, &mut items);
                 } else if !reference
+                    && selection == at
                     && let Some(view) = self.java(f)
                     && let Some(rows) = view.complete(self, f, end, prefix)
                 {
@@ -782,11 +783,18 @@ impl World {
                     }
                 } else {
                     let resolver = Resolver::new(self, f);
-                    if let Some(site) = resolver.end(end) {
-                        for m in resolver.on_site(n, &site) {
-                            items.member(&m, t.lang, prefix, 0)
+                    if let Some(mut site) = resolver.end(end) {
+                        if selection != at {
+                            site.ty = self.reference_type(f, end, site.ty);
                         }
-                        if !reference && site.static_ && t.lang == Lang::Java {
+                        let mut methods = resolver.on_site(n, &site);
+                        resolver.witness_methods(at, &mut methods);
+                        for m in methods {
+                            if selection == at || site.static_ || !m.m.static_() {
+                                items.member(&m, t.lang, prefix, 0)
+                            }
+                        }
+                        if !reference && selection == at && site.static_ && t.lang == Lang::Java {
                             for row in self.nested_types(f, n, &site.ty, prefix) {
                                 items.push(1, row)
                             }
@@ -798,7 +806,7 @@ impl World {
                                 }
                             }
                         }
-                    } else if !reference {
+                    } else if !reference && selection == at {
                         let path = &head[head.trim_end_matches(|c| ident(c) || c == '.').len()..];
                         if !path.starts_with('.') {
                             self.package_items(f, path, false, &mut items)
@@ -808,7 +816,6 @@ impl World {
             }
         } else {
             let annotation = before.ends_with('@');
-            let at = t.index(before.len());
             let prev = t.word(at.wrapping_sub(1));
             let new = t.lang == Lang::Java && prev == "new";
             if !annotation && !new && !(t.lang == Lang::Java && prev == "instanceof") {
@@ -823,7 +830,11 @@ impl World {
                 }
             }
         }
-        if snippets && t.lang == Lang::Java && templates::available(prefix, before.ends_with('.')) {
+        if snippets
+            && selection == at
+            && t.lang == Lang::Java
+            && templates::available(prefix, before.ends_with('.'))
+        {
             if prefix.len() < 2 {
                 // Refresh on the second character to avoid crowding the
                 // first member list with live and postfix expansions.

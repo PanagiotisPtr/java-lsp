@@ -51,9 +51,10 @@ impl World {
         }
         let resolver = Resolver::new(self, f);
         let mut members = vec![];
-        let previous = t.word(at.wrapping_sub(1));
+        let selection = f.java_witness(at);
+        let previous = t.word(selection.wrapping_sub(1));
         if matches!(previous, "." | "::" | "?.") {
-            let end = at.checked_sub(2)?;
+            let end = selection.checked_sub(2)?;
             let mut site = resolver.reference_site(end)?;
             if previous == "::" {
                 if kind == 4 && site.static_ && label == "new" {
@@ -78,6 +79,7 @@ impl World {
                 }
             }
             members = resolver.on_site(at, &site);
+            resolver.witness_methods(at, &mut members);
         } else {
             for (name, static_) in f.enclosing_sites(at) {
                 let mut site = Site::instance(name);

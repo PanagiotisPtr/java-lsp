@@ -115,6 +115,19 @@ class Scenarios<T extends CharSequence> {
 
 
 class MoreCompletions {
+    Object empties() {return java.util.Collections.<String>emp/*?explicitEmpty*/;}
+    Object pairMap() {return java.util.Collections.<String,List<Integer>>emp/*?explicitPair*/;}
+    Object nonGeneric(String s) {return s.<Integer>sub/*?explicitNonGeneric*/;}
+    Object selfArg() {return this.<String>ma/*?explicitSelf*/;}
+    Object many(Stream<Integer> numbers){return numbers.<String>ma/*?explicitMap*/;}
+    java.util.function.Function<String,List<String>> methodType(){return java.util.Collections::<String>sin/*?explicitRef*/;}
+    java.util.function.Function<String,String> selfType(){return this::<String>ma/*?explicitSelfRef*/;}
+    private String matchName;
+    public <E> E matchArgument(E value) {return value;}
+    public String matchText(String value) {return value;}
+    public <N extends Number> N matchCount(N value) {return value;}
+    public static <T> T matchAny(T value) {return value;}
+
     Object arrayMap(String[] s){return s.ma/*?arrayMap*/;}
     Object arrayFor(int[] ns){return ns.forE/*?arrayFor*/;}
     Object arrayList(int[] ns){return ns.to/*?intsTo*/;}
@@ -211,6 +224,24 @@ class Scope<TargetType extends Number> {
 }
 
 final class SmartValues {
+    <T> T takeValue() {return null;}
+    <T extends Number> T takeNumeric() {return null;}
+    <T> T takeOther(T t) {return t;}
+    String takeString() {return "";}
+    Integer takeCount() {return 1;}
+    String takeField;
+    List<String> witness() {return java.util.Collections.<String>emp/*~explicitList*/;}
+    java.util.Map<String,List<Integer>> witness2() {return java.util.Collections.<String,List<Integer>>emp/*~explicitMap*/;}
+    java.util.Optional<String> witness3() {return java.util.Optional.<String>em/*~explicitOptional*/;}
+    String self1() {return this.<String>take/*~explicitOwn*/;}
+    Integer self2() {return this.<Integer>take/*~explicitBound*/;}
+    java.util.function.Supplier<String> witnessRef() {return this::<String>take/*~explicitSupplier*/;}
+    java.util.function.Supplier<Integer> witnessInt() {return this::<Integer>take/*~explicitIntRef*/;}
+    java.util.function.Function<String,List<String>> witnessFn() {return java.util.Collections::<String>sin/*~explicitGenericRef*/;}
+    java.util.function.Supplier<List<String>> witnessGet() {return java.util.Collections::<String>emp/*~explicitListRef*/;}
+    java.util.function.Function<String,String> witnessArg() {return this::<String>take/*~explicitParamRef*/;}
+    java.util.function.Function<String,Integer> parseAgain() {return Integer::<Long>par/*~explicitParse*/;}
+
     static final class Box<T> {
         Integer pickCount;
         int pickLength() { return 1; }

@@ -124,6 +124,7 @@ impl World {
         if let Some(m) = current
             && index.is_some()
             && m.m.generic.is_some()
+            && f.java_witness(token) == token
             // The Java projection rewrites source spellings (Int to int,
             // for example). Only show those changes when they instantiate
             // a generic signature, so indexing cannot change plain labels.
