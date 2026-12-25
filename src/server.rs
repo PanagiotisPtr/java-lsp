@@ -828,7 +828,7 @@ impl Server<'_> {
         let id = RequestId::from(format!("java-lsp/trust/{}", self.next_prompt));
         self.prompts.insert(id.clone(), path.to_owned());
         let message = format!(
-            "Trust {}? Importing dependencies can run project code. Source downloads may send library coordinates or a JAR fingerprint to Maven Central.",
+            "Trust {}? Importing dependencies can read external libraries and run project code. Source downloads may send library coordinates or a JAR fingerprint to Maven Central.",
             path.display()
         );
         self.send(Request::new(

@@ -57,6 +57,27 @@ fn platform(archive: &Path, release: u8) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+const MAX_SOURCE: u64 = 4 * 1024 * 1024;
+
+fn source_names(owner: &str, c: &BinaryClass) -> impl Iterator<Item = (Lang, String)> {
+    let base = owner.split('$').next().unwrap_or(owner).replace('.', "/");
+    let dir = base.rfind('/').map_or("", |i| &base[..=i]).to_owned();
+    let exact = c
+        .source
+        .iter()
+        .filter(|s| !s.contains(['\\', '/']))
+        .flat_map(move |s| [format!("{dir}{s}"), s.clone()]);
+    exact
+        .chain(["java", "kt", "scala"].map(|ext| format!("{base}.{ext}")))
+        .filter_map(|file| Some((Lang::from_uri(&file)?, file)))
+}
+
+fn read_source(input: impl Read, lang: Lang, name: &str) -> Option<(Lang, String, String)> {
+    let mut code = String::new();
+    input.take(MAX_SOURCE + 1).read_to_string(&mut code).ok()?;
+    (code.len() as u64 <= MAX_SOURCE).then(|| (lang, name.into(), code))
+}
+
 fn source(
     src: &Path,
     archive: &Path,
@@ -64,23 +85,18 @@ fn source(
     c: &BinaryClass,
     version: Option<u8>,
 ) -> Option<(Lang, String, String)> {
+    if let Some(name) = src.file_name().and_then(|n| n.to_str())
+        && let Some(lang) = Lang::from_uri(name)
+    {
+        return read_source(fs::File::open(src).ok()?, lang, name);
+    }
     let mut zip = ZipArchive::new(std::io::BufReader::new(fs::File::open(src).ok()?)).ok()?;
-    let base = owner.split('$').next()?.replace('.', "/");
-    let dir = base.rfind('/').map_or("", |i| &base[..=i]);
     let prefix = if archive.extension().is_some_and(|ext| ext == "jmod") {
         format!("{}/", archive.file_stem()?.to_str()?)
     } else {
         String::new()
     };
-    let exact = c
-        .source
-        .iter()
-        .filter(|s| !s.contains(['\\', '/']))
-        .flat_map(|s| [format!("{dir}{s}"), s.clone()]);
-    for file in exact.chain(["java", "kt", "scala"].map(|ext| format!("{base}.{ext}"))) {
-        let Some(lang) = Lang::from_uri(&file) else {
-            continue;
-        };
+    for (lang, file) in source_names(owner, c) {
         let suffix = format!("/{file}");
         let Some(index) = version
             .and_then(|v| zip.index_for_name(&format!("META-INF/versions/{v}/{file}")))
@@ -98,12 +114,10 @@ fn source(
             continue;
         };
         let entry = zip.by_index(index).ok()?;
-        if entry.size() > 4 * 1024 * 1024 {
+        if entry.size() > MAX_SOURCE {
             return None;
         }
-        let mut code = String::new();
-        entry.take(4 * 1024 * 1024).read_to_string(&mut code).ok()?;
-        return Some((lang, file.rsplit('/').next()?.into(), code));
+        return read_source(entry, lang, file.rsplit('/').next()?);
     }
     None
 }
@@ -174,6 +188,19 @@ fn document(
     owner: &str,
     src: Option<&Path>,
 ) -> Option<Arc<File>> {
+    let c = libs.declared(owner).or_else(|| libs.intrinsic(owner))?;
+    // Key an unpacked attachment by the selected file. Directory timestamps
+    // do not change when an editor writes a file in place.
+    let attached;
+    let src = if let Some(dir) = src.filter(|p| p.is_dir()) {
+        attached = source_names(owner, &c).find_map(|(_, name)| {
+            let path = dir.join(name).canonicalize().ok()?;
+            (path.starts_with(dir) && path.is_file()).then_some(path)
+        })?;
+        Some(attached.as_path())
+    } else {
+        src
+    };
     let key = cache::hash((
         cache::stamp(archive)
             .or_else(|| cache::stamp(&archive.join(owner.replace('.', "/") + ".class")))?,
@@ -184,7 +211,6 @@ fn document(
     if let Some(file) = FILES.lock().ok()?.get(&key).cloned() {
         return Some(file);
     }
-    let c = libs.declared(owner).or_else(|| libs.intrinsic(owner))?;
     let (lang, name, code) = if let Some(src) = src {
         source(src, archive, owner, &c, libs.source_version(owner))?
     } else {

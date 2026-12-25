@@ -9,7 +9,7 @@ use crate::{
 pub use jdk::{VERSION_FILES, jdk_version, platform, release_hint, select_home, version};
 use rayon::prelude::*;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -26,14 +26,17 @@ pub struct Project {
     pub reused: usize,
     paths: Vec<PathBuf>,
     bytes: u64,
+    attached: BTreeSet<PathBuf>,
 }
 #[derive(Default)]
 pub struct LocalClasspath {
     pub entries: Vec<PathBuf>,
     pub sources: BTreeMap<PathBuf, PathBuf>,
-    pub test_entries: std::collections::BTreeSet<PathBuf>,
+    pub test_entries: BTreeSet<PathBuf>,
     pub test_roots: Vec<PathBuf>,
     pub declared: bool,
+    pub needs_trust: bool,
+    pub blocked: Vec<(bool, String)>,
 }
 
 fn entries(dir: &Path) -> Vec<PathBuf> {
@@ -54,16 +57,20 @@ pub fn classpath_dir(dir: &Path) -> Vec<PathBuf> {
 }
 impl Project {
     pub fn discover(root: &Path) -> Self {
-        Self::discover_in(root, &[])
+        Self::discover_in(root, &[], Default::default())
     }
-    pub fn discover_in(root: &Path, excluded: &[PathBuf]) -> Self {
+    pub fn discover_in(
+        root: &Path,
+        excluded: &[PathBuf],
+        access: crate::eclipse::Access<'_>,
+    ) -> Self {
         let mut p = Self::default();
         if root.parent().is_some() && root.is_dir() {
             let real = root.canonicalize().unwrap_or_else(|_| root.to_owned());
             if real.parent().is_none() {
                 return p;
             }
-            p.scan(&real, root, 0, excluded);
+            p.scan(&real, root, 0, excluded, access);
             p.load_sources(&real);
             // The build model is authoritative within a managed project.
             for path in p.builds.iter().filter_map(|p| p.parent()) {
@@ -112,13 +119,13 @@ impl Project {
                 .canonicalize()
                 .is_ok_and(|p| root.canonicalize().is_ok_and(|r| p.starts_with(r)))
             {
-                p.scan(root, path, 0, excluded);
+                p.scan(root, path, 0, excluded, Default::default());
             }
         }
         // Linked project roots have already been checked by the importer.
         // Discover only the declared sources, never new builds from here.
         for path in linked {
-            p.scan(path, path, 0, excluded);
+            p.scan(path, path, 0, excluded, Default::default());
         }
         p.paths.sort();
         p.paths.dedup();
@@ -127,8 +134,15 @@ impl Project {
         }
         p
     }
-    fn scan(&mut self, root: &Path, dir: &Path, depth: u32, excluded: &[PathBuf]) {
-        if excluded.iter().any(|d| dir.starts_with(d)) {
+    fn scan(
+        &mut self,
+        root: &Path,
+        dir: &Path,
+        depth: u32,
+        excluded: &[PathBuf],
+        access: crate::eclipse::Access<'_>,
+    ) {
+        if self.attached.contains(dir) || excluded.iter().any(|d| dir.starts_with(d)) {
             return;
         }
         if depth > 40 || self.paths.len() >= 80000 || self.bytes > 224 * 1024 * 1024 {
@@ -136,8 +150,20 @@ impl Project {
             return;
         }
         let mut local = LocalClasspath::default();
-        crate::eclipse::load(root, dir, &mut local);
-        crate::eclipse::load(root, &dir.join(".jdtls"), &mut local);
+        crate::eclipse::load(root, dir, &mut local, access);
+        crate::eclipse::load(root, &dir.join(".jdtls"), &mut local, access);
+        // Unpacked source attachments are dependencies, not editable project files.
+        if !local.sources.is_empty()
+            && let Ok(real) = dir.canonicalize()
+        {
+            self.attached.extend(
+                local
+                    .sources
+                    .values()
+                    .filter(|p| p.is_dir())
+                    .filter_map(|p| Some(dir.join(p.strip_prefix(&real).ok()?))),
+            );
+        }
         if local.declared || !local.test_roots.is_empty() {
             self.classpaths.insert(dir.to_owned(), local);
         }
@@ -171,7 +197,7 @@ impl Project {
                         "target" | "build" | "out" | "node_modules" | "vendor" | "dist"
                     )
                 {
-                    self.scan(root, &path, depth + 1, excluded)
+                    self.scan(root, &path, depth + 1, excluded, access)
                 }
             } else if matches!(
                 name,

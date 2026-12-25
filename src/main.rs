@@ -131,7 +131,7 @@ fn main() -> Result<()> {
                 json!({"sources":project.files.len(),"reused":project.reused,"parseErrors":errors,
                 "declaredClasses": project.files.values().map(|f|f.classes.len()).sum::<usize>(),
                 "members": project.files.values().map(|f|f.methods.len()).sum::<usize>(),"buildFiles":project.builds,"javaHome":home,"release":libs.release,
-                "classes":libs.count(),"localJars":classpath.entries.iter().filter(|p|p.is_file()).count(),"classDirectories":libs.class_dirs().count(),"incomplete":project.incomplete||!libs.unavailable.is_empty(),"elapsedMs":start.elapsed().as_millis(),"methods":methods,"details":details})
+                "classes":libs.count(),"localJars":classpath.entries.iter().filter(|p|p.is_file()).count(),"classDirectories":libs.class_dirs().count(),"incomplete":project.incomplete||!libs.unavailable.is_empty()||extra.is_empty()&&classpath.blocked.iter().any(|(test,_)| !test),"elapsedMs":start.elapsed().as_millis(),"methods":methods,"details":details})
             );
         }
         None | Some("--stdio") => {

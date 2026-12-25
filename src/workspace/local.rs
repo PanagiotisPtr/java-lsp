@@ -7,10 +7,11 @@ pub(super) struct Local {
     pub main: Arc<Libraries>,
     test: Option<Arc<Libraries>>,
     test_roots: Vec<String>,
+    blocked: Vec<(bool, String)>,
 }
 
 impl Local {
-    pub(super) fn all(&self) -> impl Iterator<Item = &Libraries> {
+    pub(super) fn all(&self) -> impl Iterator<Item = &Libraries> + Clone {
         std::iter::once(self.main.as_ref()).chain(self.test.as_deref())
     }
 
@@ -25,7 +26,17 @@ impl Local {
     }
 
     pub fn unresolved(&self, uri: &str) -> impl Iterator<Item = &str> {
-        self.libraries(uri).missing_names()
+        let tests = self.scope(uri) == Some("test");
+        self.libraries(uri).missing_names().chain(
+            self.blocked
+                .iter()
+                .filter(move |(test, _)| !*test || tests)
+                .map(|(_, n)| n.as_str()),
+        )
+    }
+
+    pub fn partial(&self) -> bool {
+        !self.blocked.is_empty() || self.all().any(|l| !l.unavailable.is_empty())
     }
 
     pub fn libraries(&self, uri: &str) -> &Arc<Libraries> {
@@ -66,8 +77,10 @@ pub(super) fn index(root: &Root, project: &Project, count: &mut usize) -> (Local
             main,
             test: None,
             test_roots: vec![],
+            blocked: vec![],
         };
         if root.classpath.is_empty() {
+            ctx.blocked.clone_from(&local.blocked);
             if !local.test_entries.is_empty() {
                 ctx.test = Some(Arc::new(local.index(
                     &[],
@@ -76,7 +89,8 @@ pub(super) fn index(root: &Root, project: &Project, count: &mut usize) -> (Local
                     true,
                 )));
             }
-            if ctx.test.is_some() || !local.test_roots.is_empty() {
+            if ctx.test.is_some() || !local.test_roots.is_empty() || ctx.blocked.iter().any(|p| p.0)
+            {
                 let real = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
                 ctx.test_roots = local
                     .test_roots

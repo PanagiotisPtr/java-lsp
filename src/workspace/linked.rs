@@ -75,6 +75,18 @@ impl Folder {
             .iter()
             .chain([&self.primary])
             .flat_map(Local::all);
+        // Observe replacements of local libraries declared outside the workspace.
+        // Imported build caches can be large and have their own refresh cycle.
+        for path in locals.clone().flat_map(Libraries::class_path) {
+            if !path.starts_with(&root.path)
+                && !path.is_dir()
+                && let Some(parent) = path.parent().filter(|p| p.parent().is_some())
+            {
+                self.watches
+                    .entry(parent.to_owned())
+                    .or_insert(Watch::Build);
+            }
+        }
         let imported = self.targets.iter().map(|t| t.libraries.as_ref());
         for libs in locals.chain(imported) {
             self.watches

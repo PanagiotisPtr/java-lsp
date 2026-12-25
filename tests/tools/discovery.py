@@ -1,8 +1,10 @@
 """Import clean projects over stdio. Keep the workspace, model and user tooling separate."""
+import os
 import subprocess
 import tempfile
 import time
 import zipfile
+from unittest.mock import patch
 from urllib.parse import unquote, urlparse
 from pathlib import Path
 
@@ -356,6 +358,74 @@ def eclipse(root, cache):
     print("Eclipse test scope passed for an unsaved source root, missing test JAR and local source attachment")
 
 
+def external(root, cache):
+    repo = root.parent / "maven-local"
+    helper = repo / "dev/fixture/helper/1.0/helper-1.0.jar"
+    vendor = root.parent / "shared library"
+    other = vendor / "other.jar"
+    direct = root.parent / "sdk/tools.jar"
+    member = 'public String label() { return "test"; }'
+    library(root / "vendor/local.jar", "Local")
+    for jar, name in [(helper, "Helper"), (other, "Other"), (direct, "Tool")]:
+        library(jar, name, member)
+        source = f"package dep;\npublic class {name} {{ {member} }}\n"
+        if name == "Other":
+            file = write(vendor / "src/dep/Other.java", source)
+        else:
+            with zipfile.ZipFile(jar.with_suffix(".zip"), "w") as archive:
+                archive.writestr(f"dep/{name}.java", source)
+    write(root / ".project", f"""<projectDescription><linkedResources><link>
+    <name>shared</name><locationURI>{vendor.as_uri()}</locationURI>
+    </link></linkedResources></projectDescription>""")
+    write(root / ".classpath", f"""<classpath>
+    <classpathentry kind="lib" path="vendor/local.jar"/>
+    <classpathentry kind="var" path="M2_REPO/{helper.relative_to(repo)}"
+        sourcepath="M2_REPO/{helper.relative_to(repo).with_suffix('.zip')}"/>
+    <classpathentry kind="lib" path="shared/other.jar" sourcepath="shared/src"/>
+    <classpathentry kind="lib" path="{direct}" sourcepath="../sdk/tools.zip"/>
+    </classpath>""")
+    code = ("package app; class Use { String labels(){ return new dep.Other().label() + "
+            "new dep.Helper().label() + new dep.Tool().label(); } }")
+    app = write(root / "src/main/java/app/Use.java", code)
+
+    def jump(name, original=True):
+        pos = at(app.as_uri(), code, code.index("label()", code.index(name)))
+        loc = client.call("textDocument/definition", pos)
+        if isinstance(loc, list):
+            loc, = loc
+        dest = Path(unquote(urlparse(loc["uri"]).path))
+        text = dest.read_text()
+        assert (member in text) == original and not dest.stat().st_mode & 0o222, text
+        assert loc["range"]["start"] == at("", text, "label")["position"], loc
+        return dest
+
+    caps = {"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": True}}}
+    for trust in False, True, False:
+        options = {"trusted": trust, "offline": True}
+        with patch.dict(os.environ, M2_REPO=str(repo)), Lsp(root=root, cache=cache, options=options, caps=caps) as client:
+            client.ready()
+            assert model(client, app, "dep.Local")["origin"] == "unmanaged"
+            for name in "Helper", "Other", "Tool":
+                status = model(client, app, f"dep.{name}")
+                assert bool(status["origin"]) == trust and status["incomplete"] != trust, status
+                assert set(status["unresolved"]) == (set() if trust else {helper.name, other.name, direct.name})
+            if trust:
+                jump("Helper")
+                jump("Tool")
+                old = jump("Other")
+                file.write_text("// moved\n" + file.read_text())
+                new = jump("Other")
+                assert new != old and new.read_text() == file.read_text()
+                outside = write(root.parent / "unrelated/Other.java", file.read_text())
+                file.unlink()
+                file.symlink_to(outside)
+                assert "Source code is unavailable" in jump("Other", False).read_text()
+                library(direct, "Replacement")
+                wait_for(client, lambda: model(client, app, "dep.Replacement")["origin"] == "unmanaged")
+                assert model(client, app, "dep.Tool")["origin"] is None
+    print("External Eclipse JARs, variables, source attachments, trust changes and library replacements passed")
+
+
 def partial(root, cache):
     write(root / "settings.gradle", "rootProject.name='partial'")
     write(root / "build.gradle", """plugins { id 'java' }
@@ -418,6 +488,7 @@ if __name__ == "__main__":
         base = Path(tmp).resolve()
         unmanaged(base / "unmanaged", base / "cache")
         eclipse(base / "eclipse", base / "cache")
+        external(base / "external", base / "cache")
         composite(base / "app", base / "cache")
         partial(base / "partial", base / "cache")
         linked(base / "linked", base / "cache")

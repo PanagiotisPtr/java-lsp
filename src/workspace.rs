@@ -128,12 +128,13 @@ pub struct Folder {
     additional: Vec<String>,
     pub targets: Vec<Target>,
     pub builds: Vec<PathBuf>,
+    external: bool,
     stale: BTreeSet<PathBuf>,
     pub incomplete: bool,
 }
 impl Folder {
     pub fn needs_trust(&self) -> bool {
-        !self.builds.is_empty()
+        !self.builds.is_empty() || self.external
     }
     fn local(&self, uri: &str) -> &Local {
         self.locals
@@ -198,7 +199,7 @@ impl Folder {
         // An edit can change callers in another source set of the build.
         self.incomplete(uri)
             || self.target(uri).map_or_else(
-                || self.local(uri).all().any(|l| !l.unavailable.is_empty()),
+                || self.local(uri).partial(),
                 |t| {
                     self.targets
                         .iter()
@@ -249,7 +250,11 @@ impl Snapshot {
         let mut view = Self::default();
         let mut work = vec![];
         for root in roots {
-            let project = Project::discover_in(&root.path, &root.excluded);
+            let access = crate::eclipse::Access {
+                trusted: root.trust == Some(true) && root.classpath.is_empty(),
+                peers: &root.peers,
+            };
+            let project = Project::discover_in(&root.path, &root.excluded, access);
             let plans = if root.classpath.is_empty() {
                 import::plans(&project)
             } else {
@@ -264,6 +269,8 @@ impl Snapshot {
                 linked: vec![],
                 watches: BTreeMap::new(),
                 additional: vec![],
+                external: root.classpath.is_empty()
+                    && project.classpaths.values().any(|c| c.needs_trust),
                 builds: plans.iter().map(|p| p.root.clone()).collect(),
                 targets: vec![],
                 stale: BTreeSet::new(),

@@ -200,7 +200,18 @@ class Uses {
     cp.write_text('<classpath><classpathentry kind="lib" path="lib/values.jar" sourcepath="linked-archive.zip"/></classpath>')
     paths = session(root, doc, cases, "Explicit local attachment", trusted=False, offline=True)
     assert all(p.read_text() == source for p in paths)
+    external = root / "external sources/demo/Values.java"
+    external.parent.mkdir(parents=True)
+    external.write_text(source)
+    cp.write_text('<classpath><classpathentry kind="lib" path="lib/values.jar" sourcepath="../external sources"/></classpath>')
+    paths = session(root, doc, cases, "External source directory through trust", prompts=1, offline=True)
+    assert all(p.read_text() == source and p != external for p in paths)
+    external.parent.parent.rename(doc.parent / "attached")
+    cp.write_text('<classpath><classpathentry kind="lib" path="lib/values.jar" sourcepath="attached"/></classpath>')
+    paths = session(root, doc, cases, "Unpacked local attachment", trusted=False, offline=True)
+    assert all(p.read_text() == source and not p.is_relative_to(doc.parent) for p in paths)
     cp.unlink()
+    shutil.rmtree(doc.parent / "attached")
     with zipfile.ZipFile(lib, "a") as jar:
         jar.writestr("demo/Values.java", source)
     paths = session(root, doc, cases, "Source embedded in binary JAR", trusted=False, offline=True)
