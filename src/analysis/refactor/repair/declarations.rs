@@ -10,6 +10,88 @@ fn default_value(ty: &str) -> &'static str {
 }
 
 impl Repairs<'_> {
+    pub(super) fn variable(&mut self, id: Node<'_>, ty: &str, search: &Search) -> Option<()> {
+        let f = self.f;
+        let t = &f.text;
+        let i = t.index(id.start_byte());
+        let name = t.name(i);
+        let value = if ty == "String" {
+            r#""""#
+        } else {
+            default_value(ty)
+        };
+        let parent = id.parent()?;
+        let assignment = parent.kind() == "assignment_expression"
+            && parent.child_by_field_name("left") == Some(id);
+        if !assignment
+            && name.chars().any(char::is_uppercase)
+            && !name.chars().any(char::is_lowercase)
+            && let Some(class) = f.owner(i)
+        {
+            let mut field = Patch::default();
+            field.lexical = true;
+            field.watch.insert(name.into());
+            if f.insert_members(
+                class,
+                vec![format!("private static final {ty} {name} = {value};")],
+                &mut field,
+            )
+            .is_ok()
+            {
+                self.fixes.push((
+                    format!(
+                        "Create constant field '{name}' in '{}'",
+                        simple(&class.name)
+                    ),
+                    field,
+                ));
+            }
+        }
+        let method = f
+            .enclosing_methods(i)
+            .next()
+            .filter(|m| !m.field() && m.body.contains(&i))?;
+        if let Some(patch) = search.add_parameter(f, method, name, ty, value) {
+            self.fixes
+                .push((format!("Create parameter '{name}'"), patch));
+        }
+        // A declaration can directly replace the first assignment only
+        // in a block. Keep the original expression and its comments intact.
+        let stmt = parents(id)
+            .take_while(|n| !matches!(n.kind(), "lambda_expression" | "class_body"))
+            .find(|n| {
+                n.parent()
+                    .is_some_and(|p| matches!(p.kind(), "block" | "constructor_body"))
+            })?;
+        if stmt.kind() == "explicit_constructor_invocation" {
+            return None;
+        }
+        let pos = stmt.start_byte();
+        let text = if assignment
+            && t.word(i + 1) == "="
+            && pos == id.start_byte()
+            && parent.parent() == Some(stmt)
+        {
+            format!("{ty} ")
+        } else {
+            let nl = t.line_ending();
+            let base = indent(t, pos);
+            let sep = if t.source[t.line_start(t.row(pos))..pos].trim().is_empty() {
+                format!("{nl}{base}")
+            } else {
+                " ".into()
+            };
+            format!("{ty} {name} = {value};{sep}")
+        };
+        let mut patch = Patch::default();
+        patch.lexical = true;
+        patch.watch.insert(name.into());
+        patch.edit(f, pos..pos, text).ok()?;
+        self.fixes
+            .push((format!("Create local variable '{name}'"), patch));
+        Some(())
+    }
+
     pub(super) fn initialize(&mut self, at: Node<'_>) -> Option<()> {
         let f = self.f;
         let t = &f.text;

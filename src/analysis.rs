@@ -62,6 +62,7 @@ pub struct World {
     pub incomplete: bool,
     pub document_changes: bool,
     pub resource_rename: bool,
+    pub resource_create: bool,
     pub hierarchy: bool,
     pub snippets: bool,
     pub markdown: bool,

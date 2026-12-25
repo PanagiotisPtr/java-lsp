@@ -52,6 +52,7 @@ impl Draft {
 pub(in crate::analysis) struct Patch {
     docs: BTreeMap<String, Draft>,
     signature: Option<Symbol>,
+    created: Option<Arc<File>>,
     pub watch: BTreeSet<String>,
     pub lexical: bool,
     external_move: bool,
@@ -109,6 +110,33 @@ impl Patch {
             .checked
             .insert(i);
     }
+    // A create operation is limited to a new sibling in the same source
+    // set. Clients must refuse a destination created after this check.
+    pub fn create_type(&mut self, w: &World, from: &File, name: &str, text: String) -> Option<()> {
+        if !w.document_changes || !w.resource_create || !identifier(name, Lang::Java) {
+            return None;
+        }
+        let path = crate::file_path(&from.uri)?;
+        let dir = path.parent().filter(|d| d.is_dir())?;
+        let path = dir.join(format!("{name}.java"));
+        let uri = url::Url::from_file_path(&path).ok()?.to_string();
+        if path.symlink_metadata().err()?.kind() != std::io::ErrorKind::NotFound
+            || w.files.contains_key(&uri)
+            || w.folder(&from.uri).map(|p| &p.root.uri) != w.folder(&uri).map(|p| &p.root.uri)
+            || w.target(&from.uri).map(|p| &p.set.id) != w.target(&uri).map(|p| &p.set.id)
+        {
+            return None;
+        }
+        let created = File::parse(&uri, Text::new(text, Lang::Java), None);
+        if !created.text.errors.is_empty() || created.pkg != from.pkg || created.classes.len() != 1
+        {
+            return None;
+        }
+        self.created = Some(Arc::new(created));
+        self.watch.insert(name.into());
+        Some(())
+    }
+
     pub fn move_file(&mut self, w: &World, f: &File, to: String) -> Result<(), &'static str> {
         if to == f.uri {
             return Ok(());
@@ -294,9 +322,24 @@ impl Patch {
                 after.insert(next);
             }
         }
+        if let Some(new) = &self.created {
+            after.insert(new.clone());
+            if after
+                .basic_diagnostics(new)
+                .iter()
+                .any(|d| d["severity"] == 1)
+            {
+                return Err("The new type has compiler errors");
+            }
+        }
         self.verify(search, &after)?;
         check(&after)?;
         let mut documents = vec![];
+        if let Some(new) = self.created {
+            documents.push(json!({"kind":"create","uri":new.uri,"options":{"overwrite":false,"ignoreIfExists":false}}));
+            documents.push(json!({"textDocument":{"uri":new.uri,"version":null},
+                "edits":[new.text.edit(0..0, &new.text.source)]}));
+        }
         let mut moves = vec![];
         let mut changes = serde_json::Map::new();
         for (uri, d) in self.docs {

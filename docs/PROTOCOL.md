@@ -8,6 +8,8 @@ Send `didOpen`, ordered incremental or full `didChange` notifications, `didSave`
 
 The server honors completion snippets, Markdown hover, hierarchical document symbols, versioned workspace edits, file operations and progress capabilities. It supports pull diagnostics with `previousResultId`, or push diagnostics for clients without pull support. Forward `$/cancelRequest` for superseded work. Discard outdated responses and request again against the latest document when the server reports a content change or a busy queue.
 
+For missing Java types the server tries suitable imports first. It offers nested declarations as ordinary text edits. Creating a top-level class, record, interface, annotation or enum in a new sibling file requires `workspace.workspaceEdit.documentChanges`, `create` in `resourceOperations`, and `transactional` or `undo` failure handling. The create operation precedes a text edit with a null version. Clients must fail if the file appeared since the request.
+
 ## Optional initialization settings
 
 All keys go in `initializationOptions`. Omit settings for automatic discovery.

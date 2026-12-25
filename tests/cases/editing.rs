@@ -676,3 +676,103 @@ fn compiler_fixes_skip_signature_changes_that_break_a_caller() {
     }
     c.shutdown()
 }
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn compiler_fixes_create_types_only_with_rollback_and_without_overwrites() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = uri(&dir.path().join("Use.java"));
+    let dest = dir.path().join("Box.java");
+    let source = "package demo;\r\nclass Use { Box<String> b = new Box<>(\"hi\"); }\r\n";
+    for handling in ["abort", "undo", "transactional"] {
+        let mut c = Client::init(json!({"initializationOptions":{"release":17},
+           "capabilities":{"workspace":{"workspaceEdit":{"documentChanges":true,
+           "resourceOperations":["create"],"failureHandling":handling}}}}));
+        c.ready();
+        c.open(&src, source);
+        let create = |a: &Value| a["title"] == "Create record 'Box'";
+        let fixes = actions(&mut c, &src, source, "Box<String>", "quickfix");
+        // javax.swing.Box is not generic.
+        assert!(!fixes.iter().any(|a| a["title"] == "Import javax.swing.Box"));
+        assert!(
+            fixes
+                .iter()
+                .any(|a| a["title"] == "Create inner class 'Box'")
+        );
+        let action = fixes.iter().find(|a| create(a));
+        assert_eq!(action.is_some(), handling != "abort", "{fixes:?}");
+        if let Some(action) = action {
+            let docs = &action["edit"]["documentChanges"];
+            assert_eq!(
+                docs[0],
+                json!({"kind":"create","uri":uri(&dest),"options":{"overwrite":false,"ignoreIfExists":false}})
+            );
+            assert_eq!(
+                docs[1]["textDocument"],
+                json!({"uri":uri(&dest),"version":null})
+            );
+            assert_eq!(
+                apply("", &docs[1]["edits"]),
+                "package demo;\r\n\r\npublic record Box<T>(T value) {}\r\n"
+            );
+            assert!(!dest.exists());
+            std::fs::write(&dest, "// unsaved changes elsewhere\n").unwrap();
+            assert!(
+                !actions(&mut c, &src, source, "Box<String>", "quickfix")
+                    .iter()
+                    .any(create)
+            );
+            assert_eq!(
+                std::fs::read_to_string(&dest).unwrap(),
+                "// unsaved changes elsewhere\n"
+            );
+            std::fs::remove_file(&dest).unwrap();
+            c.open(&uri(&dest), "// open target");
+            assert!(
+                !actions(&mut c, &src, source, "Box<String>", "quickfix")
+                    .iter()
+                    .any(create)
+            );
+        }
+        c.shutdown()
+    }
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn compiler_fixes_add_parameters_and_refuse_callable_references() {
+    let mut c = Client::start(Value::Null, Value::Null);
+    c.ready();
+    let src = "class Add { int sum(int left) { return left + extra; } }";
+    let caller = "file:///example/Caller.java";
+    let use_it = "class Caller { int test(Add a) { return a.sum(3); } }";
+    c.open(J, src);
+    c.open(caller, use_it);
+    let identify = |a: &Value| a["title"] == "Create parameter 'extra'";
+    let fixes = actions(&mut c, J, src, "extra;", "quickfix");
+    let patch = &fixes.iter().find(|a| identify(a)).unwrap()["edit"];
+    for (u, s, new) in [
+        (J, src, "sum(int left, int extra)"),
+        (caller, use_it, "a.sum(3, 0)"),
+    ] {
+        let d = patch["documentChanges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["textDocument"]["uri"] == u)
+            .unwrap();
+        assert_eq!(d["textDocument"]["version"], 1);
+        assert!(apply(s, &d["edits"]).contains(new));
+    }
+    let method_ref =
+        "class Caller { java.util.function.IntUnaryOperator test(Add a) { return a::sum; } }";
+    c.change(caller, 2, json!([{"text":method_ref}]));
+    let fixes = actions(&mut c, J, src, "extra;", "quickfix");
+    assert!(!fixes.iter().any(identify));
+    assert!(
+        fixes
+            .iter()
+            .any(|a| a["title"] == "Create local variable 'extra'")
+    );
+    c.shutdown()
+}

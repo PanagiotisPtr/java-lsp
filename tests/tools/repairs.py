@@ -1,5 +1,6 @@
 """Verify IDE quick fixes by compiling the resulting unsaved buffers together."""
 from collections import defaultdict
+from copy import deepcopy
 from pathlib import Path
 import subprocess as sp
 import tempfile
@@ -7,7 +8,6 @@ import tempfile
 from lsp import TRANSACTIONAL, Lsp, apply_edits
 
 EDITOR = Path(__file__).resolve().parents[1] / "idea/editor"
-URI = "file:///test/sample/Repairs.java"
 
 
 def scenario(line):
@@ -26,31 +26,44 @@ def observed():
     return result
 
 
-def variants(server, line, src):
-    server.open(URI, src)
+def variants(server, line, src, root):
+    uri = (root / "Repairs.java").as_uri()
+    server.open(uri, src)
     try:
-        problems = [d for d in server.diagnostics(URI) if d["severity"] == 1]
+        problems = [d for d in server.diagnostics(uri) if d["severity"] == 1]
         assert problems and all(d["range"]["start"]["line"] == line - 1 for d in problems), (line, problems)
         d = next((p for p in problems if p['code'] == 'J0100'), problems[0])
-        actions = server.call("textDocument/codeAction", {"textDocument":{"uri":URI}, "range":d["range"],
+        actions = server.call("textDocument/codeAction", {"textDocument":{"uri":uri}, "range":d["range"],
                                                         "context":{"only":["quickfix"], "diagnostics":[d]}})
         for action in actions:
             if "edit" not in action or d not in action.get("diagnostics", []):
                 continue
-            [change] = action["edit"]["documentChanges"]
-            assert change["textDocument"] == {"uri":URI,"version":1}
-            yield action["title"], apply_edits(src, change["edits"])
+            docs = action["edit"]["documentChanges"]
+            if docs[0].get("kind") == "create":
+                create, change = docs
+                dest = root / "Widget.java"
+                assert not dest.exists() and create["uri"] == dest.as_uri()
+                assert create["options"] == {"overwrite":False,"ignoreIfExists":False}
+                assert change["textDocument"] == {"uri":dest.as_uri(),"version":None}
+                yield action["title"], src, apply_edits("",change["edits"])
+            else:
+                [change] = docs
+                assert change["textDocument"] == {"uri":uri,"version":1}
+                yield action["title"], apply_edits(src, change["edits"]), None
     finally:
-        server.close(URI)
+        server.close(uri)
 
 
-# Suggestions requiring disabled preview APIs or leaving the file invalid.
+# Keep the raw IDE observations. Check intentionally omitted actions by name.
 EXCLUDED = {
     12: ["Import static method 'java.lang.StringTemplate.combine()'",
          "Qualify static call 'java.lang.StringTemplate.combine()'"],
     21: ["Change variable 'value' type to 'int'"],
     32: ["Change 'new ArrayList<>()' to 'new ArrayList<String>()'",
-         "Change variable 'names' type to 'ArrayList'"],
+         "Change variable 'names' type to 'ArrayList'",
+         # Prefer an import over creating a type that hides java.util.ArrayList.
+         *[f"Create {kind} 'ArrayList'" for kind in
+           ("class", "record", "inner class", "inner record", "interface", "enum", "type parameter")]],
     41: ["Import static method 'sun.security.ssl.SSLScope.nameOf()'",
          "Qualify static call 'sun.security.ssl.SSLScope.nameOf()'"],
     # The JDK exposes no static lookup(int) returning String or check(String) returning boolean.
@@ -58,15 +71,10 @@ EXCLUDED = {
     49: ["Import static method...", "Qualify static call..."],
     51: ["Make 'map()' return 'java.util.List<java.lang.Object>' or ancestor",
          "Cast argument to 'Function<? super String, ?>'"],
+    52: ["Create field 'twice' in 'Repairs'"],
+    60: [f"Create {kind} 'HELLO'" for kind in ("class", "interface", "enum", "record", "inner class")],
+    63: [f"Create {kind} 'Widget'" for kind in ("interface", "enum", "type parameter")],
     66: ["Change variable 'value' type to 'Object'"],
-}
-EXTRA = {
-    15: ["Create field 'capacity' in 'Repairs'"],
-    16: ["Create field 'count' in 'Repairs'"],
-    32: ["Import java.util.ArrayList"],
-    45: ["Create field 'delta' in 'Repairs'"],
-    60: ["Create field 'HELLO' in 'Repairs'"],
-    76: ["Create field 'missingLocal' in 'Repairs'"],
 }
 
 
@@ -79,15 +87,17 @@ def expected(line, observed):
         for prefix in ("Import static method", "Qualify static call"):
             names.remove(prefix + "...")
             names.extend(f"{prefix} 'java.lang.{owner}.max()'" for owner in ("Math","StrictMath","Integer"))
-    return names + EXTRA.get(line, [])
+    return names
 
 
 def normalize(line, title):
     if line == 30:
         return title.replace("'IOException'", "'java.io.IOException'")
+    if line == 32 and title == "Import java.util.ArrayList":
+        return "Import class"
     if line == 37:
         return title.replace("'Helper'", "'Helper in Repairs'")
-    if line in (52, 73):
+    if line in (52, 73) and title.startswith("Create method"):
         return title.partition(" in '")[0]
     if title.startswith("Cast expression") and line in (53, 66):
         return title.replace("'String'", "'java.lang.String'")
@@ -161,22 +171,33 @@ def behavior(line, name, title):
             try {{ {obj}.stringSwitch("bad"); throw new AssertionError(); }}
             catch (NumberFormatException expected) {{}}"""
     if line == 16:
-        return f"assert {obj}.get() == 0;"
+        return f"assert {obj}.get(4) == 4;" if title.startswith("Create parameter") else f"assert {obj}.get() == 0;"
+    if line == 45:
+        return f"assert {obj}.increment(3, 5) == 8;" if title.startswith("Create parameter") else f"assert {obj}.increment(3) == 3;"
+    if line == 63:
+        return f"{obj}.missingType();"
     return ""
 
 
 def verify():
     cases = observed()
-    sources, calls = [], []
-    with Lsp(options={"release": 21}, caps=TRANSACTIONAL) as client:
+    sources, calls, created = [], [], []
+    caps = deepcopy(TRANSACTIONAL)
+    caps["workspace"]["workspaceEdit"]["resourceOperations"].append("create")
+    with tempfile.TemporaryDirectory() as root, Lsp(root=root, options={"release": 21}, caps=caps) as client:
         client.ready()
-        for line in sorted(cases.keys() | EXTRA.keys()):
+        for line in sorted(cases):
             wanted = expected(line, cases[line])
-            for title, fixed in variants(client, line, scenario(line)):
+            for title, fixed, sibling in variants(client, line, scenario(line), Path(root).resolve()):
                 title = normalize(line, title)
                 assert title in wanted, (line, title, wanted)
                 wanted.remove(title)
                 name = f"Fix{line}_{len(sources)}"
+                if sibling:
+                    # Compile both generated top-level alternatives in one batch.
+                    dest = "Widget" + name
+                    created.append((dest, sibling.replace("Widget", dest)))
+                    fixed = fixed.replace("Widget", dest)
                 sources.append((name, fixed.replace("class Repairs", "class " + name)))
                 check = behavior(line, name, title)
                 if check:
@@ -194,7 +215,7 @@ class Verify {
 """))
     with tempfile.TemporaryDirectory() as work:
         paths = []
-        for name, code in sources:
+        for name, code in sources + created:
             path = Path(work) / (name + ".java")
             path.write_text(code)
             paths.append(path)

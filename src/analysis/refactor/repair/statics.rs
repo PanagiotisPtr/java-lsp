@@ -1,17 +1,17 @@
 use super::*;
 
 impl Repairs<'_> {
-    pub(super) fn statics(&mut self, at: Node<'_>, message: &str, search: &Search) -> Option<()> {
+    pub(super) fn statics(&mut self, at: Node<'_>, kind: &str, search: &Search) -> Option<()> {
         let w = self.w;
         let f = self.f;
         let t = &f.text;
-        let field = message.contains("variable ");
+        let field = kind == "variable";
         let (id, args) = if field && at.kind() == "identifier" {
             if at.parent()?.kind() == "field_access" {
                 return None;
             }
             (at, vec![])
-        } else if message.contains("method ") {
+        } else if kind == "method" {
             let call = parents(at).find(|p| p.kind() == "method_invocation")?;
             if call.child_by_field_name("object").is_some()
                 || call.child_by_field_name("type_arguments").is_some()
@@ -93,12 +93,7 @@ impl Repairs<'_> {
                     .any(|imp| imp.static_ && imp.path == target)
                 && let Some(edit) = f.import_edits(&[&format!("static {target}")])
             {
-                let mut patch = Patch::default();
-                patch.lexical = true;
-                patch.watch.insert(name.into());
-                patch
-                    .edit(f, t.bytes(&edit["range"])?, edit["newText"].as_str()?)
-                    .ok()?;
+                let patch = actions::import_patch(f, &edit, [name])?;
                 let kind = if field { "field" } else { "method" };
                 self.fixes
                     .push((format!("Import static {kind} '{label}'"), patch));

@@ -189,6 +189,15 @@ pub fn serve(conn: &Connection) -> Result<()> {
     }
     let caps = &init["capabilities"];
     let edit = &caps["workspace"]["workspaceEdit"];
+    let supports = |kind: &str| {
+        edit["resourceOperations"]
+            .as_array()
+            .is_some_and(|xs| xs.iter().any(|x| x == kind))
+            && matches!(
+                edit["failureHandling"].as_str(),
+                Some("transactional" | "undo")
+            )
+    };
     let disabled: Vec<String> =
         serde_json::from_value(options["disabledInspections"].clone()).unwrap_or_default();
     let world = Arc::new(World {
@@ -199,13 +208,8 @@ pub fn serve(conn: &Connection) -> Result<()> {
             serde_json::from_value(options["ignoredSizeTypes"].clone()).unwrap_or_default(),
         ),
         show_document: caps["window"]["showDocument"]["support"] == true,
-        resource_rename: edit["resourceOperations"]
-            .as_array()
-            .is_some_and(|xs| xs.iter().any(|x| x == "rename"))
-            && matches!(
-                edit["failureHandling"].as_str(),
-                Some("transactional" | "undo")
-            ),
+        resource_rename: supports("rename"),
+        resource_create: supports("create"),
         markdown: caps["textDocument"]["hover"]["contentFormat"][0] == "markdown",
         snippets: caps["textDocument"]["completion"]["completionItem"]["snippetSupport"] == true,
         hierarchy: caps["textDocument"]["documentSymbol"]["hierarchicalDocumentSymbolSupport"]

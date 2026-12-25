@@ -72,7 +72,7 @@ Most projects need no configuration file. See [client options and requests](docs
 - Complete packages, imports, types, constructors, members, generics and selected stream conversions. Inspect signatures, documentation, semantic tokens and inlay hints.
 - Navigate to declarations, implementations, references, type and call hierarchies, workspace symbols and dependency sources.
 - Check Java errors, flow warnings and resource usage. Organize imports and format Java code.
-- Request a quick fix at an error to import or qualify a static member, create missing members from usage, handle checked exceptions, convert a value or repair a missing return. The server checks proposed repairs against a temporary revision before returning edits.
+- Request a quick fix at an error to import or qualify a static member, create missing types, members, parameters or locals from usage, handle checked exceptions, convert a value or repair a missing return. The server checks proposed repairs against a temporary revision before returning edits.
 - Rename across languages, move files, change parameters, extract or inline selected Java code and generate common members. The server returns edits for the client to review. Keep a clean working tree before broad refactorings.
 - Resolve common Lombok-generated members and inspect candidate Spring beans. Dynamic framework behavior has [known limits](docs/COMPATIBILITY.md).
 

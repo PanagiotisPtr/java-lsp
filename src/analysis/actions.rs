@@ -3,6 +3,12 @@
 use super::*;
 use std::collections::HashSet;
 
+// The diagnostic can also mention an enclosing class or method in
+// its location. Only the symbol line describes the missing declaration.
+pub(super) fn missing_kind(d: &Value) -> Option<&str> {
+    let (_, symbol) = d["message"].as_str()?.split_once("symbol:")?;
+    symbol.split_whitespace().next()
+}
 pub(super) fn requested(p: &Value, kind: &str) -> bool {
     p["context"]["only"].as_array().map_or_else(
         || !kind.starts_with("source."),
@@ -15,6 +21,19 @@ pub(super) fn requested(p: &Value, kind: &str) -> bool {
             })
         },
     )
+}
+pub(super) fn import_patch<'a>(
+    f: &File,
+    edit: &Value,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Option<refactor::Patch> {
+    let mut patch = refactor::Patch::default();
+    patch.lexical = true;
+    patch.watch.extend(names.into_iter().map(str::to_owned));
+    patch
+        .edit(f, f.text.bytes(&edit["range"])?, edit["newText"].as_str()?)
+        .ok()?;
+    Some(patch)
 }
 impl File {
     /// Move only the declaration. Leave evaluation on the original
@@ -231,7 +250,8 @@ impl World {
             {
                 // A whole-document request must not run a compiler pass
                 // for every diagnostic. Always handle a focused request.
-                if fixes < 12 {
+                // Type creation is a fallback after checking legal imports.
+                if fixes < 12 && !(d["code"] == "J0100" && missing_kind(d) == Some("class")) {
                     fixes += search.compiler_fixes(f, d, &diagnostics, &mut actions)?;
                 }
                 let action = match d["code"].as_str() {
@@ -261,7 +281,10 @@ impl World {
                 }
             }
             if d["code"] == "J0100" && (all || in_range) {
-                let i = t.index(r.start);
+                let mut i = t.index(r.start);
+                if t.word(i) == "@" {
+                    i += 1;
+                }
                 let name = t.word(i);
                 if in_range
                     && t.word(i.wrapping_sub(1)) != "."
@@ -310,28 +333,66 @@ impl World {
                 continue;
             }
             let choices = self.matching_types(f, i, word, true, t.word(i.wrapping_sub(1)) == "@");
-            for &(name, flags, _) in &choices {
+            let span = t.tokens[i].bytes();
+            let focused = single && region.start <= span.end && region.end >= span.start;
+            let java_type = d.filter(|d| t.lang == Lang::Java && missing_kind(d) == Some("class"));
+            let mut candidates = vec![];
+            for (name, flags, _) in choices {
                 let name = name.replace('$', ".");
                 let item = f.type_item(&name, flags);
                 let Some(edit) = item.get("additionalTextEdits").and_then(|a| a.get(0)) else {
                     continue;
                 };
-                if all && choices.len() == 1 && d.is_some() {
-                    missing.insert(name.clone());
+                let checked = if focused
+                    && let Some(problem) = java_type
+                    && self.ready
+                    && t.errors.is_empty()
+                {
+                    search.checkpoint()?;
+                    let Some(mut patch) = import_patch(f, edit, [word]) else {
+                        continue;
+                    };
+                    patch.repair(f, problem);
+                    let Ok(edit) = patch.finish(search) else {
+                        continue;
+                    };
+                    edit
+                } else {
+                    self.edit_for(f, vec![edit.clone()])
+                };
+                candidates.push((name, checked));
+            }
+            if all && candidates.len() == 1 && d.is_some() {
+                missing.insert(candidates[0].0.clone());
+            }
+            if focused {
+                if candidates.is_empty()
+                    && fixes < 12
+                    && let Some(d) = java_type
+                {
+                    fixes += search.compiler_fixes(f, d, &diagnostics, &mut actions)?;
                 }
-                let span = t.tokens[i].bytes();
-                if single && region.start <= span.end && region.end >= span.start {
-                    let mut action = json!({"title":format!("Import {name}"),"kind":"quickfix","isPreferred":choices.len()==1,"edit":self.edit_for(f,vec![edit.clone()])});
-                    if let Some(d) = &d {
-                        action["diagnostics"] = json!([d])
+                let preferred = candidates.len() == 1;
+                for (name, edit) in candidates {
+                    let mut action = json!({"title":format!("Import {name}"),"kind":"quickfix","isPreferred":preferred,"edit":edit});
+                    if let Some(d) = d {
+                        action["diagnostics"] = json!([d]);
                     }
                     actions.push(action);
                 }
             }
         }
-        if let Some(edit) = f.import_edits(&missing.iter().map(String::as_str).collect::<Vec<_>>())
-        {
-            actions.push(json!({"title":"Add unambiguous imports","kind":"source.addMissingImports","edit":self.edit_for(f,vec![edit])}))
+        let missing = missing.iter().map(String::as_str).collect::<Vec<_>>();
+        if let Some(edit) = f.import_edits(&missing) {
+            let checked = if t.lang == Lang::Java && self.ready && t.errors.is_empty() {
+                import_patch(f, &edit, missing.iter().map(|n| simple(n)))
+                    .and_then(|patch| patch.finish(search).ok())
+            } else {
+                Some(self.edit_for(f, vec![edit]))
+            };
+            if let Some(edit) = checked {
+                actions.push(json!({"title":"Add unambiguous imports","kind":"source.addMissingImports","edit":edit}))
+            }
         }
         Ok(Value::Array(actions))
     }

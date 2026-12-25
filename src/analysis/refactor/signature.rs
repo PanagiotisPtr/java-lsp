@@ -397,7 +397,57 @@ impl Search<'_> {
         if p.get("version").is_some() && p["version"] != json!(src.ver) {
             return Err("The signature has changed");
         }
-        let plan = Plan::parse(src, m, p)?;
+        self.signature_patch(src, m, Plan::parse(src, m, p)?)?
+            .finish(self)
+    }
+
+    pub(super) fn add_parameter(
+        &self,
+        src: &File,
+        m: &Method,
+        name: &str,
+        ty: &str,
+        value: &str,
+    ) -> Option<Patch> {
+        if m.params.len() != m.args.len()
+            || m.flags.intersects(Flags::CTOR | Flags::FIELD)
+            || m.origin != Origin::Declared
+            || self
+                .family(Symbol::Source(src.uri.clone(), m.token))
+                .ok()?
+                .len()
+                != 1
+        {
+            return None;
+        }
+        let mut parameters = (0..m.params.len())
+            .map(|i| Parameter {
+                index: Some(i),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        parameters.push(Parameter {
+            name: Some(name.into()),
+            ty: Some(ty.into()),
+            default_value: Some(value.into()),
+            ..Default::default()
+        });
+        let mut patch = self
+            .signature_patch(
+                src,
+                m,
+                Plan {
+                    parameters,
+                    rename: None,
+                },
+            )
+            .ok()?;
+        patch.watch.insert(name.into());
+        Some(patch)
+    }
+
+    fn signature_patch(&self, src: &File, m: &Method, plan: Plan) -> Result<Patch, &'static str> {
+        let token = m.token;
         if m.flags.contains(Flags::CTOR) {
             if plan.rename.is_some() {
                 return Err("Use rename on the class to change its name");
@@ -461,6 +511,6 @@ impl Search<'_> {
                 plan.call(&Resolver::new(self.w, f), hit.token, &mut patch)?
             }
         }
-        patch.finish(self)
+        Ok(patch)
     }
 }

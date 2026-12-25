@@ -2,6 +2,7 @@
 //! against an isolated revision, including when other errors remain.
 mod conversion;
 mod declarations;
+mod new_type;
 mod statics;
 use super::{extract::node, *};
 use crate::syntax::Class;
@@ -87,9 +88,17 @@ impl Search<'_> {
                 if diagnostic["code"] == "J0201" {
                     r.arguments(at);
                 } else {
-                    r.statics(at, diagnostic["message"].as_str().unwrap_or_default(), self);
+                    match actions::missing_kind(diagnostic) {
+                        Some("class") => {
+                            r.new_type(at);
+                        }
+                        Some(kind) => {
+                            r.statics(at, kind, self);
+                        }
+                        None => (),
+                    }
                 }
-                if let Some(fix) = r.create_member(at, diagnostic) {
+                if let Some(fix) = r.create_member(at, diagnostic, self) {
                     r.fixes.push(fix);
                 }
             }
@@ -549,11 +558,20 @@ impl<'a> Repairs<'a> {
     }
 
     fn parameters(&self, src: &File, view: &java::View, list: Node<'_>) -> Option<Vec<String>> {
+        Some(
+            self.parameter_types(view, list)?
+                .into_iter()
+                .map(|(ty, name)| format!("{} {name}", self.source_type(src, &ty)))
+                .collect(),
+        )
+    }
+
+    fn parameter_types(&self, view: &java::View, list: Node<'_>) -> Option<Vec<(String, String)>> {
         let mut used = BTreeSet::new();
         arguments(list)
             .into_iter()
             .map(|arg| {
-                let ty = self.source_type(src, &view.selection(arg.byte_range())?);
+                let ty = view.selection(arg.byte_range())?;
                 let hint = if arg.kind() == "identifier" {
                     &self.f.text.source[arg.byte_range()]
                 } else {
@@ -566,16 +584,16 @@ impl<'a> Repairs<'a> {
                     }
                     key = format!("{hint}{j}");
                 }
-                Some(format!("{ty} {key}"))
+                Some((ty, key))
             })
             .collect()
     }
-    fn create_member(&self, at: Node<'_>, d: &Value) -> Option<Fix> {
+    fn create_member(&mut self, at: Node<'_>, d: &Value, search: &Search) -> Option<Fix> {
         let f = self.f;
         let t = &f.text;
         let view = self.w.java(f).filter(|v| !v.partial)?;
-        let msg = d["message"].as_str()?;
-        let method = msg.contains("method ") || d["code"] == "J0201";
+        let kind = actions::missing_kind(d);
+        let method = kind == Some("method") || d["code"] == "J0201";
         let reference = at
             .parent()
             .filter(|p| p.kind() == "method_reference" && at.kind() == "identifier");
@@ -587,7 +605,7 @@ impl<'a> Repairs<'a> {
                 return None;
             }
             (call, call.child_by_field_name("name")?)
-        } else if msg.contains("variable ") && at.kind() == "identifier" {
+        } else if kind == Some("variable") && at.kind() == "identifier" {
             (
                 at.parent()
                     .filter(|p| {
@@ -683,10 +701,20 @@ impl<'a> Repairs<'a> {
                 params.join(", ")
             )
         } else {
-            if ty == "void"
-                || node == at && f.vars.iter().any(|b| t.word(b.token) == name)
-                || !static_ && class.flags.contains(Flags::RECORD)
+            if ty == "void" {
+                return None;
+            }
+            if node == at
+                && f.vars
+                    .iter()
+                    .any(|b| t.word(b.token) == name && b.scope.contains(&i))
             {
+                return None;
+            }
+            if node == at && f.uri == src.uri {
+                self.variable(at, &ty, search);
+            }
+            if !static_ && class.flags.contains(Flags::RECORD) {
                 return None;
             }
             kind = "field";

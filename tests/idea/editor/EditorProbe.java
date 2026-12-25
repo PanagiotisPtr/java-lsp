@@ -137,6 +137,7 @@ public final class EditorProbe implements ApplicationStarter {
         }
     }
 
+    @SuppressWarnings("deprecation")  // Pinned IDE reference fix registrar.
     private static void repairs(List<String> out, Project project, PsiJavaFile file) throws Exception {
         var document = PsiDocumentManager.getInstance(project).getDocument(file);
         List<HighlightInfo> results = new ArrayList<>();
@@ -164,11 +165,33 @@ public final class EditorProbe implements ApplicationStarter {
         Editor[] holder = new Editor[1];
         app.invokeAndWait(() -> holder[0] = EditorFactory.getInstance().createEditor(document, project));
         var editor = holder[0];
+        // Some unresolved reference actions are contributed by a separate
+        // provider, independently of the compiler's registered quick fixes.
+        Set<String> references = new LinkedHashSet<>();
         for (var info : results) {
             if (!info.getSeverity().equals(com.intellij.lang.annotation.HighlightSeverity.ERROR)) continue;
             int start = info.getStartOffset();
             int line = document.getLineNumber(start) + 1;
             app.invokeAndWait(() -> editor.getCaretModel().moveToOffset(start));
+            ReadAction.run(() -> {
+                var ref = file.findReferenceAt(start);
+                if (ref != null && ref.resolve() == null) {
+                    com.intellij.codeInsight.quickfix.UnresolvedReferenceQuickFixProvider.registerReferenceFixes(ref,
+                            new com.intellij.codeInsight.daemon.QuickFixActionRegistrar() {
+                        @Override public void register(com.intellij.codeInsight.intention.IntentionAction action) {
+                            if (action.isAvailable(project, editor, file)) {
+                                var title = action.getText();
+                                if (title.startsWith("Create ") || title.startsWith("Import ")) {
+                                    references.add("repair\t" + line + "\t" + title);
+                                }
+                            }
+                        }
+                        @Override public void register(TextRange range, com.intellij.codeInsight.intention.IntentionAction action, com.intellij.codeInsight.daemon.HighlightDisplayKey key) {
+                            register(action);
+                        }
+                    });
+                }
+            });
             if (info.hasLazyQuickFixes()) ReadAction.run(() -> lazy.invoke(info, file, document));
             ReadAction.run(() -> info.findRegisteredQuickFix((desc, range) -> {
                 var action = desc.getAction();
@@ -176,6 +199,8 @@ public final class EditorProbe implements ApplicationStarter {
                 return null;
             }));
         }
+        references.removeAll(out);
+        out.addAll(references);
         app.invokeAndWait(() -> EditorFactory.getInstance().releaseEditor(editor));
     }
 
