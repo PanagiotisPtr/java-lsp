@@ -116,6 +116,32 @@ pub fn sources(root: &Path, target: &str) -> Result<()> {
     let _ = client.notify("build/exit");
     Ok(())
 }
+// sbt 1.x exposes a javac BSP task but does not route the standard
+// buildTarget/javacOptions request. Only forward plain file URI arguments.
+fn sbt_javac(ids: &[Value]) -> Option<String> {
+    let mut command = String::from("bspBuildTargetJavacOptions");
+    for id in ids {
+        let uri = id["uri"].as_str()?;
+        if !uri.starts_with("file:/")
+            || !uri
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"/:#._%+-~".contains(&c))
+        {
+            return None;
+        }
+        command.push(' ');
+        command.push_str(uri);
+    }
+    Some(command)
+}
+
+fn row<'a>(options: &'a Value, target: &Value) -> Option<&'a Value> {
+    options["items"]
+        .as_array()?
+        .iter()
+        .find(|r| r["target"] == *target && r["classpath"].is_array())
+}
+
 pub fn import(root: &Path, offline: bool) -> Result<Model> {
     let (mut client, init) = initialize(root, offline)?;
     let projects = client.request("workspace/buildTargets", json!({}))?;
@@ -132,18 +158,41 @@ pub fn import(root: &Path, offline: bool) -> Result<Model> {
         .collect::<Vec<_>>();
     let params = json!({"targets":ids});
     let sources = client.request("buildTarget/sources", params.clone())?;
-    let method = if init["capabilities"]["jvmCompileClasspathProvider"] == true {
-        "buildTarget/jvmCompileClasspath"
+    let java = if init["displayName"] == "sbt"
+        && init["version"]
+            .as_str()
+            .is_some_and(|v| v.starts_with("1."))
+    {
+        sbt_javac(&ids).and_then(|command| {
+            client
+                .request("sbt/exec", json!({"commandLine":command}))
+                .ok()
+        })
+    } else if init["capabilities"]["compileProvider"]["languageIds"]
+        .as_array()
+        .is_some_and(|langs| langs.iter().any(|id| id == "java"))
+    {
+        client
+            .request("buildTarget/javacOptions", params.clone())
+            .ok()
     } else {
-        "buildTarget/scalacOptions"
+        None
     };
-    let options = client.request(method, params)?;
+    let java = java.unwrap_or_default();
+    let mut fallback = Value::Null;
+    let items = sources["items"].as_array().ok_or("No BSP sources")?;
+    if items.iter().any(|s| row(&java, &s["target"]).is_none()) {
+        let method = if init["capabilities"]["jvmCompileClasspathProvider"] == true {
+            "buildTarget/jvmCompileClasspath"
+        } else {
+            "buildTarget/scalacOptions"
+        };
+        fallback = client.request(method, params)?;
+    }
     let mut model = vec![];
-    for item in sources["items"].as_array().ok_or("No BSP sources")? {
-        let Some(row) = options["items"]
-            .as_array()
-            .and_then(|rows| rows.iter().find(|r| r["target"] == item["target"]))
-        else {
+    for item in items {
+        let javac = row(&java, &item["target"]);
+        let Some(row) = javac.or_else(|| row(&fallback, &item["target"])) else {
             continue;
         };
         let roots = item["sources"]
@@ -181,6 +230,16 @@ pub fn import(root: &Path, offline: bool) -> Result<Model> {
                 },
                 ..SourceSet::default()
             };
+            if let Some(row) = javac {
+                let args: Vec<_> = row["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                set.release = crate::import::javac_release(&args);
+                set.preview = args.contains(&"--enable-preview");
+            }
             if let Some(t) = tgt {
                 set.deps = t["dependencies"]
                     .as_array()
@@ -191,6 +250,7 @@ pub fn import(root: &Path, offline: bool) -> Result<Model> {
                 set.scala = t["data"]["scalaVersion"].as_str().map(str::to_owned);
                 set.jdk = t["data"]["jvmBuildTarget"]["javaHome"]
                     .as_str()
+                    .or_else(|| t["data"]["javaHome"].as_str())
                     .and_then(crate::file_path);
             }
             if let Some(dst) = row["classDirectory"].as_str().and_then(crate::file_path) {
@@ -205,4 +265,16 @@ pub fn import(root: &Path, offline: bool) -> Result<Model> {
         return Err("Empty BSP import".into());
     }
     Ok(model)
+}
+
+#[test]
+fn sbt_command_accepts_only_file_uris_without_command_delimiters() {
+    let uri = "file:/work/my%20project/#lib/Compile";
+    assert_eq!(
+        sbt_javac(&[json!({"uri":uri})]),
+        Some(format!("bspBuildTargetJavacOptions {uri}"))
+    );
+    for invalid in [";reload", " next", "\ncommand", "\t", " | other"] {
+        assert!(sbt_javac(&[json!({"uri":format!("{uri}{invalid}")})]).is_none());
+    }
 }

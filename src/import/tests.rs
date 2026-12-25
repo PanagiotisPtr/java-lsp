@@ -8,7 +8,7 @@ fn gradle_source_sets() {
         "rootProject.name='fixture'",
     )
     .unwrap();
-    fs::write(root.path().join("build.gradle"),"plugins { id 'java' }\ndependencies { implementation files('one.jar'); testImplementation files('two.jar') }").unwrap();
+    fs::write(root.path().join("build.gradle"),"plugins { id 'java' }\ndependencies { implementation files('one.jar'); testImplementation files('two.jar') }\ncompileJava { options.compilerArgs += ['--release','11'] }\ncompileTestJava { options.compilerArgs += ['--release','17'] }").unwrap();
     let temp = tempfile::tempdir().unwrap();
     let rows = gradle(root.path(), temp.path(), true).unwrap();
     let deps = |kind: &str| {
@@ -18,6 +18,9 @@ fn gradle_source_sets() {
             .unwrap()
             .classpath
     };
+    for row in &rows {
+        assert_eq!(row.release, Some(if row.scope == "test" { 17 } else { 11 }));
+    }
     assert!(deps("main/java").iter().any(|p| p.ends_with("one.jar")));
     assert!(!deps("main/java").iter().any(|p| p.ends_with("two.jar")));
     assert!(deps("test/java").iter().any(|p| p.ends_with("two.jar")));
@@ -186,8 +189,9 @@ fn gradle_multimodule_and_generated_roots() {
 fn clean_bsp_without_descriptor() {
     let temp = sbt_fixture(
         r#"ThisBuild / scalaVersion := "2.13.16"
+ThisBuild / javacOptions ++= Seq("--release", "11")
 lazy val core = project
-lazy val app = project.dependsOn(core)
+lazy val app = project.dependsOn(core).settings(Test / javacOptions := Seq("--release=17"))
 lazy val root = (project in file(".")).aggregate(app,core)"#,
     );
     let root = temp.path();
@@ -203,6 +207,13 @@ lazy val root = (project in file(".")).aggregate(app,core)"#,
         .iter()
         .find(|t| t.roots.iter().any(|r| r.ends_with("app/src/main/scala")))
         .unwrap();
+    assert_eq!(core.release, Some(11));
+    assert_eq!(app.release, Some(11));
+    let test = model
+        .iter()
+        .find(|t| t.dir.ends_with("app") && t.scope == "test")
+        .unwrap();
+    assert_eq!(test.release, Some(17));
     assert!(app.deps.contains(&core.id), "{:?} {}", app.deps, core.id)
 }
 

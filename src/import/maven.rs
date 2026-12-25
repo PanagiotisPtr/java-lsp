@@ -121,14 +121,7 @@ fn compiler(p: Node<'_, '_>, plugin: Option<Node<'_, '_>>, set: &mut SourceSet, 
         .filter(Node::is_element)
         .filter_map(|a| a.text().map(str::trim))
         .collect::<Vec<_>>();
-    let release = args.iter().enumerate().find_map(|(i, arg)| {
-        let v = if *arg == "--release" {
-            *args.get(i + 1)?
-        } else {
-            arg.strip_prefix("--release=")?
-        };
-        project::version(v)
-    });
+    let release = javac_release(&args);
     let flags = if test {
         &[
             "testRelease",

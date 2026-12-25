@@ -61,7 +61,7 @@ For an installed executable on `PATH`, point the runtime path at the extracted `
 | --- | --- |
 | Gradle, Groovy or Kotlin DSL | Exports source sets, compiler settings, toolchains and ordered classpaths. Links outputs from included builds to live source sets on clean checkouts, including test fixtures. |
 | Maven | Reads the effective project model and dependency trees. Resolves external JARs and connects reactor modules through source dependencies. When Maven identifies missing artifacts, the server retries just the affected classpaths with those entries omitted. |
-| sbt | Queries build targets and classpaths over BSP using an existing descriptor or `sbt -bsp`. Falls back to exported compile and test classpaths. |
+| sbt | Queries build targets, Java compiler options and classpaths over BSP using an existing descriptor or `sbt -bsp`. Falls back to exported compile and test classpaths. |
 
 Build roots can be nested. Trusted Maven reactors and Gradle composite builds can also link live sources in a sibling checkout. When several tools describe the same directory, discovery favors Gradle, then Maven, then sbt. Online imports prefer local wrappers. Offline imports can use a cached wrapper distribution without running the bootstrap script. When a distribution is unavailable, the server checks `GRADLE_HOME`, `MAVEN_HOME` or `SBT_HOME` and then `PATH`. Existing repository, proxy and credential settings stay with the build tool. On the first go-to-definition, the server looks for matching source archives. Trusted online projects can fetch sources automatically, including for unmanaged JARs. See [dependency navigation](docs/PROTOCOL.md#dependency-navigation) for cache locations, trust and fallback behavior.
 

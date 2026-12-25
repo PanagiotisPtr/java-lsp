@@ -135,6 +135,7 @@ struct Stored {
 impl Plan {
     fn fingerprint(&self, model: Option<&Model>) -> [u8; 32] {
         let mut hash = blake3::Hasher::new();
+        hash.update(b"javac-options-v1");
         // Settings can select repositories, profiles and toolchains. Keep
         // only a digest of file identity and environment, never their contents.
         let (vars, settings): (&[_], &[_]) = match self.kind {
@@ -185,7 +186,14 @@ impl Plan {
                         || !included.is_empty()
                             && root.canonicalize().is_ok_and(|r| included.contains(&r)))
         });
-        for path in inputs.flat_map(|(_, paths)| paths) {
+        // sbt generates its connection file on a clean checkout. Include it
+        // in the saved model even if it did not exist during discovery.
+        let mut files = inputs.flat_map(|(_, paths)| paths).collect::<BTreeSet<_>>();
+        let bsp = self.root.join(".bsp/sbt.json");
+        if self.kind == Build::Sbt && model.is_some() && bsp.is_file() && !bsp.is_symlink() {
+            files.insert(&bsp);
+        }
+        for path in files {
             hash.update(path.as_os_str().as_encoded_bytes());
             if let Ok(meta) = path.metadata()
                 && meta.len() <= 8 * 1024 * 1024

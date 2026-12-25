@@ -87,6 +87,22 @@ pub struct Target {
     pub incomplete: bool,
 }
 
+// Compiler options can be supplied as flags independently of build-tool defaults.
+pub fn javac_release(args: &[&str]) -> Option<u8> {
+    ["--release", "--target", "-target", "--source", "-source"]
+        .into_iter()
+        .find_map(|name| {
+            args.iter().enumerate().rev().find_map(|(i, arg)| {
+                let value = if *arg == name {
+                    *args.get(i + 1)?
+                } else {
+                    arg.strip_prefix(name)?.strip_prefix('=')?
+                };
+                project::version(value)
+            })
+        })
+}
+
 fn targets(root: &Path, kind: Build, mut sets: Model) -> Result<Vec<Target>> {
     if sets.is_empty() {
         return Err("No build targets".into());

@@ -14,6 +14,10 @@ gradle.projectsEvaluated {
                 module.extensions.findByName('sourceSets')?.each { s ->
                     def compile = module.tasks.findByName(s.compileJavaTaskName)
                     def release = compile?.options?.release?.orNull
+                    def args = compile?.options?.compilerArgs ?: []
+                    def flag = args.lastIndexOf('--release')
+                    if (release == null && flag >= 0 && args.size() > flag + 1 && args[flag+1].isInteger())
+                        release = args[flag+1].toInteger()
                     def home = null
                     try { home = compile?.javaCompiler?.orNull?.metadata?.installationPath?.asFile?.absolutePath }
                     catch (Exception ignored) {}
@@ -61,7 +65,7 @@ gradle.projectsEvaluated {
                     model.add([dir:module.projectDir.absolutePath, buildRoot:root.projectDir.absolutePath, scope:s.name,
                         roots:paths((s.allSource.srcDirs - s.resources.srcDirs) + s.java.srcDirs), generated:paths(generated), outputs:paths(classes),
                         classpath:paths(cp), unresolved:missing, jdk:home, release:release ?: (target?.isInteger()?target.toInteger():null),
-                        preview:compile?.options?.compilerArgs?.contains('--enable-preview') ?: false,
+                        preview:args.contains('--enable-preview'),
                         scala:scala?.name?.tokenize('-')?.last()?.minus('.jar'),
                         kotlin:kotlin, kotlinModule:kotlinModule, kotlinFlags:kotlinFlags])
                 }
