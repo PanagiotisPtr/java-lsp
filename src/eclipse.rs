@@ -103,17 +103,11 @@ pub fn load(root: &Path, base: &Path, cp: &mut LocalClasspath) {
             }
             Some("lib") => {
                 cp.declared = true;
-                let Some(path) =
-                    resolve(path).filter(|p| p.extension().is_some_and(|e| e == "jar"))
-                else {
+                let Some(path) = resolve(path).filter(|p| {
+                    !p.exists() || p.is_dir() || p.extension().is_some_and(|e| e == "jar")
+                }) else {
                     continue;
                 };
-                if !path.is_file() {
-                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                        cp.missing.push((test, name.into()));
-                    }
-                    continue;
-                }
                 if let Some(src) = n.attribute("sourcepath").and_then(resolve)
                     && src.is_file()
                     && matches!(
@@ -124,13 +118,13 @@ pub fn load(root: &Path, base: &Path, cp: &mut LocalClasspath) {
                     cp.sources.entry(path.clone()).or_insert(src);
                 }
                 if test {
-                    if !cp.jars.contains(&path) {
-                        cp.test_jars.insert(path.clone());
+                    if !cp.entries.contains(&path) {
+                        cp.test_entries.insert(path.clone());
                     }
                 } else {
-                    cp.test_jars.remove(&path);
+                    cp.test_entries.remove(&path);
                 }
-                cp.jars.push(path);
+                cp.entries.push(path);
             }
             _ => {}
         }
@@ -152,7 +146,7 @@ fn respects_classpath_order_and_workspace_boundary() {
     let mut cp = LocalClasspath::default();
     load(&root, &base, &mut cp);
     assert_eq!(
-        cp.jars,
+        cp.entries,
         vec![root.join(".cache/b.jar"), root.join(".cache/a.jar")]
     );
 }

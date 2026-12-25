@@ -67,7 +67,7 @@ fn source(
     let mut zip = ZipArchive::new(std::io::BufReader::new(fs::File::open(src).ok()?)).ok()?;
     let base = owner.split('$').next()?.replace('.', "/");
     let dir = base.rfind('/').map_or("", |i| &base[..=i]);
-    let prefix = if archive.extension()? == "jmod" {
+    let prefix = if archive.extension().is_some_and(|ext| ext == "jmod") {
         format!("{}/", archive.file_stem()?.to_str()?)
     } else {
         String::new()
@@ -117,7 +117,9 @@ pub fn lookup(
     member: Option<&Method>,
 ) -> Option<(Arc<File>, usize)> {
     let archive = archive(libs, owner)?;
-    let paths = if archive.extension()? == "jar" && archive.file_name()? != "rt.jar" {
+    let paths = if archive.is_dir() {
+        vec![libs.sources.get(archive)?.clone()]
+    } else if archive.extension()? == "jar" && archive.file_name()? != "rt.jar" {
         let mut paths = Vec::new();
         if let Some(attachment) = libs.sources.get(archive) {
             paths.push(attachment.clone())
@@ -149,7 +151,7 @@ pub fn fallback(
     let archive = archive(libs, owner)?;
     let file = document(libs, archive, owner, None)?;
     let i = token(&file, owner, member).or_else(|| token(&file, owner, None))?;
-    if archive.extension()? == "jar" {
+    if archive.extension().is_some_and(|ext| ext == "jar") && !archive.is_dir() {
         OUTLINES.lock().ok()?.put(file.uri.clone(), archive.into());
     }
     Some((file, i))
@@ -173,7 +175,8 @@ fn document(
     src: Option<&Path>,
 ) -> Option<Arc<File>> {
     let key = cache::hash((
-        cache::stamp(archive)?,
+        cache::stamp(archive)
+            .or_else(|| cache::stamp(&archive.join(owner.replace('.', "/") + ".class")))?,
         src.map(cache::stamp),
         owner,
         libs.release,

@@ -6,7 +6,7 @@ use crate::{
     file_path,
     syntax::File,
     text::{Lang, Text},
-    workspace::{self, Root, Snapshot},
+    workspace::{self, Root, Snapshot, Watch},
 };
 use crossbeam_channel::{Receiver, Sender, bounded, select, unbounded};
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
@@ -133,7 +133,7 @@ struct Server<'c> {
     progress: bool,
     progress_token: Option<(String, bool)>,
     watcher: Option<RecommendedWatcher>,
-    paths: BTreeMap<PathBuf, bool>,
+    paths: BTreeMap<PathBuf, Watch>,
     watched: Sender<()>,
     dynamic: bool,
     pull: bool,
@@ -295,16 +295,16 @@ impl Server<'_> {
         }
         let mut paths = BTreeMap::new();
         if !self.dynamic {
-            paths.extend(self.roots.iter().map(|r| (r.path.clone(), true)));
+            paths.extend(self.roots.iter().map(|r| (r.path.clone(), Watch::Sources)));
         }
         // Client workspace globs do not necessarily include linked projects.
         for folder in self.world.folders.iter() {
-            paths.extend(
-                folder
-                    .watches
-                    .iter()
-                    .map(|(p, recursive)| (p.clone(), *recursive)),
-            );
+            for (p, mode) in &folder.watches {
+                paths
+                    .entry(p.clone())
+                    .and_modify(|v| *v = (*v).max(*mode))
+                    .or_insert(*mode);
+            }
         }
         if self.paths == paths {
             return;
@@ -314,11 +314,7 @@ impl Server<'_> {
             self.watcher = None;
             return;
         }
-        let shallow: HashSet<_> = paths
-            .iter()
-            .filter(|(_, r)| !**r)
-            .map(|(p, _)| p.clone())
-            .collect();
+        let tracked = paths.clone();
         let tx = self.watched.clone();
         let Ok(mut watcher) =
             notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -326,8 +322,16 @@ impl Server<'_> {
                     && !e.kind.is_access()
                     && e.paths.iter().any(|p| {
                         workspace::watch(p)
-                            || p.parent().is_some_and(|parent| shallow.contains(parent))
+                            || tracked.get(p) == Some(&Watch::Classes) && e.kind.is_remove()
+                            || p.parent().is_some_and(|d| tracked.contains_key(d))
                                 && p.is_dir()
+                                && e.kind.is_create()
+                            || matches!(
+                                p.extension().and_then(|e| e.to_str()),
+                                Some("class" | "tasty" | "kotlin_module")
+                            ) && p
+                                .ancestors()
+                                .any(|d| tracked.get(d) == Some(&Watch::Classes))
                     })
                 {
                     let _ = tx.try_send(());
@@ -336,8 +340,8 @@ impl Server<'_> {
         else {
             return;
         };
-        paths.retain(|p, recursive| {
-            let mode = if *recursive {
+        paths.retain(|p, kind| {
+            let mode = if *kind != Watch::Build {
                 RecursiveMode::Recursive
             } else {
                 RecursiveMode::NonRecursive

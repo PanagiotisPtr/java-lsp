@@ -246,7 +246,7 @@ impl Plan {
         ))
     }
 
-    pub fn cached(&self) -> Option<(Vec<Target>, bool)> {
+    pub fn cached(&self, trusted: bool) -> Option<(Vec<Target>, bool)> {
         let (path, key) = self.location()?;
         let stored: Stored = cache::read(&path, key)?;
         let stale = stored.fingerprint != self.fingerprint(Some(&stored.model))
@@ -254,7 +254,7 @@ impl Plan {
                 .archives
                 .iter()
                 .any(|(path, stamp)| cache::stamp(path) != Some(*stamp));
-        let mut sets = targets(&self.root, self.kind, stored.model).ok()?;
+        let mut sets = targets(&self.root, self.kind, stored.model, trusted).ok()?;
         if stale {
             for t in &mut sets {
                 t.incomplete = true
@@ -270,7 +270,7 @@ impl Plan {
         if fingerprint != self.fingerprint(None) {
             return Err("Build inputs changed during import".into());
         }
-        let result = targets(&self.root, self.kind, model.clone())?;
+        let result = targets(&self.root, self.kind, model.clone(), true)?;
         if let Some((path, key)) = self.location() {
             let archives = model
                 .iter()

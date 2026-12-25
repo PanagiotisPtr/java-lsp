@@ -31,6 +31,92 @@ def locate(client, path, needle, dest, token=None):
     assert result["range"]["start"] == at("", dest.read_text(), token or needle)["position"], result
 
 
+def wait_for(client, predicate):
+    end = time.monotonic() + 15
+    while not predicate():
+        assert time.monotonic() < end, client.notes[-6:]
+        time.sleep(.04)
+
+
+def classes(root, cache):
+    output = root / "vendor/classes"
+    api = root.parent / "compile/lib/Api.java"
+    original = """package lib;
+public class Api<T> {
+    public T first(T item) { return item; }
+    public static String description() { return "api"; }
+    public static class Inner { public long number; }
+}
+"""
+
+    def compile_api(method="first"):
+        write(api, original.replace("first(", method + "("))
+        subprocess.run(["javac", "-parameters", "--release", "11", "-proc:none",
+                        "-d", str(output), str(api)], check=True)
+
+    compile_api()
+    app = write(root / "src/main/java/app/Use.java", 'package app; import lib.Api; class Use { '
+                'String value = new Api<String>().first("hey"); long n = new Api.Inner().number; }')
+    code = app.read_text()
+    uri = app.as_uri()
+
+    def jump(client, source=False):
+        assert Path(model(client, app, "lib.Api")["archive"]) == output
+        assert not [d for d in client.diagnostics(uri) if d["severity"] == 1]
+        loc = client.call("textDocument/definition", at(uri, code, "first"))
+        if isinstance(loc, list):
+            loc, = loc
+        path = Path(unquote(urlparse(loc["uri"]).path))
+        text = path.read_text()
+        assert "T first(T item)" in text and not path.stat().st_mode & 0o222, text
+        assert (text == original) == source
+        assert loc["range"]["start"] == at("", text, "first")["position"]
+
+    caps = {"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": True}}}
+    options = {"trusted": False, "offline": True, "classpath": ["vendor/classes"]}
+    with Lsp(root=root, cache=cache, options=options, caps=caps) as client:
+        client.ready()
+        client.open(uri, code)
+        jump(client)
+        compile_api("other")
+        wait_for(client, lambda: any("first" in d["message"] for d in client.diagnostics(uri)))
+        for p in (output / "lib").glob("*.class"):
+            p.unlink()
+        (output / "lib").rmdir()
+        output.rmdir()
+        wait_for(client, lambda: model(client, app, "lib.Api")["origin"] is None)
+        assert "classes" in model(client, app)["unresolved"]
+        compile_api()
+        wait_for(client, lambda: model(client, app, "lib.Api")["origin"] == "classpath")
+        jump(client)
+    with zipfile.ZipFile(root / "vendor/source.zip", "w") as archive:
+        archive.write(api, "lib/Api.java")
+    library(root / "vendor/only-test.jar", "TestOnly")
+    library(output / "unrelated.jar", "Hidden")
+    eclipse_file = write(root / ".classpath", """<classpath>
+    <classpathentry kind="lib" path="vendor/classes" sourcepath="vendor/source.zip"/>
+    <classpathentry kind="lib" path="vendor/only-test.jar" test="true"/>
+    </classpath>""")
+    test = write(root / "src/test/java/app/Tests.java", "package app; class Tests { dep.TestOnly t; }")
+    with Lsp(root=root, cache=cache, options={"trusted": False}) as client:
+        client.ready()
+        jump(client, source=True)
+        assert model(client, test, "dep.TestOnly")["archive"]
+        assert not model(client, app, "dep.TestOnly")["archive"]
+        assert not model(client, test, "dep.Hidden")["archive"]
+    eclipse_file.unlink()
+    write(root / "settings.gradle", "rootProject.name='shop'")
+    write(root / "build.gradle", "plugins { id 'java' }\ndependencies { implementation files('vendor/classes') }\n")
+    for first in True, False:
+        with Lsp(root=root, cache=cache, options={"trusted": first, "offline": True, "watchFiles": False}) as client:
+            if first:
+                imported(client, "Imported 2 ")
+            else:
+                assert "2 cached" in client.ready()["message"]
+            jump(client)
+    print("Compiled directories passed for explicit, Eclipse and Gradle classpaths, including live recompilation")
+
+
 def linked(root, cache):
     lib = root.parent / "sibling"
     settings = write(root / "settings.gradle", "rootProject.name='shop'\nincludeBuild('../sibling')\n")
@@ -74,23 +160,17 @@ sourceSets.main.java.srcDirs('alias', 'optional/code')
         assert m["source"] is None and m["incomplete"], m
         assert not client.call("workspace/symbol", {"query": "Helper"})
 
-    def wait_for(predicate):
-        end = time.monotonic() + 15
-        while not predicate():
-            assert time.monotonic() < end, client.notes[-6:]
-            time.sleep(.04)
-
     with start(watch=True) as client:
         assert "4 cached" in client.ready()["message"]
         check(client)
         helper.write_text("\n" + helper.read_text())
         position = at(app.as_uri(), app.read_text(), "run")
-        wait_for(lambda: client.call("textDocument/definition", position)["range"]["start"]["line"] == 1)
+        wait_for(client, lambda: client.call("textDocument/definition", position)["range"]["start"]["line"] == 1)
         new = write(lib / "optional/code/example/NewApi.java", "package example; public class NewApi {}")
-        wait_for(lambda: model(client, app, "example.NewApi")["origin"] == "source")
+        wait_for(client, lambda: model(client, app, "example.NewApi")["origin"] == "source")
         assert model(client, app, "example.NewApi")["source"]["uri"] == new.as_uri()
         config.write_text(config.read_text().replace("release=11", "release=17"))
-        wait_for(lambda: model(client, helper)["release"] == 17)
+        wait_for(client, lambda: model(client, helper)["release"] == 17)
         check(client, 17)
         client.open(helper.as_uri(), helper.read_text())
         client.change(helper.as_uri(), helper.read_text().replace("run()", "other()"), 2)
@@ -341,3 +421,4 @@ if __name__ == "__main__":
         composite(base / "app", base / "cache")
         partial(base / "partial", base / "cache")
         linked(base / "linked", base / "cache")
+        classes(base / "classes", base / "cache")

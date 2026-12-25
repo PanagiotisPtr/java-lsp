@@ -105,7 +105,7 @@ pub fn javac_release(args: &[&str]) -> Option<u8> {
         })
 }
 
-fn targets(root: &Path, kind: Build, mut sets: Model) -> Result<Vec<Target>> {
+fn targets(root: &Path, kind: Build, mut sets: Model, trusted: bool) -> Result<Vec<Target>> {
     if sets.is_empty() {
         return Err("No build targets".into());
     }
@@ -185,6 +185,12 @@ fn targets(root: &Path, kind: Build, mut sets: Model) -> Result<Vec<Target>> {
                 if dep != &set.id && !set.deps.contains(dep) {
                     set.deps.push(dep.clone())
                 }
+            } else if path.is_dir() {
+                if trusted || path.canonicalize().is_ok_and(|p| p.starts_with(&real)) {
+                    cp.push(path.clone());
+                } else {
+                    incomplete = true;
+                }
             } else if path.extension().is_some_and(|s| s == "jar") {
                 if path.is_file() {
                     cp.push(path.clone())
@@ -205,6 +211,9 @@ fn targets(root: &Path, kind: Build, mut sets: Model) -> Result<Vec<Target>> {
                 Arc::new(libs)
             })
             .clone();
+        incomplete |= !libraries.unavailable.is_empty();
+        set.unresolved
+            .extend(libraries.missing_names().map(str::to_owned));
         let roots = set
             .roots
             .iter()
@@ -232,7 +241,7 @@ fn targets(root: &Path, kind: Build, mut sets: Model) -> Result<Vec<Target>> {
 
 #[cfg(test)]
 fn load(root: &Path, kind: Build, offline: bool) -> Result<Vec<Target>> {
-    targets(root, kind, resolve(root, kind, offline)?)
+    targets(root, kind, resolve(root, kind, offline)?, true)
 }
 fn resolve(root: &Path, kind: Build, offline: bool) -> Result<Model> {
     let dir = tempfile::tempdir()?;

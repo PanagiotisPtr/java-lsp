@@ -111,13 +111,20 @@ impl Root {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Watch {
+    Build,
+    Sources,
+    Classes,
+}
+
 #[derive(Clone)]
 pub struct Folder {
     pub root: Root,
     locals: Vec<Local>,
     primary: Local,
     linked: Vec<String>,
-    pub watches: BTreeMap<PathBuf, bool>,
+    pub watches: BTreeMap<PathBuf, Watch>,
     additional: Vec<String>,
     pub targets: Vec<Target>,
     pub builds: Vec<PathBuf>,
@@ -188,7 +195,7 @@ impl Folder {
         // An edit can change callers in another source set of the build.
         self.incomplete(uri)
             || self.target(uri).map_or_else(
-                || !self.local(uri).missing.is_empty(),
+                || self.local(uri).all().any(|l| !l.unavailable.is_empty()),
                 |t| {
                     self.targets
                         .iter()
@@ -265,7 +272,7 @@ impl Snapshot {
                 if let Some(owner) = folder.included_by(&plan) {
                     refresh = folder.stale.contains(owner);
                 } else {
-                    if let Some((targets, stale)) = plan.cached() {
+                    if let Some((targets, stale)) = plan.cached(root.trust == Some(true)) {
                         refresh = stale;
                         retry = initial && targets.iter().any(|t| !t.set.unresolved.is_empty());
                         view.cached += targets.len();

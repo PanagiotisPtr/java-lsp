@@ -28,13 +28,13 @@ impl Folder {
                 continue;
             }
             // Watch build files without walking the sibling checkout.
-            self.watches.insert(module.clone(), false);
+            self.watches.insert(module.clone(), Watch::Build);
             if module.starts_with(build) && build.parent().is_some() {
-                self.watches.insert(build.clone(), false);
+                self.watches.insert(build.clone(), Watch::Build);
                 for name in ["gradle", "project"] {
                     let dir = build.join(name);
                     if dir.is_dir() && !dir.is_symlink() {
-                        self.watches.insert(dir, false);
+                        self.watches.insert(dir, Watch::Build);
                     }
                 }
             }
@@ -56,7 +56,7 @@ impl Folder {
                 if path == dir {
                     dirs.insert(path.clone());
                 } else {
-                    self.watches.insert(dir.to_owned(), false);
+                    self.watches.insert(dir.to_owned(), Watch::Build);
                 }
             }
         }
@@ -68,7 +68,29 @@ impl Folder {
             }
         }
         let dirs: Vec<_> = dirs.into_iter().collect();
-        self.watches.extend(dirs.iter().map(|p| (p.clone(), true)));
+        self.watches
+            .extend(dirs.iter().map(|p| (p.clone(), Watch::Sources)));
+        let locals = self
+            .locals
+            .iter()
+            .chain([&self.primary])
+            .flat_map(Local::all);
+        let imported = self.targets.iter().map(|t| t.libraries.as_ref());
+        for libs in locals.chain(imported) {
+            self.watches
+                .extend(libs.class_dirs().map(|p| (p.to_path_buf(), Watch::Classes)));
+            // A clean rebuild may remove the entire classpath directory.
+            for path in &libs.unavailable {
+                if !path.exists()
+                    && let Some(parent) = path.ancestors().find(|p| p.is_dir())
+                    && parent.parent().is_some()
+                {
+                    self.watches
+                        .entry(parent.to_owned())
+                        .or_insert(Watch::Build);
+                }
+            }
+        }
         self.linked = dirs
             .iter()
             .filter_map(|p| Url::from_directory_path(p).ok().map(String::from))

@@ -148,6 +148,7 @@ pub type ScalaContext = Arc<Vec<(u8, Method)>>;
 pub struct Libraries {
     pub sources: BTreeMap<PathBuf, PathBuf>,
     pub artifacts: BTreeMap<PathBuf, String>,
+    pub unavailable: Vec<PathBuf>,
     pub versions: crate::languages::Versions,
     archives: Vec<Arc<Archive>>,
     static_warm: std::sync::Once,
@@ -168,6 +169,7 @@ impl Default for Libraries {
         Self {
             sources: Default::default(),
             artifacts: Default::default(),
+            unavailable: vec![],
             versions: Default::default(),
             archives: vec![],
             static_warm: std::sync::Once::new(),
@@ -192,10 +194,15 @@ impl Libraries {
         home: Option<PathBuf>,
     ) -> Self {
         let cache = crate::cache::directory();
-        let archives: Vec<_> = paths
-            .into_iter()
-            .filter_map(|path| Archive::load(path, release, cache.as_deref()))
-            .collect();
+        let mut archives = vec![];
+        let mut unavailable = vec![];
+        for path in paths {
+            if let Some(archive) = Archive::load(path.clone(), release, cache.as_deref()) {
+                archives.push(archive);
+            } else {
+                unavailable.push(path);
+            }
+        }
         let mut packages: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (i, archive) in archives.iter().enumerate() {
             for pkg in archive.packages() {
@@ -210,6 +217,7 @@ impl Libraries {
                 archives.iter().map(|a| a.path.as_path()),
             ),
             packages,
+            unavailable,
             archives,
             jdk: home
                 .as_deref()
@@ -220,17 +228,29 @@ impl Libraries {
             ..Self::default()
         }
     }
+    pub fn missing_names(&self) -> impl Iterator<Item = &str> {
+        self.unavailable
+            .iter()
+            .filter_map(|p| p.file_name()?.to_str())
+    }
+    pub fn class_dirs(&self) -> impl Iterator<Item = &Path> {
+        self.archives
+            .iter()
+            .filter(|a| a.is_dir())
+            .map(|a| a.path.as_path())
+    }
     pub fn class_path(&self) -> impl Iterator<Item = &Path> {
         self.archives
             .iter()
-            .map(|a| a.path.as_path())
-            .filter(|path| {
-                path.extension().is_some_and(|e| e == "jar")
-                    && self
-                        .home
-                        .as_ref()
-                        .is_none_or(|h| !path.starts_with(h.join("jre/lib")))
+            .filter(|a| {
+                a.is_dir()
+                    || a.path.extension().is_some_and(|e| e == "jar")
+                        && self
+                            .home
+                            .as_ref()
+                            .is_none_or(|h| !a.path.starts_with(h.join("jre/lib")))
             })
+            .map(|a| a.path.as_path())
     }
     pub fn size_hint(&self) -> usize {
         self.archives.iter().map(|a| a.names().size_hint().0).sum()

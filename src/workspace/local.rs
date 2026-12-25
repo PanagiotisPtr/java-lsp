@@ -5,12 +5,15 @@ use super::*;
 pub(super) struct Local {
     pub uri: String,
     pub main: Arc<Libraries>,
-    pub missing: Vec<(bool, String)>,
     test: Option<Arc<Libraries>>,
     test_roots: Vec<String>,
 }
 
 impl Local {
+    pub(super) fn all(&self) -> impl Iterator<Item = &Libraries> {
+        std::iter::once(self.main.as_ref()).chain(self.test.as_deref())
+    }
+
     pub fn scope(&self, uri: &str) -> Option<&'static str> {
         if self.test_roots.is_empty() {
             None
@@ -22,11 +25,7 @@ impl Local {
     }
 
     pub fn unresolved(&self, uri: &str) -> impl Iterator<Item = &str> {
-        let tests = self.scope(uri) == Some("test");
-        self.missing
-            .iter()
-            .filter(move |(test, _)| !*test || tests)
-            .map(|(_, name)| name.as_str())
+        self.libraries(uri).missing_names()
     }
 
     pub fn libraries(&self, uri: &str) -> &Arc<Libraries> {
@@ -54,7 +53,7 @@ pub(super) fn index(root: &Root, project: &Project, count: &mut usize) -> (Local
             *count += libs.count();
             libs
         };
-        let main = if local.jars.is_empty() {
+        let main = if local.entries.is_empty() {
             platforms.entry(release).or_insert_with(build).clone()
         } else {
             build()
@@ -65,23 +64,19 @@ pub(super) fn index(root: &Root, project: &Project, count: &mut usize) -> (Local
         let mut ctx = Local {
             uri,
             main,
-            missing: vec![],
             test: None,
             test_roots: vec![],
         };
         if root.classpath.is_empty() {
-            ctx.missing.clone_from(&local.missing);
-            if !local.test_jars.is_empty() {
-                ctx.test = Some(Arc::new(local.libraries_for(
-                    &local.jars,
+            if !local.test_entries.is_empty() {
+                ctx.test = Some(Arc::new(local.index(
+                    &[],
                     ctx.main.home.clone(),
                     release,
+                    true,
                 )));
             }
-            if ctx.test.is_some()
-                || !local.test_roots.is_empty()
-                || ctx.missing.iter().any(|(test, _)| *test)
-            {
+            if ctx.test.is_some() || !local.test_roots.is_empty() {
                 let real = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
                 ctx.test_roots = local
                     .test_roots

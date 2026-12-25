@@ -1,5 +1,6 @@
 //! Share immutable package directories for identical (archive, release) pairs.
 //! Keep open ZIP handles bounded independently of the number of build targets.
+mod loose;
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -14,9 +15,46 @@ use std::{
 #[derive(Serialize, Deserialize)]
 struct Entry {
     name: String,
-    data: Slice,
+    data: Location,
     #[serde(skip)]
     access: AtomicU64,
+}
+
+#[derive(Serialize, Deserialize)]
+enum Location {
+    Zip(Slice),
+    #[serde(skip)]
+    File {
+        stamp: u64,
+        size: u32,
+    },
+}
+
+impl Location {
+    fn size(&self) -> u32 {
+        match self {
+            Self::Zip(s) => s.size,
+            Self::File { size, .. } => *size,
+        }
+    }
+    fn read(
+        &self,
+        archive: &Archive,
+        file: Option<&File>,
+        name: &str,
+        suffix: &str,
+    ) -> Option<Vec<u8>> {
+        match self {
+            Self::Zip(data) => {
+                if let Some(file) = file {
+                    data.read(file)
+                } else {
+                    data.read(archive.open()?.as_ref())
+                }
+            }
+            Self::File { stamp, size } => loose::read(&archive.path, name, suffix, *stamp, *size),
+        }
+    }
 }
 
 // Store the validated central directory information needed for a bounded read.
@@ -84,12 +122,12 @@ struct Directory {
     modules: Vec<Module>,
     defaults: BTreeMap<String, Flags>,
     facades: Vec<String>,
-    tasty: BTreeMap<String, Slice>,
+    tasty: BTreeMap<String, Location>,
 }
 
 pub(super) struct Archive {
     pub path: PathBuf,
-    stamp: u64,
+    stamp: Option<u64>,
     version: u8,
     statics: std::sync::OnceLock<Vec<(u32, u32)>>,
     dir: Directory,
@@ -195,7 +233,7 @@ fn directory(path: &Path, release: u8) -> Option<Directory> {
         if let Some(name) = path.strip_suffix(".tasty")
             && let Some(data) = Slice::new(&zip, slot)
         {
-            tasty.insert(name.replace('/', "."), data);
+            tasty.insert(name.replace('/', "."), Location::Zip(data));
             continue;
         }
         if path.starts_with("META-INF/") && path.ends_with(".kotlin_module") && kt_slots.len() < 128
@@ -310,7 +348,7 @@ fn directory(path: &Path, release: u8) -> Option<Directory> {
             .filter_map(|(name, _, slot)| {
                 Some(Entry {
                     name,
-                    data: Slice::new(&zip, slot as usize)?,
+                    data: Location::Zip(Slice::new(&zip, slot as usize)?),
                     access: AtomicU64::new(0),
                 })
             })
@@ -352,17 +390,25 @@ impl Archive {
         enclosing
     }
     pub fn load(path: PathBuf, release: u8, cache_dir: Option<&Path>) -> Option<Arc<Self>> {
-        let stamp = crate::cache::stamp(&path)?;
         let version = if path.extension().is_some_and(|s| s == "jmod") {
             0
         } else {
             release
         };
-        let key = (stamp, version);
-        if let Some(archive) = SHARED.lock().ok()?.get(&key).and_then(Weak::upgrade) {
-            return Some(archive);
-        }
-        let dir = crate::cache::archive(cache_dir, &path, version, || directory(&path, release))?;
+        let stamp = crate::cache::stamp(&path);
+        let dir = if let Some(key) = stamp {
+            if let Some(archive) = SHARED
+                .lock()
+                .ok()?
+                .get(&(key, version))
+                .and_then(Weak::upgrade)
+            {
+                return Some(archive);
+            }
+            crate::cache::archive(cache_dir, &path, version, || directory(&path, release))?
+        } else {
+            loose::scan(&path)?
+        };
         let mut package_starts = Vec::new();
         let mut short_names: [Vec<u32>; 27] = Default::default();
         let mut last = None;
@@ -386,11 +432,14 @@ impl Archive {
             package_starts,
             short_names,
         });
+        let Some(stamp) = stamp else {
+            return Some(archive);
+        };
         let mut shared = SHARED.lock().ok()?;
         if shared.len() > 4096 {
             shared.retain(|_, a| a.strong_count() > 0)
         }
-        shared.insert(key, Arc::downgrade(&archive));
+        shared.insert((stamp, version), Arc::downgrade(&archive));
         Some(archive)
     }
 
@@ -445,44 +494,46 @@ impl Archive {
     }
 
     fn open(&self) -> Option<Arc<File>> {
-        if let Some(file) = OPEN.lock().ok()?.get(&self.stamp) {
+        let stamp = self.stamp?;
+        if let Some(file) = OPEN.lock().ok()?.get(&stamp) {
             return Some(file.clone());
         }
-        if crate::cache::stamp(&self.path) != Some(self.stamp) {
+        if crate::cache::stamp(&self.path) != self.stamp {
             return None;
         }
         let file = Arc::new(File::open(&self.path).ok()?);
-        OPEN.lock().ok()?.put(self.stamp, file.clone());
+        OPEN.lock().ok()?.put(stamp, file.clone());
         Some(file)
     }
+    pub fn is_dir(&self) -> bool {
+        self.stamp.is_none()
+    }
     pub fn tasty(&self, name: &str) -> Option<Vec<u8>> {
-        self.dir
-            .tasty
-            .get(name.trim_end_matches('$'))?
-            .read(self.open()?.as_ref())
+        let name = name.trim_end_matches('$');
+        self.dir.tasty.get(name)?.read(self, None, name, ".tasty")
     }
     pub fn read(&self, slot: u32) -> Option<Vec<u8>> {
-        self.dir
-            .entries
-            .get(slot as usize)?
-            .data
-            .read(self.open()?.as_ref())
+        let e = self.dir.entries.get(slot as usize)?;
+        e.data.read(self, None, &e.name, ".class")
     }
+
     pub fn static_index(&self, dir: Option<&Path>) -> &[(u32, u32)] {
         self.statics.get_or_init(|| {
-            if crate::cache::stamp(&self.path) != Some(self.stamp) {
-                return vec![];
-            }
-            crate::cache::archive(dir, &self.path, self.version, || {
-                let file = self.open()?;
+            let scan = || {
+                let file = self.open();
                 let mut out = vec![];
                 let mut budget = 1u64 << 30;
                 for (i, entry) in self.dir.entries.iter().enumerate() {
-                    if out.len() >= 1_000_000 || u64::from(entry.data.size) > budget {
+                    let size = u64::from(entry.data.size());
+                    if out.len() >= 1_000_000 || size > budget {
                         break;
                     }
-                    budget -= u64::from(entry.data.size);
-                    if let Some(bytes) = entry.data.read(&file) {
+                    budget -= size;
+                    if let Some(bytes) =
+                        entry
+                            .data
+                            .read(self, file.as_deref(), &entry.name, ".class")
+                    {
                         classfile::statics(&bytes, |field, name| {
                             out.push((crate::cache::hash((field, name)) as u32, i as u32))
                         });
@@ -491,7 +542,14 @@ impl Archive {
                 out.sort_unstable();
                 out.dedup();
                 Some(out)
-            })
+            };
+            if self.is_dir() {
+                scan()
+            } else if crate::cache::stamp(&self.path) == self.stamp {
+                crate::cache::archive(dir, &self.path, self.version, scan)
+            } else {
+                None
+            }
             .unwrap_or_default()
         })
     }

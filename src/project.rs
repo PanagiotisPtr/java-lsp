@@ -29,11 +29,10 @@ pub struct Project {
 }
 #[derive(Default)]
 pub struct LocalClasspath {
-    pub jars: Vec<PathBuf>,
+    pub entries: Vec<PathBuf>,
     pub sources: BTreeMap<PathBuf, PathBuf>,
-    pub test_jars: std::collections::BTreeSet<PathBuf>,
+    pub test_entries: std::collections::BTreeSet<PathBuf>,
     pub test_roots: Vec<PathBuf>,
-    pub missing: Vec<(bool, String)>,
     pub declared: bool,
 }
 
@@ -73,7 +72,7 @@ impl Project {
             }
             for cp in p.classpaths.values_mut() {
                 let mut seen = std::collections::HashSet::new();
-                cp.jars.retain(|p| seen.insert(p.clone()));
+                cp.entries.retain(|p| seen.insert(p.clone()));
             }
         }
         p
@@ -212,7 +211,7 @@ impl Project {
                 };
                 let cp = self.classpaths.entry(owner.to_owned()).or_default();
                 if !cp.declared {
-                    cp.jars.push(path);
+                    cp.entries.push(path);
                 }
             } else if Lang::from_uri(name).is_some() && !name.ends_with(".kts") {
                 if self.paths.len() >= 80000 || self.bytes > 224 * 1024 * 1024 {
@@ -268,23 +267,32 @@ impl LocalClasspath {
         home: Option<PathBuf>,
         release: Option<u8>,
     ) -> Libraries {
+        self.index(extra, home, release, false)
+    }
+
+    pub fn index(
+        &self,
+        extra: &[PathBuf],
+        home: Option<PathBuf>,
+        release: Option<u8>,
+        tests: bool,
+    ) -> Libraries {
         let release = release
             .or_else(|| home.as_ref().and_then(|h| jdk_version(h)))
             .unwrap_or(21);
         let mut cp = home.as_deref().map_or(Vec::new(), |p| platform(p, release));
         if extra.is_empty() {
             cp.extend(
-                self.jars
+                self.entries
                     .iter()
-                    .filter(|p| !self.test_jars.contains(*p))
+                    .filter(|p| tests || !self.test_entries.contains(*p))
                     .cloned(),
             )
         } else {
             for p in extra {
+                cp.push(p.clone());
                 if p.is_dir() {
                     cp.extend(classpath_dir(p))
-                } else {
-                    cp.push(p.clone())
                 }
             }
         }

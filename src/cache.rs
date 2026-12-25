@@ -13,7 +13,7 @@ pub(crate) fn hash(value: impl Hash) -> u64 {
     h.finish()
 }
 pub fn directory() -> Option<PathBuf> {
-    subdir("jars-v9")
+    subdir("jars-v10")
 }
 pub fn subdir(name: &str) -> Option<PathBuf> {
     let base = env::var_os("XDG_CACHE_HOME")
