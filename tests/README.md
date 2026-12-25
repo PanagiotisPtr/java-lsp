@@ -121,7 +121,7 @@ python3 tests/tools/refactors.py --all
 )
 ```
 
-`transform.py` runs the original and revised Java callers after five signature changes. An execution trace records calls to the receiver and arguments, including paths where null receivers and unboxing throw exceptions. `refactors.py` repeats the order check with Java callers of Java, Kotlin and Scala declarations.
+`transform.py` runs the original and revised Java callers after seven signature changes. An execution trace records calls to the receiver and arguments, including paths where null receivers and unboxing throw exceptions. The test also checks eager receiver capture, generic and unbound references, `super` calls, constructor references and literal defaults. `refactors.py` repeats the order check with Java callers of Java, Kotlin and Scala declarations.
 
 The Spark test executes a small local job. The refactoring suite extracts a Java interface, changes the signature of its implementation and moves it across packages with live callers in three languages. It compiles and runs the same client before and after the edits for every pinned compiler pairing. After preparation, omit `--build` or `--compile` to reuse test data for the corresponding scripts. Rebuild compiler outputs after changing any source fixture or version.
 

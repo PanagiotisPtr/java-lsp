@@ -51,7 +51,7 @@ impl View {
         Some((goal.params, goal.ty))
     }
 
-    pub(super) fn functional_goal(
+    pub(in crate::analysis) fn functional_goal(
         &self,
         f: &File,
         bytes: std::ops::Range<usize>,

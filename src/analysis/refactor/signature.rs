@@ -1,5 +1,6 @@
 //! Parameter mappings are by original index. Never evaluate an argument
 //! twice, silently discard a side effect, or guess a method reference target.
+mod reference;
 use super::*;
 use std::ops::Range;
 
@@ -109,6 +110,35 @@ fn movable(r: &Resolver, range: &Range<usize>, formal: &str) -> bool {
 }
 type Arguments = BTreeMap<usize, (usize, Range<usize>)>;
 
+fn separator(t: &crate::text::Text, stmt: tree_sitter::Node) -> String {
+    let start = stmt.start_byte();
+    if t.source[t.line_start(t.row(start))..start]
+        .trim_end()
+        .ends_with('{')
+        && t.row(start) == t.row(stmt.end_byte())
+    {
+        " ".into()
+    } else {
+        format!("{}{}", t.line_ending(), indent(t, start))
+    }
+}
+
+// Keep references inside a moved receiver or argument bound to the same declarations.
+fn track(r: &Resolver, range: &Range<usize>, patch: &mut Patch, start: usize, offset: usize) {
+    let f = r.f;
+    let t = &f.text;
+    let first = t.tokens[range.start].start();
+    for j in range.clone() {
+        patch.anchor(f, j, start, offset + t.tokens[j].start() - first);
+        if identifier(t.word(j), Lang::Java)
+            && r.at(j)
+                .is_some_and(|e| e.member.is_some() || e.decl.is_some())
+        {
+            patch.check(f, j);
+        }
+    }
+}
+
 // Keep the call's original assignment conversions. In particular unboxing
 // and any exceptions happen before the next argument is evaluated.
 fn evaluate(
@@ -139,30 +169,13 @@ fn evaluate(
         return Err(fail);
     }
     let start = stmt.start_byte();
-    let sep = if t.source[t.line_start(t.row(start))..start]
-        .trim_end()
-        .ends_with('{')
-        && t.row(start) == t.row(stmt.end_byte())
-    {
-        " ".into()
-    } else {
-        format!("{}{}", t.line_ending(), indent(t, start))
-    };
+    let sep = separator(t, stmt);
     let mut prefix = String::new();
     let mut bind = |hint: &str, ty: &str, range: &Range<usize>| {
         let ty = source_type(&r.w.java_spelling(f, &ty.replace('$', ".")), Lang::Java)?;
         let name = patch.local(f, hint);
         prefix.push_str(&format!("{ty} {name} = "));
-        let first = t.token_bytes(range).ok_or(fail)?.start;
-        for j in range.clone() {
-            patch.anchor(f, j, start, prefix.len() + t.tokens[j].start() - first);
-            if identifier(t.word(j), Lang::Java)
-                && r.at(j)
-                    .is_some_and(|e| e.member.is_some() || e.decl.is_some())
-            {
-                patch.check(f, j);
-            }
-        }
+        track(r, range, patch, start, prefix.len());
         prefix.push_str(t.code(range));
         prefix.push(';');
         prefix.push_str(&sep);
@@ -228,6 +241,7 @@ fn default_argument(value: &str, lang: Lang) -> Result<&str, &'static str> {
 struct Plan {
     parameters: Vec<Parameter>,
     rename: Option<String>,
+    adapt_references: bool,
 }
 impl Plan {
     fn parse(f: &File, method: &Method, p: &Value) -> Result<Self, &'static str> {
@@ -266,7 +280,20 @@ impl Plan {
             .as_str()
             .filter(|s| *s != method.name)
             .map(str::to_owned);
-        Ok(Self { parameters, rename })
+        Ok(Self {
+            parameters,
+            rename,
+            adapt_references: true,
+        })
+    }
+
+    fn same_positions(&self, count: usize) -> bool {
+        self.parameters.len() == count
+            && self
+                .parameters
+                .iter()
+                .enumerate()
+                .all(|(i, p)| p.index == Some(i) && p.ty.is_none())
     }
     fn name<'a>(&'a self, f: &'a File, m: &Method, p: &'a Parameter) -> &'a str {
         p.name
@@ -473,12 +500,7 @@ impl Plan {
         let m = callable(src, token).ok_or("Missing source signature")?;
         // Pure parameter renames need no positional argument edits,
         // including method references and commented argument lists.
-        if self.parameters.len() == m.params.len()
-            && self
-                .parameters
-                .iter()
-                .enumerate()
-                .all(|(i, p)| p.index == Some(i) && p.ty.is_none())
+        if self.same_positions(m.params.len())
             && (t.lang == Lang::Java || t.word(at.wrapping_sub(1)) == "::")
         {
             return Ok(());
@@ -650,6 +672,7 @@ impl Search<'_> {
                 Plan {
                     parameters,
                     rename: None,
+                    adapt_references: false,
                 },
                 broken,
             )
@@ -707,6 +730,7 @@ impl Search<'_> {
         }
         let keys = self.family(Symbol::Source(src.uri.clone(), token))?;
         let mut patch = Patch::default();
+        patch.constructors = m.flags.contains(Flags::CTOR);
         patch.watch.insert(m.name.clone());
         if let Some(name) = &plan.rename {
             patch.watch.insert(name.clone());
@@ -721,6 +745,13 @@ impl Search<'_> {
         for hit in self.hits_except(&keys, None, true, broken)? {
             let f = hit.file;
             patch.check(f, hit.token);
+            if !hit.declaration
+                && !plan.same_positions(m.params.len())
+                && let Some(node) = f.java_reference(hit.token)
+            {
+                plan.reference(&Resolver::new(self.w, f), hit.token, node, &mut patch)?;
+                continue;
+            }
             if let Some(name) = &plan.rename
                 && hit.alias.is_none()
             {

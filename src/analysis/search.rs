@@ -8,6 +8,33 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+impl File {
+    pub(super) fn java_reference(&self, at: usize) -> Option<tree_sitter::Node<'_>> {
+        let t = &self.text;
+        let prev = t.word(at.wrapping_sub(1));
+        if t.lang != Lang::Java || prev != "::" && !prev.ends_with('>') {
+            return None;
+        }
+        let pos = t.tokens.get(at)?;
+        let n = t
+            .tree
+            .get()?
+            .root_node()
+            .named_descendant_for_byte_range(pos.start(), pos.end())?;
+        java::expected::parents(n)
+            .find(|p| p.kind() == "method_reference" && p.end_byte() == pos.end())
+    }
+
+    pub(super) fn constructor_keyword(&self, at: usize) -> bool {
+        let t = &self.text;
+        match t.word(at) {
+            "this" | "super" => t.word(at + 1) == "(",
+            "new" => self.java_reference(at).is_some(),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Symbol {
     Source(String, usize),
@@ -268,9 +295,7 @@ impl<'a> Search<'a> {
             for i in 0..t.tokens.len() {
                 let name = t.name(i);
                 let alias = aliases.get(name).copied();
-                let special = ctor
-                    && (matches!(name, "this" | "super") && t.word(i + 1) == "("
-                        || name == "new" && t.word(i.wrapping_sub(1)) == "::");
+                let special = ctor && file.constructor_keyword(i);
                 if except == Some((uri.as_str(), i))
                     || !special && alias.is_none() && !names.contains(name)
                 {

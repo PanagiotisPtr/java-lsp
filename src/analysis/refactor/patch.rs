@@ -64,6 +64,7 @@ pub(in crate::analysis) struct Patch {
     pub bean_names: BTreeSet<String>,
     pub lexical: bool,
     pub(super) family: BTreeSet<Symbol>,
+    pub(super) constructors: bool,
     external_move: bool,
 }
 impl Patch {
@@ -259,7 +260,12 @@ impl Patch {
             let mut resolvers = None;
             for i in 0..f.text.tokens.len() {
                 let required = doc.is_some_and(|d| d.checked.contains(&i));
-                if !required && !self.watch.contains(f.text.name(i)) {
+                // A signature change can capture a call that formerly
+                // selected a different overload, including Type::new.
+                if !(required
+                    || self.watch.contains(f.text.name(i))
+                    || self.constructors && f.constructor_keyword(i))
+                {
                     continue;
                 }
                 let Some(j) = self.token(f, after, i) else {

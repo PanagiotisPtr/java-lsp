@@ -388,6 +388,8 @@ def signatures(release):
     # Recompile both versions. Trace digits encode receiver and argument order.
     src = """class Calls {
     int trace;
+    Calls() {}
+    Calls(int tens, int ones) { trace = tens * 10 + ones; }
     int offset = 5;
     volatile int count;
     Calls receiver(boolean fail) { trace = trace * 10 + 1; return fail ? null : this; }
@@ -412,6 +414,22 @@ def signatures(release):
     int change(Calls caller) { return caller.pair(step(1), (caller=null)==null ? 2 : 3); }
     String generic(String text) { return pick(text.trim(), text.toUpperCase()); }
     java.util.function.IntUnaryOperator reference() { return this::renamed; }
+    interface Unbound { int calculate(Calls obj, int left, int right); }
+    Unbound unbound() { return Calls::pair; }
+    static class Child extends Calls {
+        java.util.function.IntBinaryOperator parent() { return super::pair; }
+    }
+    java.util.function.IntBinaryOperator bound(boolean fail) { return receiver(fail)::pair; }
+    java.util.function.IntBinaryOperator capture(Calls arg) {
+        java.util.function.IntBinaryOperator saved = arg::pair;
+        arg = null;
+        return saved;
+    }
+    java.util.function.BiFunction<Integer, Integer, Integer> boxed() { return this::keep; }
+    static java.util.function.BiFunction<Integer, Integer, Calls> create() { return Calls::new; }
+    static java.util.function.BiFunction<String, String, String> choose() { return Calls::<String>pick; }
+    static int twice(int n) { return n * 2; }
+    static java.util.function.IntUnaryOperator extra() { return Calls::twice; }
     static void verify() {
         Calls a = new Calls();
         assert a.run(false)==23 && a.trace==123;
@@ -429,6 +447,19 @@ def signatures(release):
         assert a.change(a)==12 && a.trace==121;
         assert a.increment(3)==8 && a.reference().applyAsInt(4)==8;
         assert a.generic(" hi ").equals("hi");
+        a.trace=0;
+        try {a.bound(true); throw new AssertionError();}
+        catch(NullPointerException expected){ assert a.trace==1; }
+        java.util.function.IntBinaryOperator fn = a.bound(false);
+        assert a.trace==11 && fn.applyAsInt(2,3)==23 && fn.applyAsInt(4,5)==45 && a.trace==11;
+        assert a.capture(a).applyAsInt(2,3)==23;
+        assert a.unbound().calculate(a,3,4)==34 && new Child().parent().applyAsInt(4,5)==45;
+        assert a.boxed().apply(1,2)==2;
+        try {a.boxed().apply(null,2); throw new AssertionError();}
+        catch(NullPointerException expected){}
+        assert create().apply(5,6).trace==56;
+        assert choose().apply("first","second").equals("first");
+        assert extra().applyAsInt(5)==10;
     }
 }
 """
@@ -443,6 +474,8 @@ def signatures(release):
             ("increment(int", [{"index": 0, "name": "offset"}], None),
             ("renamed(int", [{"index": 0, "name": "n"}], "doubleIt"),
             ("pick(T", [1, 0], None),
+            ("Calls(int", [1, 0], None),
+            ("twice(int", [0, {"name":"bias", "type":"int","defaultValue":"0"}], None),
         ], 2):
             request = dict(at(uri, src, method), parameters=params, newName=rename, version=version-1)
             edit = client.call("javaLsp/changeSignature", request)
@@ -453,6 +486,8 @@ def signatures(release):
             assert not [d for d in client.diagnostics(uri) if d["severity"] == 1], src
         assert "offset + this.offset" in src and "this::doubleIt" in src
         assert "= count;" in src and "int unused" in src
+        assert "Objects.requireNonNull(receiver(fail))" in src
+        assert "super.combine(" in src and "Calls.<String>pick(" in src and "Calls::new" not in src
         yield src
 
 
@@ -476,7 +511,7 @@ def compare(release, javac, java):
         sp.run([javac, "-proc:none", "-Xlint:-options", *flags, "-d", root, main, *contract_files, *files], check=True)
         results = sp.check_output([java, "-ea", "-cp", root, "Verify"], text=True).splitlines()
         assert len(results) == len(files) and set(results) == {"15:hi:false:64:101:1:long:-10"}, results
-        print(f"Java {release or 'native'} passed {len(files) - 1} independent transformations, five signature changes, interface extraction and {len(helpers)} generators")
+        print(f"Java {release or 'native'} passed {len(files) - 1} independent transformations, seven signature changes, interface extraction and {len(helpers)} generators")
 
 
 if __name__ == "__main__":

@@ -262,7 +262,7 @@ fn signature_preserves_side_effects_and_body_bindings() {
         "while (calc(read(2),3)>0) break; return 0;",
         "java.util.function.IntSupplier r = () -> calc(read(2),3); return r.getAsInt();",
         "return calc(/*keep*/ read(2),3);",
-        "java.util.function.IntBinaryOperator r = this::calc; return 0;",
+        "java.util.function.IntBinaryOperator r = read(1)>0 ? new Person()::calc : this::calc; return 0;",
     ]
     .iter()
     .enumerate()
@@ -277,6 +277,34 @@ fn signature_preserves_side_effects_and_body_bindings() {
         );
     }
     c.shutdown()
+}
+
+#[test]
+fn changed_signatures_adapt_only_the_selected_reference_and_prevent_overload_capture() {
+    let mut c = Client::init(transactional());
+    let src = "class Person { static int sum(int x,int y){return x*10+y;} static int sum(String x,int y){return y;} }";
+    let user = "interface Ints {int apply(int a,int b);} interface Mixed {int apply(String a,int b);} class C { Ints a=Person::sum; Mixed b=Person::sum; }";
+    let caller = "file:///example/C.java";
+    c.open(J, src);
+    c.open(caller, user);
+    c.ready();
+    let mut p = at(J, src, "sum(int");
+    p["parameters"] = json!([1, 0]);
+    p["newName"] = json!("join");
+    let edit = c.call("javaLsp/changeSignature", p);
+    assert_eq!(
+        changed(&edit, caller, user),
+        user.replacen("Person::sum", "(x, y) -> Person.join(y, x)", 1)
+    );
+    let src = "class Person {Person(int i,String s){} Person(Object s,long i){} }";
+    let user = "interface Mixed {Person apply(String a,int b);} class C { Mixed b=Person::new; }";
+    c.change(J, 2, json!([{"text":src}]));
+    c.change(caller, 2, json!([{"text":user}]));
+    let mut p = at(J, src, "Person(int");
+    p["parameters"] = json!([1, 0]);
+    let e = c.response("javaLsp/changeSignature", p).error.unwrap();
+    assert!(e.message.contains("binding"), "{e:?}");
+    c.shutdown();
 }
 
 #[test]
@@ -814,8 +842,14 @@ fn constructor_signature_edits_follow_only_the_selected_overload() {
             .replace("\"yes\", 42", "42, \"yes\"")
             .replace("\"start\", 2", "2, \"start\"")
     );
-    let reference = "class C {java.util.function.BiFunction<String,Integer,Person> f=Person::new;}";
-    c.open("file:///example/C.java", reference);
+    let reference = "interface Factory { Person create(String text,int count); } class C { Factory f=Person::new; }";
+    let factory = "file:///example/C.java";
+    c.open(factory, reference);
+    let edit = c.call("javaLsp/changeSignature", change.clone());
+    let out = changed(&edit, factory, reference);
+    assert!(out.contains("(name, n) -> new Person(n, name)"), "{out}");
+    let commented = reference.replace("::new", ":: /* keep */ new");
+    c.change(factory, 2, json!([{"text":commented}]));
     assert!(
         c.response("javaLsp/changeSignature", change)
             .error
