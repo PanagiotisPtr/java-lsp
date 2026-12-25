@@ -377,9 +377,13 @@ impl World {
                     pieces.insert(i, (Flags::ADD_FINAL, None));
                 }
                 if f.text.word(c.body.end - 1) == "}"
-                    && f.methods
+                    && (f
+                        .methods
                         .iter()
                         .any(|m| m.owner == c.name && m.flags.contains(Flags::LOMBOK))
+                        || f.classes
+                            .iter()
+                            .any(|n| n.flags.contains(Flags::BUILDER) && n.token == c.token))
                 {
                     pieces.insert(c.body.end - 1, (Flags::empty(), Some(c)));
                 }
@@ -629,7 +633,11 @@ impl Printer<'_> {
         } else {
             Vec::new()
         };
-        self.out.push_str("public ");
+        self.access(if c.flags.contains(Flags::BUILDER) {
+            c.flags
+        } else {
+            Flags::PUBLIC
+        });
         if depth > 0 && c.inner.is_none() {
             self.out.push_str("static ")
         }
@@ -734,17 +742,23 @@ impl Printer<'_> {
         self.classes(&c.name, depth + 1);
         self.out.push_str("}\n")
     }
-    fn member(&mut self, m: &Method, iface: bool) {
-        let f = self.f;
-        self.out.push_str(if m.flags.contains(Flags::PRIVATE) {
+    fn access(&mut self, flags: Flags) {
+        self.out.push_str(if flags.contains(Flags::PRIVATE) {
             "private "
-        } else if m.flags.contains(Flags::PROTECTED) && f.text.lang != Lang::Scala {
+        } else if flags.contains(Flags::PROTECTED) && self.f.text.lang != Lang::Scala {
             "protected "
-        } else if m.flags.contains(Flags::LOMBOK) && !m.flags.contains(Flags::PUBLIC) {
+        } else if flags.contains(Flags::LOMBOK) && !flags.contains(Flags::PUBLIC) {
             ""
         } else {
             "public "
         });
+    }
+    fn member(&mut self, m: &Method, iface: bool) {
+        let f = self.f;
+        self.access(m.flags);
+        if m.flags.contains(Flags::LOMBOK | Flags::FINAL) {
+            self.out.push_str("final ")
+        }
         if m.static_() {
             self.out.push_str("static ")
         }

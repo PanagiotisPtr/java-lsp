@@ -327,7 +327,7 @@ impl Project {
 type Outline = ([u8; 32], File);
 fn load_shard(path: Option<&Path>, paths: Vec<PathBuf>) -> (Vec<Outline>, usize, bool) {
     // Change the schema when the persisted declaration model or lowering changes.
-    const SCHEMA: u64 = 108;
+    const SCHEMA: u64 = 109;
     let key = cache::hash((SCHEMA, path));
     let old: Vec<Outline> = path.and_then(|p| cache::read(p, key)).unwrap_or_default();
     let mut previous: BTreeMap<_, _> = old

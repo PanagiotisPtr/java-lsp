@@ -21,6 +21,68 @@ fn declared(src: &File, i: usize) -> Option<&Method> {
         .iter()
         .find(|m| m.token == i && m.origin == Origin::Declared && !m.flags.contains(Flags::CTOR))
 }
+// Derive generated spellings with the same lowering used by resolution. A
+// prefix or a singular can change independently of the field's own name.
+fn lombok_names(
+    src: &File,
+    token: usize,
+    new: &str,
+) -> Result<BTreeMap<String, String>, &'static str> {
+    let mut names = BTreeMap::new();
+    let linked = |m: &&Method| {
+        m.token == token && m.flags.contains(Flags::LOMBOK) && m.origin != Origin::Generated
+    };
+    let before = src.methods.iter().filter(linked).collect::<Vec<_>>();
+    if before.is_empty() {
+        return Ok(names);
+    }
+    let mut text = src.text.source.clone();
+    text.replace_range(src.text.tokens[token].bytes(), new);
+    let next = File::parse(&src.uri, crate::text::Text::new(text, Lang::Java), src.ver);
+    let after = next.methods.iter().filter(linked).collect::<Vec<_>>();
+    let conflict = "The rename would drop or conflict with a generated Lombok member";
+    if before.len() != after.len() {
+        return Err(conflict);
+    }
+    let mut insert = |old: String, new: String| {
+        if names.get(&old).is_some_and(|prev| prev != &new) {
+            return Err(conflict);
+        }
+        names.insert(old, new);
+        Ok(())
+    };
+    for (a, b) in before.into_iter().zip(after) {
+        if a.origin != b.origin || a.owner != b.owner || a.args.len() != b.args.len() {
+            return Err(conflict);
+        }
+        if next.methods.iter().any(|other| {
+            other.token != token
+                && other.owner == b.owner
+                && other.name == b.name
+                && !other.field()
+                && other.args == b.args
+        }) {
+            return Err(conflict);
+        }
+        insert(a.name.clone(), b.name.clone())?;
+        let old = Member {
+            source: Some(src),
+            m: a.clone(),
+        };
+        let updated = Member {
+            source: Some(&next),
+            m: b.clone(),
+        };
+        for write in [false, true] {
+            if let Some(key) = old.property(Lang::Kotlin, write)
+                && let Some(value) = updated.property(Lang::Kotlin, write)
+            {
+                insert(key, value)?;
+            }
+        }
+    }
+    Ok(names)
+}
 fn replacement(
     src: &File,
     token: usize,
@@ -30,33 +92,6 @@ fn replacement(
 ) -> Result<String, &'static str> {
     let old = src.text.name(token);
     let used = f.text.name(at);
-    if let Some(field) = declared(src, token).filter(|m| m.field() && src.text.lang == Lang::Java)
-        && (used != old
-            || f.text.word(at + 1) == "("
-            || f.text.lang != Lang::Java
-            || f.text.word(at.wrapping_sub(1)) == "::")
-        && let Some(generated) = src
-            .methods
-            .iter()
-            .find(|m| m.token == token && m.name == used && m.flags.contains(Flags::LOMBOK))
-    {
-        let (get, set) = crate::syntax::java_accessors(old, &field.result);
-        let (next_get, next_set) = crate::syntax::java_accessors(new, &field.result);
-        if generated.origin == Origin::Getter && used == get {
-            return Ok(next_get);
-        }
-        if generated.origin == Origin::Setter && used == set {
-            return Ok(next_set);
-        }
-        if generated.origin == Origin::Bridge && used != old {
-            if generated.owner == field.owner && used.starts_with("with") {
-                return Ok(format!("with{}", &next_set[3..]));
-            }
-            if let Some(prefix) = used.strip_suffix(&crate::syntax::capitalize(old)) {
-                return Ok(format!("{prefix}{}", crate::syntax::capitalize(new)));
-            }
-        }
-    }
     if used == old {
         return Ok(new.into());
     }
@@ -427,6 +462,14 @@ impl<'a> Search<'a> {
                 }
             }
         }
+        let lombok =
+            if alias.is_none() && src.text.lang == Lang::Java && src.text.source.contains("lombok")
+            {
+                lombok_names(src, token, new)?
+            } else {
+                BTreeMap::new()
+            };
+        patch.watch.extend(lombok.values().cloned());
         let hits = self.hits(&keys, alias.map(|_| f), true)?;
         if !hits.iter().any(|h| h.file.uri == f.uri && h.token == i) {
             return Err("No verified reference at this position");
@@ -438,8 +481,10 @@ impl<'a> Search<'a> {
             if hit.alias != alias {
                 continue;
             }
-            let name = if alias.is_some() {
+            let name = if alias.is_some() || !lombok.is_empty() && hit.declaration {
                 new.to_owned()
+            } else if let Some(name) = lombok.get(file.text.name(at)) {
+                name.clone()
             } else {
                 replacement(src, token, file, at, new)?
             };

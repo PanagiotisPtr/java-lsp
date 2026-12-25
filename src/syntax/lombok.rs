@@ -1,5 +1,6 @@
 //! Native outlines for Lombok members. No annotation processor is loaded.
 //! Members carry the source token of the annotation, class or original field.
+mod builder;
 use super::{synthetic::capitalize, *};
 
 fn access(f: &File, at: Option<usize>, key: &str) -> Option<Flags> {
@@ -27,6 +28,48 @@ fn owner_type(c: &Class) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!("{name}<{args}>")
+}
+// Initialized final fields are excluded from all-args constructors, except
+// when the initializer is moved to the builder's default-value provider.
+fn initialized_parameter(f: &File, field: &Method) -> bool {
+    field.body.is_empty()
+        || !field.flags.contains(Flags::FINAL)
+        || f.annotated(field.span.start..field.token, "lombok.Builder.Default")
+            .is_some()
+        || f.annotation(field.span.start, field.token, "Default")
+            .is_some_and(|at| {
+                at >= 3 && f.text.word(at - 2) == "Builder" && f.text.word(at - 1) == "."
+            })
+}
+
+fn accessor_name(f: &File, c: &Class, field: &Method) -> Option<String> {
+    let name = &field.name;
+    let prefix = |span| {
+        f.annotated(span, "lombok.experimental.Accessors")
+            .and_then(|at| f.annotation_arg(at, "prefix"))
+    };
+    let Some(range) =
+        prefix(field.span.start..field.token).or_else(|| prefix(c.span.start..c.token))
+    else {
+        return Some(name.clone());
+    };
+    let mut found = false;
+    for p in range.filter_map(|i| f.text.word(i).strip_prefix('"')?.strip_suffix('"')) {
+        found = true;
+        if p.is_empty() {
+            return Some(name.clone());
+        }
+        // A letter prefix must end at a word boundary (mName, but not middle).
+        if let Some(tail) = name.strip_prefix(p) {
+            let mut chars = tail.chars();
+            if let Some(first) = chars.next()
+                && !(p.ends_with(char::is_alphabetic) && first.is_lowercase())
+            {
+                return Some(format!("{}{}", first.to_lowercase(), chars.as_str()));
+            }
+        }
+    }
+    (!found).then(|| name.clone())
 }
 fn parameters(m: &mut Method, fields: &[&Method]) {
     m.args = fields.iter().map(|v| v.result.clone()).collect();
@@ -174,9 +217,20 @@ impl File {
                 l.constructor(mode, flags, self.attribute(at, "staticConstructor"));
             }
             if let Some(at) = builder
-                && let Some(nested) = l.builder(at)
+                && let Some(nested) = l.builder(at, None)
             {
                 classes.push(nested)
+            }
+            for m in self
+                .methods
+                .iter()
+                .filter(|m| m.owner == c.name && !m.field() && m.origin == Origin::Declared)
+            {
+                if let Some(at) = self.annotated(m.span.start..m.token, "lombok.Builder")
+                    && let Some(nested) = l.builder(at, Some(m))
+                {
+                    classes.push(nested);
+                }
             }
         }
         self.classes.extend(classes)
@@ -224,15 +278,22 @@ impl Lombok<'_> {
         let class_access = has("lombok.experimental.Accessors");
         for field in &self.fields {
             let at = |name| f.annotated(field.span.start..field.token, name);
-            let local = at("lombok.experimental.Accessors").or(class_access);
-            let attribute = |key| local.and_then(|i| f.attribute(i, key));
+            let local = at("lombok.experimental.Accessors");
+            let Some(property) = accessor_name(f, c, field) else {
+                continue;
+            };
+            let attribute = |key| {
+                local
+                    .and_then(|i| f.attribute(i, key))
+                    .or_else(|| class_access.and_then(|i| f.attribute(i, key)))
+            };
             let fluent = attribute("fluent") == Some("true");
             let chain = attribute("chain").map_or(fluent, |v| v == "true") && !field.static_();
-            let (mut getter, mut setter) = java_accessors(&field.name, &field.result);
+            let (mut getter, mut setter) = java_accessors(&property, &field.result);
             let with = format!("with{}", setter.strip_prefix("set").unwrap_or(&field.name));
             if fluent {
-                getter = field.name.clone();
-                setter = field.name.clone()
+                getter = property.clone();
+                setter = property
             }
             let targets = [
                 (
@@ -288,7 +349,7 @@ impl Lombok<'_> {
                         1 => {
                             m.body.is_empty() && m.flags.intersects(Flags::FINAL | Flags::NOT_NULL)
                         }
-                        _ => m.body.is_empty() || !m.flags.contains(Flags::FINAL),
+                        _ => initialized_parameter(self.f, m),
                     }
             })
             .collect::<Vec<_>>();
@@ -309,78 +370,6 @@ impl Lombok<'_> {
         m.name = simple(&self.c.name).into();
         self.out.push(m);
     }
-
-    fn builder(&mut self, at: usize) -> Option<Class> {
-        let c = self.c;
-        let arg = |k| self.f.attribute(at, k);
-        let class_name = arg("builderClassName")
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("{}Builder", simple(&c.name)));
-        let name = qualified(&c.name, &class_name);
-        let access = access(self.f, Some(at), "access")? | Flags::LOMBOK;
-        if !valid(&class_name) || self.f.classes.iter().any(|x| x.name == name) {
-            return None;
-        }
-        let nested = Class {
-            name,
-            token: c.token,
-            span: 0..0,
-            body: 0..0,
-            flags: access | Flags::STATIC | Flags::BUILDER,
-            parents: vec![],
-            types: c.types.clone(),
-            inner: None,
-        };
-        let ty = owner_type(&nested);
-        let method = arg("builderMethodName").unwrap_or("builder");
-        if valid(method) && !self.exists(method, 0) {
-            self.out.push(Method {
-                name: method.into(),
-                flags: access | Flags::STATIC,
-                types: c.types.clone(),
-                result: ty.clone(),
-                ..self.base.clone()
-            });
-        }
-        if arg("toBuilder") == Some("true") {
-            self.standard("toBuilder", vec![], &ty, access)
-        }
-        let build = arg("buildMethodName").unwrap_or("build");
-        if valid(build) {
-            self.out.push(Method {
-                name: build.into(),
-                owner: nested.name.clone(),
-                result: self.ty.clone(),
-                flags: access,
-                ..self.base.clone()
-            });
-        }
-        let prefix = arg("setterPrefix").unwrap_or("");
-        for field in &self.fields {
-            if field.static_()
-                || field.flags.contains(Flags::FINAL)
-                    && !field.body.is_empty()
-                    && self
-                        .f
-                        .annotation(field.span.start, field.token, "Default")
-                        .is_none()
-            {
-                continue;
-            }
-            let name = if prefix.is_empty() {
-                field.name.clone()
-            } else {
-                format!("{prefix}{}", capitalize(&field.name))
-            };
-            if !valid(&name) {
-                continue;
-            }
-            let mut m = derived(field, &name, Origin::Bridge, access, &ty);
-            m.owner = nested.name.clone();
-            self.out.push(m);
-        }
-        Some(nested)
-    }
 }
 
 #[cfg(test)]
@@ -393,6 +382,51 @@ mod tests {
             Some(1),
         )
     }
+    #[test]
+    fn builder_members_keep_field_links_access_and_bounds() {
+        let f = parse(
+            r#"package demo; import lombok.*; import java.util.*;
+            import lombok.experimental.Accessors;
+            @Getter @Setter @Accessors(prefix={"m", "_"},chain=true)
+            @Builder(access=AccessLevel.PRIVATE, setterPrefix="with", builderMethodName="")
+            class Model<T> {
+                @Singular List<? extends T> mItems;
+                @Singular("pair") Map<String,? super T> _pairs;
+                @Builder.Default final int mCount=3;
+                final int mFixed=7;
+                int middle;
+                @Accessors(fluent=true) int mAge;
+            }"#,
+        );
+        let method = |name: &str| {
+            f.methods
+                .iter()
+                .find(|m| m.name == name && m.flags.contains(Flags::LOMBOK))
+        };
+        let item = method("withItem").unwrap();
+        assert_eq!(item.result, "ModelBuilder<T>");
+        assert_eq!(item.args, ["T"]);
+        assert_eq!(f.text.word(item.token), "mItems");
+        assert!(item.flags.contains(Flags::PRIVATE));
+        assert_eq!(
+            method("withItems").unwrap().args,
+            ["java.util.Collection<? extends T>"]
+        );
+        assert_eq!(
+            method("withPair").unwrap().args,
+            ["String", "java.lang.Object"]
+        );
+        assert!(method("clearPairs").unwrap().args.is_empty());
+        assert!(method("withCount").is_some() && method("withFixed").is_none());
+        assert!(method("builder").is_none() && method("withMiddle").is_some());
+        assert!(method("getMiddle").is_none() && method("getMAge").is_none());
+        assert!(
+            f.methods
+                .iter()
+                .any(|m| m.name == "age" && m.result == "Model<T>" && m.args == ["int"])
+        );
+    }
+
     #[test]
     fn annotations_respect_imports_and_visibility() {
         for src in [

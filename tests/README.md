@@ -54,6 +54,8 @@ python3 tests/tools/lombok.py --all
 python3 tests/tools/spring.py
 ```
 
+`lombok.py` compares each Java call in the fixture to its compiled owner, name and JVM descriptor. It checks generated navigation, ten linked renames, rejected collisions and annotation changes in unsaved buffers. The independent build invokes the pinned Lombok processor outside the server, runs Java assertions and compiles and runs Kotlin and Scala clients. Use `--edit-only` to exercise the editor path alone.
+
 For a specific native JDK, pass `--home /absolute/jdk` to `releases.py` and `bindings.py` without `--releases`. The former compares Java-visible platform methods. The latter compares types, descriptors, overloads, declarations and diagnostics at specific positions. Use the actual JDK, including its platform files. The `--release` sweep on JDK 25 and the per-JDK runs answer different questions.
 
 `editor.py` also runs `tests/tools/repairs.py`. It isolates errors from `tests/idea/editor/Repairs.java`, requests fixes over stdio, applies the versioned edits in memory and checks the resulting files with JDK 21. `repairs.tsv` contains the IDE's registered actions, including options that leave an isolated example invalid. The test records the exceptions and checks each alternative in the static import chooser. Type creation tests also apply the generated sibling file in an isolated directory. The script compiles fixes across five Java releases and checks evaluation order, single evaluation of switch selectors, sealed subclasses, type conversions and branch behavior. Rust integration tests exercise rejected changes to methods and constructors with unsaved callers.
