@@ -117,6 +117,7 @@ impl<'a> Inspect<'a> {
                 };
             }
         }
+        env.sizes = Default::default();
         let mut input = env.clone();
         if self.probing || !self.loops.is_empty() || n.kind() == "enhanced_for_statement" {
             input.paths = Default::default();
@@ -224,6 +225,7 @@ impl<'a> Inspect<'a> {
             return;
         }
         let field = |s: &str| n.child_by_field_name(s);
+        self.assume_size(n, truth, env);
         let mut nullable =
             |v: Node<'_>, nonnull| self.refine(v, if nonnull { Null::No } else { Null::Yes }, env);
         match n.kind() {

@@ -138,8 +138,8 @@ def fixes(server, path, source, diagnostics):
     code = apply_edits(source, edits)
     server.change(path.as_uri(), code, 2)
     remaining = server.diagnostics(path.as_uri())
-    expected = {"Bounds": (3, 3), "Checks": (8, 4), "Flow": (15, 4), "Guards": (16, 3), "Leaks": (8, 2), "Calls": (41, 50),
-                "Boxing": (45, 3),
+    expected = {"Bounds": (3, 3), "Checks": (8, 4), "Flow": (15, 4), "Guards": (16, 3), "Leaks": (8, 2), "Calls": (41, 53),
+                "Boxing": (45, 3), "Ends": (22, 22),
                 "Patterns": (18, 0), "Serialization": (17, 0)}
     assert (count, len(remaining)) == expected[path.stem], (path, edits, remaining)
     assert all(d["severity"] != 1 for d in remaining), remaining
@@ -191,10 +191,10 @@ def compare(source, classpath, expected_edits):
             return findings
         annotations = sorted((BASE / "src/org").rglob("*.java"))
         javac = ["javac", "--release", "21", "-proc:none", "-d", work, *annotations, BASE / "Run.java", BASE / "PatternChecks.java",
-                 BASE / "BoxingChecks.java"]
+                 BASE / "BoxingChecks.java", BASE / "EndChecks.java"]
         sp.run([*javac, *files], check=True)
         def check_examples():
-            for driver in ("PatternChecks", "BoxingChecks"):
+            for driver in ("PatternChecks", "BoxingChecks", "EndChecks"):
                 sp.run(["java", "-ea", "-cp", work, "sample." + driver], check=True)
 
         check_examples()
@@ -215,15 +215,15 @@ def run_variants(work, release, sample, driver_name, programs):
         checks.append(f"{package}.{driver_name}.main(args);")
         for name, body in ((sample, program), (driver_name, driver)):
             write(work / package / f"{name}.java", body.replace("package sample;", f"package {package};"))
-    write(work / "Main.java", "class Main { public static void main(String[] args) {" + "".join(checks) + "}}")
+    write(work / "Main.java", "class Main { public static void main(String[] args) throws Exception {" + "".join(checks) + "}}")
     sp.run(["javac", "-proc:none", "--release", str(release), "-d", work, *sorted(work.rglob("*.java"))], check=True)
     sp.run(["java", "-ea", "-cp", work, "Main"], check=True)
 
 
-def compiled_edits(work, project, inspection):
+def compiled_edits(work, project, inspection, *, level=None, partial=False):
     source, jars, reference = inputs(argparse.Namespace(commons=project == "commons", spring_core=project == "spring-core",
                                                 annotations=None))
-    level = 21 if project == "commons" else 17
+    level = level or (21 if project == "commons" else 17)
     files = sorted(p.relative_to(source) for p in source.rglob("*.java"))
     options = {"release": level, "trusted": False, "watchFiles": False, "classpath": list(map(str, jars))}
     total = 0
@@ -238,7 +238,7 @@ def compiled_edits(work, project, inspection):
                 issues = [d for d in client.diagnostics(src.as_uri()) if d["code"] == inspection]
                 assert sorted(d["range"]["start"]["line"] + 1 for d in issues) == sorted(expected), path
                 changes, count = preferred(client, src, issues)
-                assert count == len(issues), path
+                assert partial or count == len(issues), path
                 total += count
                 code = apply_edits(code, changes)
                 client.close(src.as_uri())
@@ -277,6 +277,10 @@ def verify(cases, expected, sample, strict):
         for row, col, width in ((21, 47, 8), (22, 51, 8), (44, 21, 8), (49, 63, 11),
                                 (49, 80, 8), (51, 53, 8), (77, 22, 8), (81, 14, 8), (90, 65, 8)):
             delta[0].add(("Boxing", row, col, width, "UnnecessaryUnboxing", "WARNING"))
+        # Collapsing the repeated receiver loses a call. A user-defined
+        # getFirst() can do something different from get(0).
+        for row, col in ((85, 38), (113, 69)):
+            delta[0].add(("Ends", row, col, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"))
         # sample.Run reproduces the NPE after modify() writes the field.
         delta[1].add(("Guards", 87, 21, 6, "DataFlowIssue", "WARNING"))
     if strict:
@@ -317,5 +321,5 @@ if __name__ == "__main__":
         if args.idea:
             cases = inspect(args.idea.resolve(), (args.work or Path(tmp)).resolve(), source, cp)
         else:
-            cases = compare(source, cp, 73 if args.spring_core else 296 if args.annotations else 269)
+            cases = compare(source, cp, 93 if args.spring_core else 298 if args.annotations else 271)
     verify(cases, expected, source == SAMPLE, args.strict or bool(args.idea))

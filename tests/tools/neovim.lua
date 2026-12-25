@@ -264,13 +264,19 @@ class Casts {
 class Wrappers {
     Integer boxed(int i) { return Integer.valueOf(i); }
     int number(Integer i) { return i.intValue(); }
+    int first(java.util.List<Integer> a) { return a.isEmpty() ? -1 : a.get(0); }
 }]]
   local wrapped = open("demo/Wrappers.java", "java", wrappers)
   ready(wrapped)
-  for _, case in ipairs({
+  local conversions = {
     { "valueOf", "Remove explicit boxing", "Integer boxed(int i) { return i; }" },
     { "intValue", "Remove explicit unboxing", "int number(Integer i) { return i; }" },
-  }) do
+  }
+  local model = query(c, "javaLsp/projectModel", { textDocument = { uri = vim.uri_from_bufnr(wrapped) } }, wrapped)
+  if model.release >= 21 then
+    table.insert(conversions, { "get(0)", "Use getFirst()", "return a.isEmpty() ? -1 : a.getFirst();" })
+  end
+  for _, case in ipairs(conversions) do
     cursor(wrapped, case[1])
     -- Separate fixture setup from the next interactive undo block.
     vim.cmd("let &g:undolevels = &g:undolevels")
@@ -281,7 +287,7 @@ class Wrappers {
     vim.cmd("silent undo")
     assert(content(wrapped) == wrappers, content(wrapped))
   end
-  print("Primitive conversion quick fixes and undo passed")
+  print("Primitive conversion and collection quick fixes with undo passed")
 
   local profile = [[package demo;
 class Profile implements java.io.Serializable {

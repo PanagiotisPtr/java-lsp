@@ -259,6 +259,9 @@
       [45, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [111, 16, 19, "SizeReplaceableByIsEmpty", "WARNING"]
     ],
+    "org/apache/commons/lang3/exception/ExceptionUtils.java": [
+      [315, 44, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
+    ],
     "org/apache/commons/lang3/exception/UncheckedException.java": [
       [29, 30, 16, "MissingSerialAnnotation", "WARNING"]
     ],
@@ -344,7 +347,9 @@
       [368, 21, 7, "UnnecessaryBoxing", "WARNING"]
     ],
     "org/apache/commons/lang3/reflect/MethodUtils.java": [
-      [356, 45, 35, "ConstantValue", "WARNING"]
+      [356, 45, 35, "ConstantValue", "WARNING"],
+      [416, 34, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
+      [482, 16, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
     ],
     "org/apache/commons/lang3/reflect/TypeLiteral.java": [
       [107, 29, 5, "PatternVariableCanBeUsed", "WARNING"]
@@ -379,6 +384,10 @@
       [268, 30, 16, "MissingSerialAnnotation", "WARNING"],
       [2495, 25, 1, "PatternVariableCanBeUsed", "WARNING"],
       [2503, 29, 2, "PatternVariableCanBeUsed", "WARNING"]
+    ],
+    "org/apache/commons/lang3/text/StrSubstitutor.java": [
+      [420, 34, 6, "SequencedCollectionMethodCanBeUsed", "WARNING"],
+      [1231, 37, 6, "SequencedCollectionMethodCanBeUsed", "WARNING"]
     ],
     "org/apache/commons/lang3/time/AbstractFormatCache.java": [
       [112, 69, 8, "UnnecessaryUnboxing", "WARNING"],

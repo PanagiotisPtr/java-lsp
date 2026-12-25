@@ -9,6 +9,7 @@ mod control;
 mod paths;
 mod pattern;
 mod resources;
+mod sequence;
 pub(super) mod serial;
 mod standard;
 use super::*;
@@ -162,6 +163,7 @@ impl Ids {
 struct Flow {
     vars: BTreeMap<usize, State>,
     paths: paths::Paths,
+    sizes: sequence::Sizes,
     order: Vec<bounds::Order>,
     open: BTreeSet<usize>,
     alternatives: BTreeMap<usize, usize>,
@@ -170,6 +172,7 @@ struct Flow {
 }
 impl Flow {
     fn store(&mut self, key: usize, at: usize, mut state: State) {
+        self.sizes.remove(key, at);
         state.value.get_or_insert(at);
         self.vars.insert(key, state);
     }
@@ -227,6 +230,7 @@ impl Flow {
             return;
         }
         self.paths.join(other.paths);
+        self.sizes.merge(&other.sizes);
         self.order.retain(|x| other.order.contains(x));
         for (k, v) in &mut self.vars {
             *v = v.joined(
@@ -660,8 +664,8 @@ impl<'a> Inspect<'a> {
                 self.unbox(b, y, env)
             }
         }
-        if self.src(b) == "0"
-            && matches!(op, "==" | "!=" | ">" | "<=")
+        if (self.src(b) == "0" && matches!(op, "==" | "!=" | ">" | "<=")
+            || self.src(b) == "1" && matches!(op, "<" | ">="))
             && a.kind() == "method_invocation"
             && let Some(method) = a.child_by_field_name("name").map(|n| self.src(n))
             && matches!(method, "size" | "length")
@@ -689,7 +693,11 @@ impl<'a> Inspect<'a> {
                     .any(|base| sub(base))
             };
             if supported && !w.ignored_size_types.contains(types::base(&ty)) {
-                let negated = if matches!(op, "!=" | ">") { "!" } else { "" };
+                let negated = if matches!(op, "!=" | ">" | ">=") {
+                    "!"
+                } else {
+                    ""
+                };
                 let fix = self.fix(
                     n.byte_range(),
                     "Use isEmpty()",
@@ -920,6 +928,7 @@ impl<'a> Inspect<'a> {
             }
         }
         if let Some(item) = &resolved {
+            self.sequence(n, name, &item.m, &values, env);
             self.library_call(n, name, item, &values);
             self.apply_writes(n, item, &values, env);
             result = self.remember_access(n, name, item, result, env);
@@ -935,6 +944,7 @@ impl<'a> Inspect<'a> {
                 self.guards.insert(n.end_byte(), g);
             }
         }
+        self.collection_effect(n, method, env);
         if owner.starts_with("java.util.Optional") {
             result.present = match word {
                 "empty" => Some(false),

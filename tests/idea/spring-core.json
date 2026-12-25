@@ -1,6 +1,9 @@
 {
   "sha256": "72a1351014594f6376b3c15bc4aac811ec62615d4f0bed6a945a9d8635996614",
   "findings": {
+    "org/springframework/aot/hint/annotation/ReflectiveRuntimeHintsRegistrar.java": [
+      [126, 76, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
+    ],
     "org/springframework/aot/hint/support/SpringFactoriesLoaderRuntimeHints.java": [
       [98, 9, 23, "IgnoreResultOfCall", "WARNING"]
     ],
@@ -101,7 +104,12 @@
       [84, 72, 6, "IgnoreResultOfCall", "WARNING"]
     ],
     "org/springframework/cglib/core/EmitUtils.java": [
+      [228, 41, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
+      [239, 52, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
       [276, 24, 10, "ConstantValue", "WARNING"],
+      [279, 48, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
+      [801, 52, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
+      [818, 73, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
       [925, 12, 9, "DataFlowIssue", "WARNING"],
       [932, 12, 9, "ConstantValue", "WARNING"]
     ],
@@ -110,7 +118,9 @@
     ],
     "org/springframework/cglib/proxy/CallbackHelper.java": [
       [66, 12, 21, "SizeReplaceableByIsEmpty", "WARNING"],
+      [69, 22, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
       [78, 12, 21, "SizeReplaceableByIsEmpty", "WARNING"],
+      [81, 22, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
       [91, 48, 8, "UnnecessaryUnboxing", "WARNING"]
     ],
     "org/springframework/cglib/proxy/Enhancer.java": [
@@ -124,6 +134,13 @@
     "org/springframework/cglib/proxy/Mixin.java": [
       [175, 26, 51, "DataFlowIssue", "WARNING"]
     ],
+    "org/springframework/core/BridgeMethodResolver.java": [
+      [120, 69, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
+      [168, 37, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
+    ],
+    "org/springframework/core/ExceptionDepthComparator.java": [
+      [92, 27, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
+    ],
     "org/springframework/core/NestedCheckedException.java": [
       [37, 27, 16, "MissingSerialAnnotation", "WARNING"]
     ],
@@ -131,6 +148,7 @@
       [37, 27, 16, "MissingSerialAnnotation", "WARNING"]
     ],
     "org/springframework/core/ReactiveAdapterRegistry.java": [
+      [156, 16, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
       [386, 8, 89, "DataFlowIssue", "WARNING"]
     ],
     "org/springframework/core/ResolvableType.java": [
@@ -153,14 +171,30 @@
     "org/springframework/core/annotation/TypeMappedAnnotation.java": [
       [598, 31, 14, "IgnoreResultOfCall", "WARNING"]
     ],
+    "org/springframework/core/codec/AbstractCharSequenceDecoder.java": [
+      [111, 36, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
+    ],
     "org/springframework/core/codec/Netty5BufferDecoder.java": [
       [63, 42, 18, "AutoCloseableResource", "WARNING"]
+    ],
+    "org/springframework/core/env/MutablePropertySources.java": [
+      [107, 27, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
+    ],
+    "org/springframework/core/env/ProfilesParser.java": [
+      [113, 19, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
+    ],
+    "org/springframework/core/io/buffer/DataBufferUtils.java": [
+      [679, 22, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
     ],
     "org/springframework/core/io/buffer/DefaultDataBuffer.java": [
       [479, 15, 3, "DataFlowIssue", "WARNING"]
     ],
     "org/springframework/core/io/buffer/Netty5DataBufferFactory.java": [
+      [102, 22, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
       [132, 34, 18, "AutoCloseableResource", "WARNING"]
+    ],
+    "org/springframework/core/io/buffer/NettyDataBufferFactory.java": [
+      [107, 22, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
     ],
     "org/springframework/core/io/support/LocalizedResourceHelper.java": [
       [102, 7, 20, "SizeReplaceableByIsEmpty", "WARNING"],
@@ -171,10 +205,18 @@
       [965, 17, 13, "AutoCloseableResource", "WARNING"]
     ],
     "org/springframework/core/io/support/PropertySourceProcessor.java": [
-      [84, 16, 20, "SizeReplaceableByIsEmpty", "WARNING"]
+      [84, 16, 20, "SizeReplaceableByIsEmpty", "WARNING"],
+      [141, 47, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
+    ],
+    "org/springframework/core/type/classreading/MergedAnnotationReadingVisitor.java": [
+      [192, 39, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
     ],
     "org/springframework/util/AntPathMatcher.java": [
       [352, 29, 20, "SizeReplaceableByIsEmpty", "WARNING"]
+    ],
+    "org/springframework/util/CollectionUtils.java": [
+      [420, 14, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
+      [462, 14, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
     ],
     "org/springframework/util/CommonsLogWriter.java": [
       [47, 20, 24, "SizeReplaceableByIsEmpty", "WARNING"]
@@ -199,11 +241,32 @@
     "org/springframework/util/MimeTypeUtils.java": [
       [258, 7, 22, "SizeReplaceableByIsEmpty", "WARNING"]
     ],
+    "org/springframework/util/MultiToSingleValueMapAdapter.java": [
+      [155, 36, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
+      [188, 86, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
+      [205, 56, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
+      [211, 17, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
+    ],
+    "org/springframework/util/MultiValueMapAdapter.java": [
+      [62, 52, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
+      [99, 35, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
+    ],
+    "org/springframework/util/SingleToMultiValueMapAdapter.java": [
+      [171, 45, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"]
+    ],
     "org/springframework/util/UnmodifiableMultiValueMap.java": [
       [48, 27, 16, "MissingSerialAnnotation", "WARNING"],
       [106, 46, 3, "SuspiciousMethodCalls", "WARNING"],
       [271, 28, 16, "MissingSerialAnnotation", "WARNING"],
       [520, 28, 16, "MissingSerialAnnotation", "WARNING"]
+    ],
+    "org/springframework/util/xml/AbstractStaxHandler.java": [
+      [235, 32, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
+      [243, 25, 6, "SequencedCollectionMethodCanBeUsed", "WARNING"]
+    ],
+    "org/springframework/util/xml/DomContentHandler.java": [
+      [66, 24, 3, "SequencedCollectionMethodCanBeUsed", "WARNING"],
+      [91, 16, 6, "SequencedCollectionMethodCanBeUsed", "WARNING"]
     ]
   },
   "missing": {
