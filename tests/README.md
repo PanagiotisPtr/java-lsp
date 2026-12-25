@@ -54,6 +54,8 @@ python3 tests/tools/lombok.py --all
 python3 tests/tools/spring.py
 ```
 
+`transform.py` applies edits to Java buffers, compiles the original and modified classes side by side and checks the observable results. Generation cases exercise default interfaces, generic method bounds, varargs, checked exceptions, delegation and overload preservation. The headless Neovim suite previews, applies and undoes member generation and inlining.
+
 `lombok.py` compares each Java call in the fixture to its compiled owner, name and JVM descriptor. It checks generated navigation, ten linked renames, rejected collisions and annotation changes in unsaved buffers. The independent build invokes the pinned Lombok processor outside the server, runs Java assertions and compiles and runs Kotlin and Scala clients. Use `--edit-only` to exercise the editor path alone.
 
 `spring.py` compares unsaved bean targets, qualifier completion, aliases, collection injection and typed context lookups against an isolated Spring application started by the test. Rerun `python3 tests/tools/fixtures.py spring` when upgrading an existing test cache to include Jakarta annotations.

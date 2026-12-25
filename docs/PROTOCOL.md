@@ -76,7 +76,9 @@ These extensions are experimental. A position request has `textDocument` and `po
 | `javaLsp/move` | Document plus `newPackage` or `newUri`. Moves one compilation unit within its source root, preserving its filename. |
 | `javaLsp/extract` | Document and `range`. Use `kind` of `variable`, `constant`, `method` or `interface`, with an optional `name`. Interface extraction also accepts a `position`. |
 | `javaLsp/inline` | Position on a supported local variable, private static constant or private method. |
-| `javaLsp/generate` | Class position. Choose `kind` from `getters`, `setters`, `accessors`, `constructor`, `toString`, `equalsHashCode`, `all`, `implement` and `override`. Optional `fields` or `methods` select members. |
+| `javaLsp/generate` | Class position. Choose `kind` from `getters`, `setters`, `accessors`, `constructor`, `toString`, `equalsHashCode`, `all`, `implement`, `override` and `delegate`. Optional `fields` or `methods` select members. |
+
+For method generation, `methods` accepts names for all overloads or signatures such as `add(String)` and `read(byte[],int,int)`. Use the erased parameter types after substituting receiver arguments. Both fully qualified names and unambiguous in-scope spellings work. `override` requires a selection. `delegate` forwards calls to one instance field named by `fields`. Omit `methods` to implement missing abstract methods from that field. Selecting a field in a Java class also offers delegation under `source.generate` when applicable.
 
 Inline replaces verified uses in the open Java document and removes the declaration. Constants must have a primitive or `String` type and a supported literal initializer. Private methods can contain local declarations and expression statements, with a final return expression for value methods. Where necessary the edit introduces typed locals to evaluate arguments once, in order. Unsupported control flow, ambiguous references, detached comments, complex receivers and changes to resolved overloads can prevent inlining.
 

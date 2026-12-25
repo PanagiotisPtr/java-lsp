@@ -1,5 +1,6 @@
 //! Generate Java members from the current class outline. Return an ordinary
 //! versioned workspace edit so clients can preview, apply and undo atomically.
+mod methods;
 use super::{
     extract::{EditResult, indent},
     *,
@@ -7,10 +8,12 @@ use super::{
 use crate::syntax::{Class, java_accessors};
 
 struct Generator<'a> {
+    w: &'a World,
     f: &'a File,
     class: &'a Class,
     fields: Vec<&'a Method>,
     bodies: Vec<String>,
+    watch: BTreeSet<String>,
 }
 
 impl Search<'_> {
@@ -20,6 +23,19 @@ impl Search<'_> {
         p: &Value,
         actions: &mut Vec<Value>,
     ) {
+        let position = &p["range"]["start"];
+        if let Some(at) = f.text.offset(position).map(|pos| f.text.index(pos))
+            && let Some(field) = f
+                .methods
+                .iter()
+                .find(|m| m.field() && !m.static_() && m.span.contains(&at))
+            && let Ok(edit) = self.generate(
+                f,
+                &json!({"position":position,"kind":"delegate","fields":[field.name]}),
+            )
+        {
+            actions.push(json!({"title":format!("Delegate missing methods to '{}'",field.name),"kind":"source.generate","edit":edit}));
+        }
         for (kind, title) in [
             ("accessors", "Generate getters and setters"),
             ("constructor", "Generate constructor"),
@@ -40,7 +56,10 @@ impl Search<'_> {
         if t.lang != Lang::Java || !t.errors.is_empty() || f.ver.is_none() {
             return Err("Open a Java class without syntax errors");
         }
-        if p.get("version").is_some_and(|v| v != &json!(f.ver)) {
+        if p.get("version")
+            .or_else(|| p["textDocument"].get("version"))
+            .is_some_and(|v| !v.is_null() && v != &json!(f.ver))
+        {
             return Err("Document version changed");
         }
         let at = t.offset(&p["position"]).ok_or("Missing class position")?;
@@ -73,18 +92,17 @@ impl Search<'_> {
             }
         }
         let mut g = Generator {
+            w: self.w,
             class,
             f,
             fields,
             bodies: vec![],
+            watch: BTreeSet::new(),
         };
         let kind = p["kind"].as_str().ok_or("Choose what to generate")?;
         let mut constructor = false;
-        if matches!(kind, "implement" | "override") {
-            let methods = self
-                .w
-                .members(f, i, &Site::instance(&class.name), false, false);
-            g.overrides(methods, kind == "implement", &p["methods"])?;
+        if matches!(kind, "implement" | "override" | "delegate") {
+            g.methods(kind, &p["methods"])?;
         } else {
             if g.fields.is_empty() {
                 return Err("No instance fields selected");
@@ -107,16 +125,43 @@ impl Search<'_> {
         if constructor {
             patch.signature(f, class.token);
         }
+        patch.watch.extend(g.watch);
         f.insert_members(class, g.bodies, &mut patch)?;
         patch.finish(self)
     }
 }
 
 impl Generator<'_> {
-    fn exists(&self, name: &str, arity: usize) -> bool {
+    fn exists(&self, name: &str, args: &[&str], ctor: bool) -> bool {
+        let erased = |ty: &str| {
+            types::erase(
+                &self
+                    .w
+                    .scoped_ty(self.f, self.class.token, &self.class.name, ty)
+                    .replace("...", "[]"),
+            )
+        };
         self.f.methods.iter().any(|m| {
-            m.owner == self.class.name && !m.field() && m.name == name && m.args.len() == arity
+            m.owner == self.class.name
+                && !m.field()
+                && m.name == name
+                && m.flags.contains(Flags::CTOR) == ctor
+                && m.args.len() == args.len()
+                && m.args.iter().zip(args).all(|(a, b)| erased(a) == erased(b))
         })
+    }
+    fn has_overload(&self, name: &str, count: usize) -> bool {
+        self.w
+            .select_members(
+                self.f,
+                self.class.token,
+                &Site::instance(&self.class.name),
+                false,
+                false,
+                Some(name),
+            )
+            .iter()
+            .any(|v| !v.m.field() && v.m.name == name && v.m.args.len() == count)
     }
     fn constructor(&mut self) -> bool {
         let name = simple(&self.class.name);
@@ -125,7 +170,13 @@ impl Generator<'_> {
             .iter()
             .filter(|m| !m.flags.contains(Flags::FINAL) || m.body.is_empty())
             .collect::<Vec<_>>();
-        if fields.is_empty() || self.exists(name, fields.len()) {
+        if fields.is_empty()
+            || self.exists(
+                name,
+                &fields.iter().map(|m| m.result.as_str()).collect::<Vec<_>>(),
+                true,
+            )
+        {
             return false;
         }
         let params = fields
@@ -145,12 +196,18 @@ impl Generator<'_> {
             let name = &m.name;
             let ty = &m.result;
             let (get, set) = java_accessors(name, ty);
-            if kind != "setters" && !self.exists(&get, 0) {
+            if kind != "setters" && !self.exists(&get, &[], false) {
                 self.bodies.push(format!(
                     "public {ty} {get}() {{\n    return this.{name};\n}}"
                 ));
             }
-            if kind != "getters" && !m.flags.contains(Flags::FINAL) && !self.exists(&set, 1) {
+            if kind != "getters"
+                && !m.flags.contains(Flags::FINAL)
+                && !self.exists(&set, &[ty], false)
+            {
+                if self.has_overload(&set, 1) {
+                    self.watch.insert(set.clone());
+                }
                 self.bodies.push(format!(
                     "public void {set}({ty} {name}) {{\n    this.{name} = {name};\n}}"
                 ));
@@ -158,7 +215,7 @@ impl Generator<'_> {
         }
     }
     fn display(&mut self) {
-        if self.exists("toString", 0) {
+        if self.exists("toString", &[], false) {
             return;
         }
         let items = self
@@ -176,7 +233,9 @@ impl Generator<'_> {
         ));
     }
     fn equality(&mut self) {
-        if self.exists("equals", 1) || self.exists("hashCode", 0) {
+        if self.exists("equals", &["java.lang.Object"], false)
+            || self.exists("hashCode", &[], false)
+        {
             return;
         }
         let mut name = simple(&self.class.name).to_owned();
@@ -207,77 +266,6 @@ impl Generator<'_> {
             "@Override\npublic int hashCode() {{\n    return java.util.Objects.hash({});\n}}",
             hashes.join(", ")
         ));
-    }
-    fn overrides(
-        &mut self,
-        methods: Vec<Member<'_>>,
-        implement: bool,
-        selected: &Value,
-    ) -> EditResult<()> {
-        if !implement && !selected.is_array() {
-            return Err("Choose methods to override");
-        }
-        for item in methods {
-            let m = &item.m;
-            if m.owner == self.class.name
-                || m.field()
-                || m.flags
-                    .intersects(Flags::FINAL | Flags::STATIC | Flags::PRIVATE | Flags::CTOR)
-                || implement && !m.flags.contains(Flags::ABSTRACT)
-                || !selected.is_null()
-                    && selected
-                        .as_array()
-                        .is_none_or(|a| !a.iter().any(|s| s == &m.name))
-            {
-                continue;
-            }
-            let (args, result) = m.signature();
-            let names = (0..args.len())
-                .map(|i| {
-                    item.param_name(i)
-                        .filter(|n| identifier(n, Lang::Java))
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| format!("arg{i}"))
-                })
-                .collect::<Vec<_>>();
-            let params = args
-                .iter()
-                .zip(&names)
-                .map(|(ty, name)| format!("{} {name}", ty.replace('$', ".")))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let type_vars = if m.types.is_empty() {
-                String::new()
-            } else {
-                let list = m
-                    .types
-                    .iter()
-                    .map(|v| {
-                        if v.bounds.is_empty() {
-                            v.name.clone()
-                        } else {
-                            format!("{} extends {}", v.name, v.bounds.join(" & "))
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                format!("<{}> ", list.join(", "))
-            };
-            let name = &m.name;
-            let result = result.replace('$', ".");
-            if !identifier(name, Lang::Java) {
-                continue;
-            }
-            let body = if m.flags.contains(Flags::ABSTRACT) {
-                format!("throw new UnsupportedOperationException(\"{name}\");")
-            } else {
-                let ret = if result == "void" { "" } else { "return " };
-                format!("{ret}super.{name}({});", names.join(", "))
-            };
-            self.bodies.push(format!(
-                "@Override\npublic {type_vars}{result} {name}({params}) {{\n    {body}\n}}"
-            ));
-        }
-        Ok(())
     }
 }
 

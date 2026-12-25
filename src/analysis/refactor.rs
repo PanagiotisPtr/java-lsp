@@ -16,6 +16,112 @@ use resolve::Entity;
 
 use crate::text::identifier;
 
+impl World {
+    // Keep unambiguous types short in the destination file. The
+    // declaration and the caller can have different imports.
+    fn java_spelling(&self, dest: &File, ty: &str) -> String {
+        types::map_names(ty, |word, result| {
+            let short = simple(word);
+            result.push_str(if self.class_name(dest, short).as_deref() == Some(word) {
+                short
+            } else {
+                word
+            });
+        })
+    }
+}
+impl java::View {
+    // The compiler's symbols may omit source parameter names. Prefer the
+    // declaration token, then the class file's metadata and debug locals.
+    fn parameter_hints(
+        &self,
+        w: &World,
+        from: &File,
+        m: &ristretto_compiler::sema::MethodSymbol,
+    ) -> Vec<String> {
+        // CandidateMethod stores a compact symbol without parameter vectors.
+        let owner = self.db.symbols().for_file(self.id).get_class_sym(m.owner);
+        let m = owner
+            .as_ref()
+            .and_then(|c| {
+                c.methods
+                    .iter()
+                    .find(|full| full.name == m.name && full.descriptor == m.descriptor)
+            })
+            .unwrap_or(m);
+        let name = m.name.as_str();
+        if !m.span.file.is_synthetic()
+            && let Some((src, token)) = self.location(w, m.span)
+            && let Some(method) = src.methods.iter().find(|method| {
+                method.token == token
+                    && (method.name == name
+                        || m.is_constructor() && method.flags.contains(Flags::CTOR))
+                    && method.params.len() == m.params.len()
+            })
+        {
+            return method
+                .params
+                .iter()
+                .map(|p| {
+                    p.name
+                        .clone()
+                        .unwrap_or_else(|| src.text.name(p.token).into())
+                })
+                .collect();
+        }
+        if m.span.file.is_synthetic()
+            && let Some(class) = w.libraries(from).declared(&m.owner.replace('/', "."))
+            && let Some((args, _)) = crate::binary::descriptor(m.descriptor.as_str())
+            && let Some(method) = class.members.iter().find(|method| {
+                !method.field()
+                    && method.args == args
+                    && (method.name == name
+                        || m.is_constructor() && method.flags.contains(Flags::CTOR))
+            })
+        {
+            return method
+                .params
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    p.name
+                        .clone()
+                        .or_else(|| m.param_names.get(i).cloned())
+                        .unwrap_or_default()
+                })
+                .collect();
+        }
+        m.param_names.clone()
+    }
+}
+fn parameter_name(
+    name: Option<&String>,
+    index: usize,
+    ty: &str,
+    used: &mut BTreeSet<String>,
+) -> String {
+    let mut hint = name.cloned().unwrap_or_default();
+    if !identifier(&hint, Lang::Java) || hint == format!("arg{index}") {
+        let short = simple(types::base(ty));
+        hint = short
+            .chars()
+            .take(1)
+            .flat_map(char::to_lowercase)
+            .chain(short.chars().skip(1))
+            .collect();
+        if !identifier(&hint, Lang::Java) {
+            hint = "value".into()
+        }
+    }
+    let mut result = hint.clone();
+    let mut n = 1;
+    while !used.insert(result.clone()) {
+        n += 1;
+        result = format!("{hint}{n}");
+    }
+    result
+}
+
 fn declared(src: &File, i: usize) -> Option<&Method> {
     src.methods
         .iter()

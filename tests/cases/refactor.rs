@@ -393,6 +393,66 @@ fn unsafe_extraction_and_inline_are_rejected() {
 
 #[test]
 #[ignore = "uses the installed JDK"]
+fn generation_selects_overloads_and_refuses_to_retarget_live_callers() {
+    let src = r#"class Person implements Runnable {
+        String value;
+        Runnable worker;
+        java.util.List<String> values;
+        Person(Object init){}
+        void setValue(Object value){}
+        void add(Object value){}
+    }"#;
+    let user = "file:///example/Caller.java";
+    let mut c = Client::init(transactional());
+    c.open(J, src);
+    c.open(
+        user,
+        r#"class Caller{void test(){Person p=new Person("a");p.setValue("b");p.add("c");}}"#,
+    );
+    c.ready();
+    let mut p = at(J, src, "Person");
+    for extra in [
+        json!({"kind":"constructor","fields":["value"]}),
+        json!({"kind":"setters","fields":["value"]}),
+        json!({"kind":"delegate","fields":["values"],"methods":["add(String)"]}),
+        json!({"kind":"delegate","fields":["values"],"methods":["size","missing"]}),
+        json!({"kind":"delegate","fields":["values","worker"],"methods":["run"]}),
+        json!({"kind":"override","methods":["getClass"]}),
+        json!({"kind":"override","methods":["toString","toString"]}),
+        json!({"kind":"implement","version":0}),
+    ] {
+        let mut args = p.clone();
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let reply = c.response("javaLsp/generate", args);
+        assert!(reply.error.is_some(), "{extra} {reply:?}");
+    }
+    let actions=c.call("textDocument/codeAction",json!({"textDocument":{"uri":J},"range":selection(src,"worker"),"context":{"only":["source.generate"]}}));
+    let delegate = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["title"] == "Delegate missing methods to 'worker'")
+        .unwrap();
+    let proposed = changed(&delegate["edit"], J, src);
+    assert!(
+        proposed.contains("this.worker.run();") && proposed.contains("@Override"),
+        "{proposed}"
+    );
+    p["kind"] = json!("delegate");
+    p["fields"] = json!(["values"]);
+    p["methods"] = json!(["add(int,String)"]);
+    let selected = changed(&c.call("javaLsp/generate", p), J, src);
+    assert_eq!(
+        selected.matches("this.values.add(").count(),
+        1,
+        "{selected}"
+    );
+    c.shutdown();
+}
+#[test]
+#[ignore = "uses the installed JDK"]
 fn generate_checks_duplicates_and_offers_fixes() {
     let src = "class Person implements Runnable {\n    private final String id;\n    int count;\n    String getId(){return id;}\n}";
     let mut c = Client::init(transactional());

@@ -160,7 +160,54 @@ GENERATE = [
     }"""),
     ("Task", "implement", "class Task implements java.util.function.Function<Integer,String> {}"),
     ("Base", "override", "class Base {}"),
+    ("Checked", "override", """class Worker {
+        protected String join(String... labels) throws java.io.IOException {
+            if (labels.length == 0) throw new java.io.IOException("no labels");
+            return String.join("-", labels);
+        }
+    }
+    class Checked extends Worker {}"""),
+    ("Defaults", "override", """interface Parent<T> {
+        default <V extends T> V echo(V first) { return first; }
+    }
+    interface Numeric extends Parent<Number> {}
+    class Defaults implements Numeric {}"""),
+    ("Names", "delegate", """class Names {
+        private final java.util.List<String> values = new java.util.ArrayList<>();
+        private String unused;
+    }"""),
+    ("StreamDelegate", "delegate", """class StreamDelegate implements java.io.Closeable {
+        private final java.io.InputStream data = new java.io.ByteArrayInputStream(new byte[]{1, 2});
+    }"""),
+    ("Callback", "delegate", """interface Work<T> {
+        T apply(T item);
+        void reset();
+    }
+    class Callback implements Work<String> {
+        private Work<String> worker;
+        Callback(Work<String> worker) { this.worker = worker; }
+    }"""),
+    ("Overloaded", "all", """class Overloaded {
+        private int total;
+        Overloaded(String total) { this.total = Integer.parseInt(total); }
+        public void setTotal(String total) { this.total = Integer.parseInt(total); }
+        public boolean equals(Overloaded value) { return false; }
+    }"""),
+    ("Pending", "implement", """interface Contract<T> {
+        T save(T value, boolean flush) throws java.io.IOException;
+        <R extends Comparable<R>> R max(R a, R b);
+    }
+    class Pending implements Contract<String> {}"""),
 ]
+
+GENERATE_OPTIONS = {
+    "Base": dict(methods=["toString"]),
+    "Checked": dict(methods=["join(String...)"]),
+    "Defaults": dict(methods=["echo"]),
+    "Names": dict(fields=["values"], methods=["size", "get(int)", "add(String)", "clear"]),
+    "StreamDelegate": dict(methods=["close", "read(byte[],int,int)"]),
+}
+
 
 VERIFY = """
     Value<String> a = new Value<>("one", Double.NaN, new String[][]{{"x"}},true);
@@ -175,6 +222,35 @@ VERIFY = """
     try { new Task().apply(1); throw new AssertionError(); }
     catch (UnsupportedOperationException expected) { assert "apply".equals(expected.getMessage()); }
     assert new Base().toString().startsWith("Base@");
+    assert new Checked().join("A", "B").equals("A-B");
+    try { new Checked().join(); throw new AssertionError(); }
+    catch (java.io.IOException expected) { assert expected.getMessage().equals("no labels"); }
+    Integer answer = new Defaults().echo(42);
+    assert answer == 42;
+    Names names = new Names();
+    assert names.add("item") && names.get(0).equals("item") && names.size() == 1;
+    names.clear();
+    assert names.size() == 0;
+    try (StreamDelegate stream = new StreamDelegate()) {
+        byte[] buffer = new byte[3];
+        assert stream.read(buffer, 1, 2) == 2 && buffer[1] == 1 && buffer[2] == 2;
+    }
+    Callback callback = new Callback(new Work<String>() {
+        int count;
+        public String apply(String item) { return item + ++count; }
+        public void reset() { count = 0; }
+    });
+    assert callback.apply("n").equals("n1");
+    assert callback.apply("n").equals("n2");
+    callback.reset();
+    assert callback.apply("n").equals("n1");
+    Overloaded overload = new Overloaded(1);
+    overload.setTotal(4);
+    assert overload.getTotal() == 4 && overload.equals((Object) new Overloaded("4"));
+    overload.setTotal("12");
+    assert overload.getTotal() == 12 && !overload.equals(overload);
+    try { new Pending().save("item", true); throw new AssertionError(); }
+    catch (UnsupportedOperationException expected) { assert expected.getMessage().equals("save"); }
 """
 
 
@@ -185,8 +261,7 @@ def generate(release):
             uri = "file:///probe/" + name + ".java"
             server.open(uri, src)
             args = dict(at(uri, src, name), kind=kind, version=1)
-            if kind == "override":
-                args["methods"] = ["toString"]
+            args.update(GENERATE_OPTIONS.get(name, {}))
             edit = server.call("javaLsp/generate", args)
             [doc] = edit["documentChanges"]
             changed = apply_edits(src, doc["edits"])
@@ -194,6 +269,14 @@ def generate(release):
             diagnostics = server.diagnostics(uri)
             assert all(d["severity"] != 1 for d in diagnostics), diagnostics
             assert "setName" not in changed and "getIgnored" not in changed
+            if name == "Checked":
+                assert "protected String join(String... labels) throws java.io.IOException" in changed, changed
+            if name == "Defaults":
+                assert "<V extends Number> V echo(V first)" in changed and "Numeric.super.echo(first)" in changed
+            if name == "Names":
+                assert changed.count("this.values.add(") == 1 and "void add(" not in changed, changed
+            if name == "Pending":
+                assert "save(String value, boolean flush) throws java.io.IOException" in changed, changed
             yield changed
 
 

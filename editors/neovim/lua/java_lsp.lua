@@ -62,8 +62,8 @@ local function attach(c, buf)
       vim.keymap.set("n", "gd", vim.lsp.buf.definition, { buffer = buf, desc = "Go to definition" })
     end
   end)
-  local function cmd(name, fn, nargs)
-    api.nvim_buf_create_user_command(buf, "JavaLsp" .. name, fn, { nargs = nargs or 0, force = true })
+  local function cmd(name, fn, nargs, complete)
+    api.nvim_buf_create_user_command(buf, "JavaLsp" .. name, fn, { nargs = nargs or 0, force = true, complete = complete })
   end
   cmd("Status", function() vim.notify(M.status(buf)) end)
   cmd("Reload", function() execute(buf, "reload") end)
@@ -90,10 +90,36 @@ local function attach(c, buf)
       if arg.args ~= "" then run(arg.args) else vim.ui.input({ prompt = spec[3] .. " " }, run) end
     end, "?")
   end
-  cmd("ExtractInterface", function(arg)
+  local function current_position()
     local params = vim.lsp.util.make_position_params(0, "utf-16")
-    params.kind = "interface"
     params.version = vim.lsp.util.buf_versions[buf]
+    return params
+  end
+  cmd("Inline", function() request(buf, "javaLsp/inline", current_position()) end)
+  cmd("Generate", function(arg)
+    local args = arg.fargs
+    local params = current_position()
+    params.kind = args[1]
+    if params.kind == "delegate" then
+      if not args[2] then return report("Expected a delegate field name") end
+      params.fields = { args[2] }
+      if args[3] then params.methods = vim.list_slice(args, 3) end
+    elseif params.kind == "implement" or params.kind == "override" then
+      if args[2] then params.methods = vim.list_slice(args, 2) end
+    elseif args[2] then
+      params.fields = vim.list_slice(args, 2)
+    end
+    request(buf, "javaLsp/generate", params)
+  end, "+", function(lead, line)
+    if line:match("JavaLspGenerate%s+%S+%s") then return {} end
+    return vim.tbl_filter(function(s) return vim.startswith(s, lead) end, {
+      "accessors", "all", "constructor", "delegate", "equalsHashCode", "getters",
+      "implement", "override", "setters", "toString",
+    })
+  end)
+  cmd("ExtractInterface", function(arg)
+    local params = current_position()
+    params.kind = "interface"
     if #arg.fargs > 1 then params.methods = vim.list_slice(arg.fargs, 2) end
     local function run(name)
       if not name or name == "" then return end

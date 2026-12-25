@@ -346,30 +346,10 @@ impl Repairs<'_> {
             let mut used = BTreeSet::new();
             let mut params = vec![];
             let mut args = vec![];
+            let hints = view.parameter_hints(self.w, f, m);
             for (j, ty) in m.params.iter().enumerate() {
                 let ty = display(ty);
-                let mut hint = m.param_names.get(j).cloned().unwrap_or_default();
-                if !identifier(&hint, Lang::Java) || hint == format!("arg{j}") {
-                    let short = simple(types::base(&ty));
-                    hint = short
-                        .chars()
-                        .next()?
-                        .to_lowercase()
-                        .chain(short.chars().skip(1))
-                        .collect();
-                    if !identifier(&hint, Lang::Java) {
-                        hint = "value".into()
-                    }
-                }
-                let param = (1..)
-                    .map(|k| {
-                        if k == 1 {
-                            hint.clone()
-                        } else {
-                            format!("{hint}{k}")
-                        }
-                    })
-                    .find(|s| used.insert(s.clone()))?;
+                let param = parameter_name(hints.get(j), j, &ty, &mut used);
                 params.push(format!("{ty} {param}"));
                 args.push(param);
             }

@@ -27,8 +27,15 @@ Place the cursor on a declaration or use. Review the diff, then press `a` to app
 | `:JavaLspMove example.services` | Move the current source file within its source root and update affected references. |
 | `:JavaLspExtractInterface Reader` | Extract the method under the cursor. On a type declaration, extract all declared public instance methods. |
 | `:JavaLspExtractInterface Reader read close` | Extract all declared public instance overloads of the named methods. |
+| `:JavaLspInline` | Inline a local, private constant or supported private method. |
+| `:JavaLspGenerate accessors name age` | Generate missing getters and eligible setters for selected fields. Omit field names to select all instance fields. |
+| `:JavaLspGenerate implement` | Implement missing abstract methods. |
+| `:JavaLspGenerate override toString` | Override an inherited method. |
+| `:JavaLspGenerate delegate values add(String) size` | Forward one overload and `size()` to the `values` field. Without method names, forward missing abstract methods. |
 | `:JavaLspChangeSignature` | Edit the ordered parameter list as JSON. The prompt starts with the existing parameter names and zero-based indices. |
 | `:JavaLspChangeSignature [1,0]` | Swap two arguments where the server can prove this is safe. |
+
+Tab-complete the first argument of `:JavaLspGenerate`. Method names select all available overloads. For one overload, omit spaces inside the parameter list, as in `read(byte[],int,int)`.
 
 In a parameter list, a number keeps the parameter with that original index. An object such as `{"index":0,"name":"text"}` also renames it. A new parameter requires `name`, `type` and a literal `defaultValue` written as a string of source code.
 

@@ -181,6 +181,30 @@ local function repair(c)
   assert(not vim.uv.fs_lstat(path))
   assert(not errors[1], errors[1])
   print("Java create-type action, preview, stale document, no overwrite, definition and undo passed")
+  local original = [[package demo;
+class Wrapper {
+    private final java.util.List<String> values = new java.util.ArrayList<>();
+    private int twice(int n) { return n + n; }
+    int test(int i) { return twice(i++); }
+}]]
+  local wrapper = open("demo/Wrapper.java", "java", original)
+  ready(wrapper)
+  for _, case in ipairs({
+    { "Wrapper", "JavaLspGenerate delegate values add(String) size", "return this.values.add(" },
+    { "Wrapper", "JavaLspGenerate override toString", "return super.toString();" },
+    { "Wrapper", "JavaLspGenerate getters values", "return this.values;" },
+    { "twice(int", "JavaLspInline", "int n = i++;" },
+  }) do
+    cursor(wrapper, case[1])
+    local text = preview(case[2])
+    assert(text:find(case[3], 1, true) and not text:find("void add(", 1, true), text)
+    press("a")
+    includes(wrapper, case[3])
+    api.nvim_set_current_buf(wrapper)
+    vim.cmd("JavaLspUndo")
+    assert(content(wrapper) == original and not errors[1], errors[1] or content(wrapper))
+  end
+  print("Overload-specific delegate generation, override, getter, inline preview and undo passed")
   local contract = [[package demo;
 import java.util.List;
 public class Names<T> {

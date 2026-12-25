@@ -431,17 +431,8 @@ impl Repairs<'_> {
 }
 
 impl<'a> Repairs<'a> {
-    // Keep unambiguous types short in the destination file. The
-    // declaration and the caller can have different imports.
     fn source_type(&self, dest: &File, ty: &str) -> String {
-        types::map_names(ty, |word, result| {
-            let short = simple(word);
-            result.push_str(if self.w.class_name(dest, short).as_deref() == Some(word) {
-                short
-            } else {
-                word
-            });
-        })
+        self.w.java_spelling(dest, ty)
     }
     fn expected(&self, n: Node<'_>, view: &java::View) -> Option<String> {
         let t = &self.f.text;
