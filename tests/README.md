@@ -23,7 +23,7 @@ Versions are pinned in `tests/tools/fixtures.py`. It writes compiler paths under
 
 ## Build and editor integration
 
-The headless Neovim test also selects type and parameter creation through `vim.lsp.buf.code_action`. It checks cancellation, document changes, a destination created during preview, navigation to the new class, grouped undo and refusal to delete a modified file.
+The insert-mode test opens Neovim's built-in completion menu, selects Java methods and constructors and verifies the edited buffer, arguments, imports, cursor placement and cancellation. The headless Neovim test also selects type and parameter creation through `vim.lsp.buf.code_action`. It checks cancellation, document changes, a destination created during preview, navigation to the new class, grouped undo and refusal to delete a modified file.
 
 Run individual optional tests with `cargo test --release NAME -- --ignored`. For example, `gradle_` tests generated sources and source-set classpaths. `reactor_links_sources` exercises a clean Maven reactor. `clean_bsp_without_descriptor` runs sbt discovery. `automatic_maven_source_download` checks source lookup from a fresh repository.
 
@@ -40,6 +40,7 @@ python3 tests/tools/sbt_builds.py --offline
 python3 tests/tools/kotlin_builds.py
 python3 tests/tools/kotlin_builds.py --offline
 nvim --headless -i NONE -u NONE -l tests/tools/neovim.lua
+nvim --headless -i NONE -u NONE -c 'luafile tests/tools/complete.lua'
 python3 tests/tools/navigation.py
 ```
 

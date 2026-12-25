@@ -59,17 +59,22 @@ def accept(server, code, name, args=""):
     items = server.call("textDocument/completion", at(uri, code, end))["items"]
     server.close(uri)
     [row] = [item for item in items if item["label"] == name]
-    insert = row.get("insertText", name)
+    edit = row.get("textEdit", {"range": {"start": position(code, start), "end": position(code, end)},
+                                "newText": row.get("insertText", name)})
+    insert = edit["newText"]
     assert ("$1" in insert) == bool(args), (code, row)
-    insert = insert.replace("$1", args).replace("$0", "")
-    return apply_edits(code, [*row.get("additionalTextEdits", []),
-                              {"range": {"start": position(code, start), "end": position(code, end)},
-                               "newText": insert}])
+    edit["newText"] = insert.replace("$1", args).replace("$0", "")
+    return apply_edits(code, [*row.get("additionalTextEdits", []), edit])
 
 
 def insertion_probes(server):
     samples = [
         ("", "new StringBui", "StringBuilder", "", ".length()==0"),
+        ("", "new ArrayLi", "ArrayList", "", "ving<>(2).isEmpty()"),
+        ('String s="test";', 's.sub', 'substring', '1', 'marine.equals("est")'),
+        ('String s="test";', 's.sub', 'substring', '', 'marine /* keep */ (1).equals("est")'),
+        ('String s="test";', 's.str', 'strip', '', 'anger.equals(s)'),
+        ('int[] values={1,2};', 'values.su', 'sum', '', 'mmary==3'),
         ("", "new ArrayLi", "ArrayList", "", ".isEmpty()"),
         ("", "new java.math.BigDec", "BigDecimal", "", '("1").signum()==1'),
         ("", "String.cl", "class", "", '==String.class'),

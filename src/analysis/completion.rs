@@ -733,8 +733,11 @@ impl World {
         }) {
             return items.finish(true, false);
         }
-        let suffix = t.source[offset..].trim_start_matches(ident).trim_start();
-        let call = suffix.starts_with('(');
+        let tail = t.source[offset..].trim_start_matches(ident);
+        let end = t.source.len() - tail.len();
+        // Token lookup also skips comments between the name and argument list.
+        let next = t.word(t.index(end));
+        let call = next == "(";
         let mut snippets = self.snippets && !call;
         let mut ready = self.ready;
         if let Some(path) = line
@@ -809,7 +812,7 @@ impl World {
             }
             for (name, flags, rank) in self.matching_types(f, at, prefix, false, annotation) {
                 let item = f.completion_type(at, name, flags);
-                if new && !suffix.starts_with(['[', '<', '(']) {
+                if new && !matches!(next, "[" | "<" | "(") {
                     if let Some(item) = self.constructor(f, at, name, flags, item) {
                         items.push(rank + 4, item)
                     }
@@ -818,6 +821,28 @@ impl World {
                 }
             }
         }
-        items.finish(ready, snippets)
+        let mut result = items.finish(ready, snippets);
+        if (end > offset || self.completion_edits)
+            && let Some(rows) = result["items"].as_array_mut()
+        {
+            // An implicit insertion replaces only the typed prefix in many
+            // clients. Replace the whole identifier but leave existing calls.
+            let range = (end > offset).then(|| t.span(before.len()..end));
+            for row in rows {
+                if let Some(range) = &range {
+                    let text = row["insertText"].as_str().or_else(|| row["label"].as_str());
+                    row["textEdit"] = json!({"range":range,"newText":text});
+                }
+                if self.completion_edits
+                    && end - offset <= 512
+                    && (range.is_some()
+                        || row["additionalTextEdits"].is_array()
+                        || row["insertTextFormat"] == 2)
+                {
+                    row["data"] = json!({"javaLspSuffix":&t.source[offset..end]});
+                }
+            }
+        }
+        result
     }
 }

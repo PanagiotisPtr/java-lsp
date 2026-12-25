@@ -225,6 +225,36 @@ fn quick_fixes_and_imports_are_versioned_and_conservative() {
 }
 
 #[test]
+fn completion_replaces_only_the_identifier_at_a_utf16_cursor() {
+    for snippets in [false, true] {
+        let mut c = Client::init(json!({"capabilities":{"textDocument":{"completion":{
+            "completionItem":{"snippetSupport":snippets}}}}}));
+        let s =
+            "class A {\r\n  int value(){return 1;}\r\n  int run(){/* 😀 */ return valυes;}\r\n}";
+        c.open(J, s);
+        c.ready();
+        let items = complete(&mut c, J, s, "υes");
+        let row = items.iter().find(|r| r["label"] == "value").unwrap();
+        let expected = if snippets { "value()$0" } else { "value" };
+        assert_eq!(
+            apply(s, &json!([row["textEdit"]])),
+            s.replace("valυes", expected)
+        );
+        assert!(row["data"].is_null());
+        let s = s.replace("valυes", "valυes /* keep */ ()");
+        c.change(J, 2, json!([{"text":s}]));
+        let items = complete(&mut c, J, &s, "υes");
+        let row = items.iter().find(|r| r["label"] == "value").unwrap();
+        assert_eq!(
+            apply(&s, &json!([row["textEdit"]])),
+            s.replace("valυes", "value")
+        );
+        assert_ne!(row["insertTextFormat"], 2);
+        c.shutdown();
+    }
+}
+
+#[test]
 #[ignore = "uses the installed JDK"]
 fn classpath_completions_quickfix_and_snippet_negotiation() {
     let mut c = Client::init(

@@ -91,7 +91,37 @@ local function explain(err, model, ctx)
   vim.lsp.util.open_floating_preview(lines, "text", { focus_id = "java-lsp-project", border = "single" })
 end
 
+local completion_group = api.nvim_create_augroup("JavaLspCompletion", { clear = true })
+
 local function attach(c, buf)
+  -- Built-in insert completion replaces only the prefix. Check the original
+  -- suffix before snippet expansion or additional edits move the cursor.
+  api.nvim_clear_autocmds({ group = completion_group, buffer = buf })
+  api.nvim_create_autocmd("CompleteDonePre", {
+    group = completion_group, buffer = buf,
+    callback = function()
+      local data = vim.v.completed_item.user_data
+      if type(data) ~= "table" then return end
+      local lsp = vim.tbl_get(data, "nvim", "lsp")
+      if not lsp or (lsp.client_id and lsp.client_id ~= c.id) then return end
+      local suffix = vim.tbl_get(lsp, "completion_item", "data", "javaLspSuffix")
+      if type(suffix) ~= "string" then return end
+      local row, col = unpack(api.nvim_win_get_cursor(0))
+      if api.nvim_get_current_line():sub(col + 1, col + #suffix) ~= suffix then return end
+      -- Neovim 0.10 omnifunc inserts only the plain word.
+      local item, word = lsp.completion_item, vim.v.completed_item.word
+      local snippet = not vim.lsp.completion and item.insertTextFormat == 2
+      local start = snippet and col - #word or col
+      if snippet and api.nvim_get_current_line():sub(start + 1, col) ~= word then return end
+      if start < col or #suffix > 0 then
+        api.nvim_buf_set_text(buf, row - 1, start, row - 1, col + #suffix, { "" })
+      end
+      if not vim.lsp.completion and item.additionalTextEdits then
+        vim.lsp.util.apply_text_edits(item.additionalTextEdits, buf, c.offset_encoding)
+      end
+      if snippet then vim.snippet.expand(item.insertText or item.textEdit.newText) end
+    end,
+  })
   -- Keep mappings installed by the user's configuration.
   api.nvim_buf_call(buf, function()
     if vim.fn.maparg("gd", "n") == "" then
@@ -213,8 +243,9 @@ function M.start(buf, opts)
   if type(root) == "function" then root = root(buf) end
   if not root then return end
   local caps = vim.lsp.protocol.make_client_capabilities()
+  caps.textDocument.completion.completionItem.snippetSupport = vim.snippet ~= nil
   caps.workspace.workspaceEdit = { documentChanges = true, resourceOperations = { "rename", "create" }, failureHandling = "undo" }
-  caps.experimental = { javaLsp = { previewWorkspaceEdits = true } }
+  caps.experimental = { javaLsp = { previewWorkspaceEdits = true, completionEdits = true } }
   return vim.lsp.start({
     name = "java-lsp",
     cmd = { opts.executable or "java-lsp", "--stdio" },
