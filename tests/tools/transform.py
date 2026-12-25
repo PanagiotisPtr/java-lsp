@@ -14,6 +14,54 @@ import java.io.*;
 class Trial {
     private static int calls;
     private static int next() { return ++calls; }
+    private static final byte WIDTH = 2 + 3;
+    private static final String TITLE = "user" + "Id";
+    private static String pick(byte n) { return "byte"; }
+    private static int repeat(int value) { return value + value; }
+    private static int lastValue(int unused, int kept) { return kept; }
+    private static int normalized(int value) { return Math.abs(value); }
+    private static int adjust(int value) {
+        int base = Math.abs(value);
+        base++;
+        return base + value;
+    }
+    private static void recordCall(int value) {
+        int count = value * 2;
+        calls += count;
+    }
+    private static int post(int value) { return ((value))++; }
+    private static int change(int value) { return ++(value); }
+    private static String tag(int id) { return "tag" + id; }
+    private static int unbox(int ignored) { return 1; }
+    static void verify() {
+        calls = 0;
+        int n = 3;
+        int value = repeat(n++);
+        assert value == 6 && n == 4;
+        int selected = lastValue(n++, n);
+        assert selected == 5 && n == 5;
+        int base = adjust(next());
+        assert base == 3 && calls == 1;
+        value = adjust(3);
+        assert value == 7;
+        recordCall(calls++);
+        recordCall(4);
+        assert calls == 12;
+        assert normalized(-5) + normalized(7) == 12;
+        int previous = post(n);
+        assert previous == 5 && n == 5;
+        int changed = change(n);
+        assert changed == 6 && n == 5;
+        String label = tag(5);
+        assert label.equals("tag5") && label != "tag5";
+        Integer missing = null;
+        try {
+            int nullable = unbox(missing);
+            throw new AssertionError(nullable);
+        } catch (NullPointerException expected) {}
+        assert pick(WIDTH).equals("byte") && WIDTH + Trial.WIDTH == 10;
+        assert TITLE.equals("userId");
+    }
     private static int twice(int n) { return n * 2; }
     private static String read(InputStream source) throws IOException {
         return Integer.toString(source.read());
@@ -65,7 +113,9 @@ EXTRACTS = [
     ("method", "source.read()", "first"),
     ("constant", "100", "OFFSET"),
 ]
-INLINES = ["base = x", "product - 1", "last = next", "twice(int", "widened =", "five ="]
+INLINES = ["base = x", "product - 1", "last = next", "twice(int", "widened =", "five =",
+           "WIDTH =", "TITLE =", "repeat(int", "lastValue(int", "normalized(int", "adjust(int",
+           "recordCall(int", "post(int", "change(int", "unbox(int", "tag(int"]
 URI = "file:///probe/Trial.java"
 
 
@@ -240,9 +290,9 @@ def compare(release, javac, java):
         for i, source in enumerate(cases(release)):
             name = f"Trial{i}"
             path = root / (name + ".java")
-            path.write_text(source.replace("class Trial {", f"class {name} {{"), encoding="utf-8")
+            path.write_text(source.replace("class Trial {", f"class {name} {{").replace("Trial.WIDTH", f"{name}.WIDTH"), encoding="utf-8")
             files.append(path)
-            checks.append(f'System.out.println({name}.run());')
+            checks.append(f'{name}.verify(); System.out.println({name}.run());')
         checks.append(VERIFY + CONTRACT_CHECKS)
         contract_files = extract_interface(release, root)
         helpers = list(generate(release))

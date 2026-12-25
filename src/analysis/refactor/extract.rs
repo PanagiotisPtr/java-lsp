@@ -10,6 +10,17 @@ pub(super) type EditResult<T> = Result<T, &'static str>;
 
 type Links = BTreeMap<(String, String, String), usize>;
 
+// Only the selected references disappear. Calls inside an inlined body
+// must reappear with their original descriptors at *each* use.
+pub(super) enum LinkEdit<'a> {
+    Add(&'a str, &'a str),
+    Inline {
+        member: &'a Method,
+        body: Range<usize>,
+        sites: BTreeSet<(usize, usize)>,
+    },
+}
+
 impl java::View {
     pub(in crate::analysis) fn selection(&self, bytes: Range<usize>) -> Option<String> {
         let arena = &self.db.unit(self.id)?.arena;
@@ -37,7 +48,7 @@ impl java::View {
 
     // An expression which still compiles can bind to a different overload
     // after its target type changes. Compare all referenced JVM descriptors.
-    fn links(&self, except: Option<(&str, &str)>) -> Option<Links> {
+    fn links(&self, edit: Option<&LinkEdit<'_>>) -> Option<Links> {
         let arena = &self.db.unit(self.id)?.arena;
         let unit = self.db.unit_sema(self.id)?;
         let mut links = BTreeMap::new();
@@ -63,9 +74,34 @@ impl java::View {
                 }
             };
             let owner = owner.replace('/', ".");
-            if except != Some((owner.as_str(), name)) {
-                *links.entry((owner, name.into(), sig.into())).or_default() += 1;
+            let mut count = 1;
+            match edit {
+                Some(LinkEdit::Add(ty, method))
+                    if *method == name && *ty == owner.replace('$', ".") =>
+                {
+                    continue;
+                }
+                Some(LinkEdit::Inline {
+                    member,
+                    body,
+                    sites,
+                }) => {
+                    let r = arena.expr_span(id).range;
+                    if let Some(span) = self.original(r.start, r.end) {
+                        if name == member.name
+                            && sites.contains(&(span.start, span.end))
+                            && member.owner == owner.replace('$', ".")
+                        {
+                            continue;
+                        }
+                        if body.start <= span.start && span.end <= body.end {
+                            count = sites.len();
+                        }
+                    }
+                }
+                _ => {}
             }
+            *links.entry((owner, name.into(), sig.into())).or_default() += count;
         }
         Some(links)
     }
@@ -105,16 +141,20 @@ impl Search<'_> {
         f: &File,
         view: &java::View,
         patch: Patch,
-        skip: Option<(&str, &str)>,
+        edit: Option<LinkEdit<'_>>,
     ) -> EditResult<Value> {
         patch.validate(self, |after| {
             let new = after
                 .java(&after.files[&f.uri])
                 .filter(|v| !v.partial)
                 .ok_or("Incomplete transformed program")?;
+            let (old_edit, new_edit) = match edit.as_ref() {
+                Some(change @ LinkEdit::Inline { .. }) => (Some(change), None),
+                other => (None, other),
+            };
             if view
-                .links(skip)
-                .is_none_or(|before| new.links(skip).as_ref() != Some(&before))
+                .links(old_edit)
+                .is_none_or(|before| new.links(new_edit).as_ref() != Some(&before))
             {
                 return Err("This edit could change a member binding or overload");
             }
@@ -237,13 +277,13 @@ impl Search<'_> {
                 format!("{nl}{nl}{outer}private static final {ty} {name} = {src};"),
             )?;
             patch.edit(f, bytes, name)?;
-            return self.transform(f, &view, patch, Some((&m.owner, name)));
+            return self.transform(f, &view, patch, Some(LinkEdit::Add(&m.owner, name)));
         }
         let method = MethodSelection::build(f, &view, m, n, bytes, ty)?;
         let (body, call) = method.render(f, m, name, outer);
         patch.edit(f, pos..pos, body)?;
         patch.edit(f, method.bytes, call)?;
-        self.transform(f, &view, patch, Some((&m.owner, name)))
+        self.transform(f, &view, patch, Some(LinkEdit::Add(&m.owner, name)))
     }
 }
 
@@ -383,8 +423,14 @@ struct MethodSelection<'a> {
 }
 
 pub(super) fn writes(t: &Text, i: usize) -> bool {
+    // Parentheses preserve a variable as an assignment or update target.
+    let (mut start, mut end) = (i, i + 1);
+    while start > 0 && t.word(start - 1) == "(" && t.word(end) == ")" {
+        start -= 1;
+        end += 1;
+    }
     matches!(
-        t.word(i + 1),
+        t.word(end),
         "=" | "+="
             | "-="
             | "*="
@@ -398,7 +444,7 @@ pub(super) fn writes(t: &Text, i: usize) -> bool {
             | ">>>="
             | "++"
             | "--"
-    ) || matches!(t.word(i.wrapping_sub(1)), "++" | "--")
+    ) || matches!(t.word(start.wrapping_sub(1)), "++" | "--")
 }
 pub(super) fn local_ty(f: &File, view: &java::View, b: &Binding) -> EditResult<String> {
     if !matches!(b.ty.as_str(), "?" | "var" | "") {

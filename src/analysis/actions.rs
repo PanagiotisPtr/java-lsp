@@ -224,7 +224,7 @@ impl World {
             && (f.binding(i).is_some_and(|b| !b.parameter)
                 || f.methods
                     .iter()
-                    .any(|m| !m.field() && m.flags.contains(Flags::PRIVATE) && m.name == t.word(i)))
+                    .any(|m| m.flags.contains(Flags::PRIVATE) && m.name == t.word(i)))
             && let Ok(edit) = search.inline(f, &json!({"position":p["range"]["start"]}))
         {
             actions.push(json!({"kind":"refactor.inline","title":"Inline and remove declaration","edit":edit}));

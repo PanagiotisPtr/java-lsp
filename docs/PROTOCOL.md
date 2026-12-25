@@ -75,8 +75,10 @@ These extensions are experimental. A position request has `textDocument` and `po
 | `javaLsp/changeSignature` | Position plus `parameters`, optional `newName` and the declaration `version` from preparation. |
 | `javaLsp/move` | Document plus `newPackage` or `newUri`. Moves one compilation unit within its source root, preserving its filename. |
 | `javaLsp/extract` | Document and `range`. Use `kind` of `variable`, `constant`, `method` or `interface`, with an optional `name`. Interface extraction also accepts a `position`. |
-| `javaLsp/inline` | Position on a supported local variable or private method. |
+| `javaLsp/inline` | Position on a supported local variable, private static constant or private method. |
 | `javaLsp/generate` | Class position. Choose `kind` from `getters`, `setters`, `accessors`, `constructor`, `toString`, `equalsHashCode`, `all`, `implement` and `override`. Optional `fields` or `methods` select members. |
+
+Inline replaces verified uses in the open Java document and removes the declaration. Constants must have a primitive or `String` type and a supported literal initializer. Private methods can contain local declarations and expression statements, with a final return expression for value methods. Where necessary the edit introduces typed locals to evaluate arguments once, in order. Unsupported control flow, ambiguous references, detached comments, complex receivers and changes to resolved overloads can prevent inlining.
 
 For Spring, `textDocument/implementation` on a supported injection point or `getBean(Type.class)` shows the selected candidates. Definition on the class literal remains Java navigation. String completion distinguishes qualifiers from registered names and aliases. The server models declarations in the workspace statically. It never creates an application context. Changing a registered name may add an explicit `name` to `@Resource` to preserve its target. Renames that would silently switch a known injection are rejected. Computed strings and application-specific registration still need review.
 

@@ -324,10 +324,23 @@ fn actions_extract_and_inline_have_checked_ranges() {
 fn unsafe_extraction_and_inline_are_rejected() {
     let src = r#"class Person {
         private int inc(int x){return x+x;}
+        private static final int NON_CONSTANT=Integer.parseInt("1");
+        private static final int K=3;
         private int dangerous(int x){return 1/x;}
+        private int shadowed(int k){return k+amount;}
+        private int amount;
+        private int branch(int n){if(n==0)return 5; return n+1;}
+        private int nested(int n){return n+n;}
+        private void record(int k){amount+=k;}
+        private int recursive(int k){return recursive(k);}
+        Person self(){return this;}
+        int more(int amount,boolean b){
+            if (b) record(1);
+            return shadowed(2)+branch(0)+recursive(0)+NON_CONSTANT+self().K+(b?nested(amount++):0);
+        }
         private int safe(int x){return x;}
         int test(boolean b, int x){
-            int a=inc(x++);
+            int a=x + inc(x++);
             int n=x;
             n++;
             int repeated=dangerous(x);
@@ -358,7 +371,20 @@ fn unsafe_extraction_and_inline_are_rejected() {
         let r=c.response("javaLsp/extract",json!({"textDocument":{"uri":J},"range":selection(src,text),"kind":kind,"name":name,"version":version}));
         assert!(r.error.is_some(), "{text} {r:?}");
     }
-    for text in ["n=x", "inc(int", "repeated=", "moved=", "test("] {
+    for text in [
+        "n=x",
+        "inc(int",
+        "repeated=",
+        "moved=",
+        "test(",
+        "shadowed(int",
+        "branch(int",
+        "nested(int",
+        "record(int",
+        "recursive(int",
+        "NON_CONSTANT=",
+        "K=3",
+    ] {
         let r = c.response("javaLsp/inline", at(J, src, text));
         assert!(r.error.is_some(), "{text} {r:?}");
     }
