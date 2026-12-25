@@ -444,6 +444,72 @@ class RefTest {
 }
 
 #[test]
+#[ignore = "uses the installed JDK"]
+fn class_body_completion_respects_java_declarations_and_expressions() {
+    let mut c = Client::start(Value::Null, json!({"release":21}));
+    c.ready();
+    c.open(J, "class Task {}");
+    let cases = [
+        (
+            "class Task implements Runnable {\r\n\t@java.lang.Override\r\n\tpublic void ru|\r\n}",
+            "run() {\r\n\t\tthrow new UnsupportedOperationException(\"run\");\r\n\t}",
+        ),
+        (
+            "class Task { Runnable r = new Runnable() { ru| }; }",
+            "@Override\npublic void run() {",
+        ),
+        (
+            "class Task { java.util.Comparator<String> r = new java.util.Comparator<>() { compa| }; }",
+            "public int compare(String ",
+        ),
+        (
+            "enum Task implements Runnable { ITEM; ru| }",
+            "public void run() {",
+        ),
+        (
+            "record Task(String s) implements Runnable { ru| }",
+            "public void run() {",
+        ),
+        ("class Task {int x; getX| }", "public int getX() {"),
+        (
+            "class Override {} class UnsupportedOperationException {} class Task implements Runnable { ru| }",
+            "@java.lang.Override\npublic void run() {\n    throw new java.lang.UnsupportedOperationException",
+        ),
+        ("class Task {int x; public String getX| }", ""),
+        ("class Task implements Runnable { protected ru| }", ""),
+        ("class Task implements Runnable { void f(){ ru|; } }", ""),
+        ("class Task implements Runnable { { ru|; } }", ""),
+        (
+            "class Task implements Runnable { Runnable r = () -> { ru|; }; }",
+            "",
+        ),
+        ("class Task implements Runnable { Object x = ru|; }", ""),
+        (
+            "class Base { public final long getId(){ return 1; } } class Task extends Base { int id; getI| }",
+            "",
+        ),
+    ];
+    for (n, (code, part)) in cases.into_iter().enumerate() {
+        let code = code.replace('|', "/*here*/");
+        c.change(J, n as i32 + 2, json!([{"text":code}]));
+        let items = complete(&mut c, J, &code, "/*here*/");
+        let bodies: Vec<_> = items.iter().filter(|m| m["kind"] == 15).collect();
+        if part.is_empty() {
+            assert!(bodies.is_empty(), "{code} {bodies:?}");
+        } else {
+            assert_eq!(bodies.len(), 1, "{code} {bodies:?}");
+            let item = bodies[0];
+            assert!(item["insertTextFormat"].is_null());
+            assert!(
+                item["insertText"].as_str().unwrap().contains(part),
+                "{code} {item}"
+            );
+        }
+    }
+    c.shutdown()
+}
+
+#[test]
 fn completion_replaces_only_the_identifier_at_a_utf16_cursor() {
     for snippets in [false, true] {
         let mut c = Client::init(json!({"capabilities":{"textDocument":{"completion":{

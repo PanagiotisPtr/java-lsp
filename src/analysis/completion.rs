@@ -1,5 +1,6 @@
 //! Rank visible declarations before reading class files or allocating LSP items.
 mod construct;
+mod declarations;
 mod docs;
 mod reference;
 use super::*;
@@ -545,7 +546,7 @@ impl Items<'_> {
             let Some(label) = item["label"].as_str() else {
                 continue;
             };
-            let detail = if matches!(item["kind"].as_u64(), Some(7 | 8 | 13)) {
+            let detail = if matches!(item["kind"].as_u64(), Some(7 | 8 | 13 | 15)) {
                 item["detail"].as_str().unwrap_or("")
             } else {
                 ""
@@ -575,7 +576,7 @@ impl Items<'_> {
     }
 }
 impl World {
-    fn unqualified(&self, f: &File, at: usize, prefix: &str, items: &mut Items) {
+    fn unqualified(&self, f: &File, at: usize, prefix: &str, call: bool, items: &mut Items) {
         let t = &f.text;
         for (_, p) in f.type_parameters(at) {
             if let Some(q) = quality(&p.name, prefix) {
@@ -584,6 +585,9 @@ impl World {
                     json!({"label":p.name,"kind":25,"detail":p.label(t.lang)}),
                 );
             }
+        }
+        if !call && self.declarations(f, at, prefix, items) {
+            return self.keywords(f, at, prefix, items);
         }
         for b in f.vars.iter().rev() {
             let name = t.word(b.token);
@@ -664,6 +668,10 @@ impl World {
                 }
             }
         }
+        self.keywords(f, at, prefix, items)
+    }
+    fn keywords(&self, f: &File, at: usize, prefix: &str, items: &mut Items) {
+        let t = &f.text;
         let words = match t.lang {
             Lang::Java => {
                 "abstract assert boolean break byte case catch char class continue default do double else enum extends final finally float for if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null"
@@ -803,7 +811,7 @@ impl World {
             let prev = t.word(at.wrapping_sub(1));
             let new = t.lang == Lang::Java && prev == "new";
             if !annotation && !new && !(t.lang == Lang::Java && prev == "instanceof") {
-                self.unqualified(f, at, prefix, &mut items)
+                self.unqualified(f, at, prefix, call, &mut items)
             }
             if new && next != "[" {
                 ready &= items.expected.is_none() || self.libraries(f).headers_ready();
@@ -820,6 +828,18 @@ impl World {
             // clients. Replace the whole identifier but leave existing calls.
             let range = (end > offset).then(|| t.span(before.len()..end));
             for row in rows {
+                // Older omnifunc filters against the expanded text, which
+                // can start with an annotation or a different method name.
+                if self.legacy_snippets
+                    && self.completion_edits
+                    && row["insertTextFormat"] == 2
+                    && row["insertText"]
+                        .as_str()
+                        .is_some_and(|s| !s.starts_with(prefix))
+                {
+                    row["data"]["javaLspSnippet"] = row["insertText"].take();
+                    row["insertText"] = row["label"].clone();
+                }
                 if let Some(range) = &range {
                     let text = row["insertText"].as_str().or_else(|| row["label"].as_str());
                     row["textEdit"] = json!({"range":range,"newText":text});

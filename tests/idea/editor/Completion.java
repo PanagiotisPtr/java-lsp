@@ -323,3 +323,109 @@ final class SmartValues {
     java.util.function.BiFunction<List<String>,Integer,String> refListItem() {return List::ge/*~refListItem*/;}
     java.util.function.Supplier<String> refReceiver(String x) {return x::str/*~refReceiver*/;}
 }
+
+interface Loader<T> {
+    T readValue(String key) throws java.io.IOException;
+    default void resetCache() {}
+    default String refreshAll(int limit) {return "";}
+}
+abstract class HandlerBase {
+    public abstract int computeTotal(int first, int second);
+    protected String storeValue(String text) {return text;}
+    final void finalOperation() {}
+    private void privateOperation() {}
+    static String staticOperation() {return "";}
+}
+abstract class Read extends HandlerBase implements Loader<String> {
+    readVa/*%implementGeneric*/
+}
+abstract class AnnotatedRead implements Loader<Long> {
+    @Override
+    readVa/*%annotatedGeneric*/
+}
+abstract class PublicRead implements Loader<Long> {
+    public readVa/*%publicGeneric*/
+}
+abstract class OverrideDefault implements Loader<Long> {
+    resetCa/*%overrideDefault*/
+}
+abstract class Extend extends HandlerBase {
+    storeVa/*%overrideParent*/
+}
+abstract class Own extends HandlerBase {
+    compu/*%implementParent*/
+}
+abstract class RunnableTask implements Runnable {
+    run/*%implementRunnable*/
+}
+class Hash {
+    hashCo/*%overrideHash*/
+}
+class Describe {
+    toStr/*%overrideToString*/
+}
+class Compare implements Comparable<Compare> {
+    compareT/*%implementComparison*/
+}
+abstract class Forbidden extends HandlerBase {
+    finalOpe/*%skipFinal*/
+}
+class Getters {
+    private int size;
+    private static String label;
+    getSi/*%generateGetter*/
+}
+class Setters {
+    private String title;
+    setTi/*%generateSetter*/
+}
+class Wire {
+    void send(String text) {}
+    void send(int code) {}
+}
+class Connection extends Wire {
+    sen/*%overrideOverloaded*/
+}
+class Partial extends Wire {
+    void send(int code) {}
+    sen/*%overrideOneLeft*/
+}
+class Existing extends HandlerBase {
+    public int computeTotal(int first, int second) {return 1;}
+    compu/*%skipDeclared*/
+}
+class ParentSetter {
+    private final String base = "";
+    setBa/*%skipFinalSetter*/
+}
+class Flag {
+    private boolean started;
+    isSta/*%generateBooleanGetter*/
+}
+abstract class Bean {
+    abstract <U extends Number> U convertValue(U value);
+}
+class BeanImpl extends Bean {
+    convertV/*%implementBound*/
+}
+class Vararg {
+    protected void printFiles(String... names) {}
+}
+class Batch extends Vararg {
+    printF/*%overrideVarargs*/
+}
+class Disabled {
+    private String item;
+    private void getItem() {}
+    getIt/*%skipExistingGetter*/
+}
+class Inherited {
+    private void encryptLocal(){}
+    static void enablePlugin(){}
+}
+class NoPrivate extends Inherited {
+    encryptL/*%skipPrivate*/
+}
+class NoStatic extends Inherited {
+    enableP/*%skipStatic*/
+}

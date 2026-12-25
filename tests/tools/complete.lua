@@ -36,6 +36,14 @@ local cases = {
   { "String::le|", "length", "String::length", nil, nil, "java.util.function.ToIntFunction<String>" },
   { "String[]::|", "new", "String[]::new", nil, nil, "java.util.function.IntFunction<String[]>" },
   { "s.sub|marine(1)", "substring", "s.submarine(1)", "<C-e>" },
+  { "ru|nner", "run", '@Override\n    public void run() {\n        /*task*/ throw new UnsupportedOperationException("run");\n    }',
+    "/*task*/ ", nil, nil, "class Demo implements Runnable {" },
+  { "toStr|", "toString", "@Override\n    public String toString() {\n        return super.toString();\n    }",
+    nil, nil, nil, "class Demo {" },
+  { "getSi|", "getSize", "public int getSize() {\n        return this.size;\n    }",
+    nil, nil, nil, "class Demo { private int size;" },
+  { "public setTit|", "setTitle", "public void setTitle(String title) {\n        this.title = title;\n    }",
+    nil, nil, nil, "class Demo { private String title;" },
 }
 
 local function test(i)
@@ -47,8 +55,10 @@ local function test(i)
   local left = "class Demo { " .. (cases[i][6] or "Object") .. " f(String s) { /* 😀 */ return "
   local right = "; } }"
   local start = initial:find("|", 1, true) - 1
-  api.nvim_buf_set_lines(buf, 0, -1, false, { left .. initial:gsub("|", "") .. right })
-  api.nvim_win_set_cursor(0, { 1, #left + start })
+  if cases[i][7] then left, right = cases[i][7] .. "\n    ", "\n}" end
+  local code = left .. initial:gsub("|", "") .. right
+  api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(code, "\n", { plain = true }))
+  api.nvim_win_set_cursor(0, { cases[i][7] and 2 or 1, #left:match("[^\n]*$") + start })
   vim.cmd("startinsert")
   local function verify()
     local result = table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n")

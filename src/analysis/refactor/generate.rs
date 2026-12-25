@@ -16,6 +16,46 @@ struct Generator<'a> {
     watch: BTreeSet<String>,
 }
 
+impl World {
+    pub(in crate::analysis) fn declaration_bodies(
+        &self,
+        f: &File,
+        class: &Class,
+        at: usize,
+        prefix: &str,
+        annotated: bool,
+    ) -> Vec<String> {
+        let mut g = Generator::new(self, f, class);
+        if !annotated {
+            // The parser can treat an unfinished method as a new field.
+            g.fields.retain(|m| !m.span.contains(&at));
+            g.accessors("accessors", Some(prefix));
+        }
+        let _ = g.methods("override", &Value::Null, Some(prefix));
+        g.bodies
+    }
+}
+
+impl<'a> Generator<'a> {
+    fn new(w: &'a World, f: &'a File, class: &'a Class) -> Self {
+        let fields = f
+            .methods
+            .iter()
+            .filter(|m| {
+                m.owner == class.name && m.field() && !m.static_() && m.origin == Origin::Declared
+            })
+            .collect();
+        Self {
+            w,
+            class,
+            f,
+            fields,
+            bodies: vec![],
+            watch: BTreeSet::new(),
+        }
+    }
+}
+
 impl Search<'_> {
     pub(in crate::analysis) fn generation_actions(
         &self,
@@ -75,46 +115,32 @@ impl Search<'_> {
                     && t.word(c.token) == simple(&c.name)
             })
             .ok_or("Choose a Java class")?;
-        let mut fields = f
-            .methods
-            .iter()
-            .filter(|m| {
-                m.owner == class.name && m.field() && !m.static_() && m.origin == Origin::Declared
-            })
-            .collect::<Vec<_>>();
+        let mut g = Generator::new(self.w, f, class);
         if let Some(selected) = p.get("fields") {
             let list = selected
                 .as_array()
                 .ok_or("Expected a list of field names")?;
-            fields.retain(|m| list.iter().any(|v| v == &m.name));
-            if fields.len() != list.len() {
+            g.fields.retain(|m| list.iter().any(|v| v == &m.name));
+            if g.fields.len() != list.len() {
                 return Err("Unknown, static or duplicate field");
             }
         }
-        let mut g = Generator {
-            w: self.w,
-            class,
-            f,
-            fields,
-            bodies: vec![],
-            watch: BTreeSet::new(),
-        };
         let kind = p["kind"].as_str().ok_or("Choose what to generate")?;
         let mut constructor = false;
         if matches!(kind, "implement" | "override" | "delegate") {
-            g.methods(kind, &p["methods"])?;
+            g.methods(kind, &p["methods"], None)?;
         } else {
             if g.fields.is_empty() {
                 return Err("No instance fields selected");
             }
             match kind {
-                "getters" | "setters" | "accessors" => g.accessors(kind),
+                "getters" | "setters" | "accessors" => g.accessors(kind, None),
                 "toString" => g.display(),
                 "equalsHashCode" => g.equality(),
                 "constructor" => constructor = g.constructor(),
                 "all" => {
                     constructor = g.constructor();
-                    g.accessors("accessors");
+                    g.accessors("accessors", None);
                     g.equality();
                     g.display()
                 }
@@ -191,20 +217,29 @@ impl Generator<'_> {
         self.bodies.push(code + "\n}");
         true
     }
-    fn accessors(&mut self, kind: &str) {
+    fn accessors(&mut self, kind: &str, prefix: Option<&str>) {
         for m in &self.fields {
             let name = &m.name;
             let ty = &m.result;
             let (get, set) = java_accessors(name, ty);
-            if kind != "setters" && !self.exists(&get, &[], false) {
+            // While completing, a method from a parent may be final or
+            // have a different result. Offer it as an override instead.
+            let eligible = |name: &str, arity: usize| {
+                prefix.is_none_or(|s| {
+                    completion::quality(name, s).is_some() && !self.has_overload(name, arity)
+                })
+            };
+            let getter = kind != "setters" && eligible(&get, 0) && !self.exists(&get, &[], false);
+            let setter = kind != "getters"
+                && !m.flags.contains(Flags::FINAL)
+                && eligible(&set, 1)
+                && !self.exists(&set, &[ty], false);
+            if getter {
                 self.bodies.push(format!(
                     "public {ty} {get}() {{\n    return this.{name};\n}}"
                 ));
             }
-            if kind != "getters"
-                && !m.flags.contains(Flags::FINAL)
-                && !self.exists(&set, &[ty], false)
-            {
+            if setter {
                 if self.has_overload(&set, 1) {
                     self.watch.insert(set.clone());
                 }

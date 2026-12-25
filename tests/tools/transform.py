@@ -193,6 +193,18 @@ GENERATE = [
         public void setTotal(String total) { this.total = Integer.parseInt(total); }
         public boolean equals(Overloaded value) { return false; }
     }"""),
+    ("FieldBacked", "implement", """interface State<T> {
+        T getPayload();
+        void setPayload(T value);
+        boolean isReady();
+        void setReady(boolean value);
+        void setLimit(long value);
+    }
+    class FieldBacked implements State<String> {
+        private String payload;
+        private boolean ready;
+        private final long limit = 1;
+    }"""),
     ("Pending", "implement", """interface Contract<T> {
         T save(T value, boolean flush) throws java.io.IOException;
         <R extends Comparable<R>> R max(R a, R b);
@@ -249,6 +261,12 @@ VERIFY = """
     assert overload.getTotal() == 4 && overload.equals((Object) new Overloaded("4"));
     overload.setTotal("12");
     assert overload.getTotal() == 12 && !overload.equals(overload);
+    State<String> state = new FieldBacked();
+    state.setPayload("ok");
+    state.setReady(true);
+    assert state.getPayload().equals("ok") && state.isReady();
+    try {state.setLimit(2); throw new AssertionError();}
+    catch (UnsupportedOperationException expected) {assert expected.getMessage().equals("setLimit");}
     try { new Pending().save("item", true); throw new AssertionError(); }
     catch (UnsupportedOperationException expected) { assert expected.getMessage().equals("save"); }
 """

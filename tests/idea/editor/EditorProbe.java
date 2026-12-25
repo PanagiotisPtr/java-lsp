@@ -97,9 +97,10 @@ public final class EditorProbe implements ApplicationStarter {
     }
 
     private static void completion(List<String> out, Project project, PsiJavaFile file, Editor editor) {
-        var marks = java.util.regex.Pattern.compile("(\\w+)/\\*([?~])(\\w+)\\*/").matcher(file.getText());
+        var marks = java.util.regex.Pattern.compile("(\\w+)/\\*([?~%])(\\w+)\\*/").matcher(file.getText());
         while (marks.find()) {
             String prefix = marks.group(1), key = marks.group(3);
+            boolean declaration = marks.group(2).equals("%");
             boolean smart = marks.group(2).equals("~");
             int offset = marks.end(1);
             // Include the completion suffix the IDE supplies while parsing
@@ -114,7 +115,18 @@ public final class EditorProbe implements ApplicationStarter {
                 var results = new TreeSet<String>();
                 var types = new TreeSet<String>();
                 CompletionService.getCompletionService().performCompletion(params, result -> {
-                    String s = result.getLookupElement().getLookupString();
+                    var element = result.getLookupElement();
+                    if (declaration) {
+                        if (element.getAllLookupStrings().stream().noneMatch(s -> s.startsWith(prefix))) return;
+                        var display = new LookupElementPresentation();
+                        element.renderElement(display);
+                        String tail = display.getTailText();
+                        if (tail != null && tail.endsWith(" {...}")) {
+                            results.add(display.getItemText() + tail.substring(0, tail.length() - 6));
+                        }
+                        return;
+                    }
+                    String s = element.getLookupString();
                     if (!s.startsWith(prefix)) return;
                     results.add(s);
                     if (result.getLookupElement().getPsiElement() instanceof PsiClass cls &&
@@ -122,6 +134,10 @@ public final class EditorProbe implements ApplicationStarter {
                         types.add(cls.getQualifiedName());
                     }
                 });
+                if (declaration) {
+                    out.add("declaration\t" + key + "\t" + (results.isEmpty() ? "-" : String.join("|", results)));
+                    continue;
+                }
                 for (String type : types) out.add((smart ? "smartType\t" : "type\t") + key + "\t" + type);
                 String labels = smart && results.isEmpty() ? "-" : String.join(",", results);
                 out.add((smart ? "smart\t" : "completion\t") + key + "\t" + labels);

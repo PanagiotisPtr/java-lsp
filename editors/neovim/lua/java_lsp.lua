@@ -119,7 +119,7 @@ local function attach(c, buf)
       if not vim.lsp.completion and item.additionalTextEdits then
         vim.lsp.util.apply_text_edits(item.additionalTextEdits, buf, c.offset_encoding)
       end
-      if snippet then vim.snippet.expand(item.insertText or item.textEdit.newText) end
+      if snippet then vim.snippet.expand(item.data.javaLspSnippet or item.insertText or item.textEdit.newText) end
     end,
   })
   -- Keep mappings installed by the user's configuration.
@@ -245,7 +245,9 @@ function M.start(buf, opts)
   local caps = vim.lsp.protocol.make_client_capabilities()
   caps.textDocument.completion.completionItem.snippetSupport = vim.snippet ~= nil
   caps.workspace.workspaceEdit = { documentChanges = true, resourceOperations = { "rename", "create" }, failureHandling = "undo" }
-  caps.experimental = { javaLsp = { previewWorkspaceEdits = true, completionEdits = true } }
+  caps.experimental = { javaLsp = {
+    previewWorkspaceEdits = true, completionEdits = true, legacySnippets = vim.lsp.completion == nil,
+  } }
   return vim.lsp.start({
     name = "java-lsp",
     cmd = { opts.executable or "java-lsp", "--stdio" },

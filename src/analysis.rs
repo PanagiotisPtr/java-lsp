@@ -68,6 +68,7 @@ pub struct World {
     pub hierarchy: bool,
     pub snippets: bool,
     pub completion_edits: bool,
+    pub legacy_snippets: bool,
     pub completion_markdown: bool,
     pub markdown: bool,
     pub disabled_inspections: Arc<BTreeSet<String>>,

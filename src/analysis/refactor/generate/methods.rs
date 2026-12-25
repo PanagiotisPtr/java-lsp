@@ -22,7 +22,12 @@ fn key(method: &CandidateMethod) -> String {
 }
 
 impl Generator<'_> {
-    pub(super) fn methods(&mut self, kind: &str, selected: &Value) -> EditResult<()> {
+    pub(super) fn methods(
+        &mut self,
+        kind: &str,
+        selected: &Value,
+        prefix: Option<&str>,
+    ) -> EditResult<()> {
         let view = self
             .w
             .java(self.f)
@@ -30,6 +35,18 @@ impl Generator<'_> {
             .ok_or("Cannot resolve the Java hierarchy")?;
         let table = view.db.symbols().for_file(view.id);
         let at = view.byte(self.f.text.tokens[self.class.token].start());
+        // An anonymous class uses the span of 'new T(...) { ... }'
+        // in the Java symbols and the opening brace in the outline.
+        let at = if self.f.text.word(self.class.token) == "{" {
+            view.db
+                .innermost_expr_at_offset(view.id, at)
+                .ok_or("Missing class expression")?
+                .span
+                .range
+                .start
+        } else {
+            at
+        };
         let class = table
             .source_classes_iter()
             .find(|c| c.file_id == view.id && c.name_span.range.start == at)
@@ -72,24 +89,28 @@ impl Generator<'_> {
                 }
                 names.insert(name.to_string());
             }
-        } else if kind == "override" || !selected.is_null() {
+        } else if prefix.is_none() && (kind == "override" || !selected.is_null()) {
             return Err("Choose methods to override");
         } else {
-            // The unfiltered delegate operation implements just the owner's
-            // missing contracts. Other methods require an explicit selection.
-            names.extend(
-                self.w
-                    .members(
-                        self.f,
-                        self.class.token,
-                        &Site::instance(&self.class.name),
-                        false,
-                        false,
-                    )
-                    .into_iter()
-                    .filter(|v| v.m.flags.contains(Flags::ABSTRACT))
-                    .map(|v| v.m.name),
-            );
+            // Complete inherited names by prefix. By default generation
+            // implements only missing abstract contracts.
+            for member in self.w.members(
+                self.f,
+                self.class.token,
+                &Site::owner(self.class),
+                false,
+                false,
+            ) {
+                let m = member.m;
+                if !m.flags.intersects(
+                    Flags::STATIC | Flags::FIELD | Flags::FINAL | Flags::PRIVATE | Flags::CTOR,
+                ) && prefix.map_or_else(
+                    || m.flags.contains(Flags::ABSTRACT),
+                    |s| completion::quality(&m.name, s).is_some(),
+                ) {
+                    names.insert(m.name);
+                }
+            }
         }
         let explicit = selected.is_array();
         let writer = Writer {
@@ -134,7 +155,7 @@ impl Generator<'_> {
                 let contract = contracts.get(&full);
                 if contract.is_some_and(|c| {
                     c.owner == class.internal_name || c.is_final() || c.is_static()
-                }) || !explicit && contract.is_none_or(|c| !c.is_abstract())
+                }) || prefix.is_none() && !explicit && contract.is_none_or(|c| !c.is_abstract())
                     || kind == "implement" && !m.is_abstract()
                 {
                     continue;
@@ -147,7 +168,11 @@ impl Generator<'_> {
                 if contract.is_none() && !host.is_empty() {
                     self.watch.insert(name.clone());
                 }
-                self.bodies.push(writer.render(method, contract.is_some())?);
+                let body = writer.render(method, contract.is_some());
+                if prefix.is_some() && body.is_err() {
+                    continue;
+                }
+                self.bodies.push(body?);
                 generated = true;
             }
             if generated {
@@ -239,6 +264,33 @@ impl Writer<'_> {
             .ok_or("Cannot select a default implementation")?;
         Ok(format!("{}.super", self.display(&iface.erasure())))
     }
+    fn implementation(&self, method: &CandidateMethod, names: &[String]) -> String {
+        let name = method.symbol.name.as_str();
+        // Satisfy a JavaBeans contract from an existing, exactly typed
+        // instance field. A setter must be allowed to write the field.
+        if method.symbol.type_params.is_empty() && names.len() <= 1 {
+            for field in self.class.fields.iter().filter(|v| !v.is_static()) {
+                let key = field.name.as_str();
+                let (get, set) = java_accessors(key, &field.ty.to_string());
+                if name == get && names.is_empty() && method.subst_return == field.ty {
+                    return format!("return this.{key};");
+                }
+                if name == set
+                    && !field.is_final()
+                    && method.subst_return == Type::Void
+                    && let [arg] = names
+                    && method.subst_params[0] == field.ty
+                {
+                    return format!("this.{key} = {arg};");
+                }
+            }
+        }
+        let exception = self
+            .w
+            .java_spelling(self.f, "java.lang.UnsupportedOperationException");
+        format!("throw new {exception}(\"{name}\");")
+    }
+
     fn render(&self, method: &CandidateMethod, overrides: bool) -> EditResult<String> {
         let m = &method.symbol;
         let name = m.name.as_str();
@@ -274,7 +326,7 @@ impl Writer<'_> {
         }
         let generic = self.type_params(method)?;
         let body = if self.field.is_none() && m.is_abstract() {
-            format!("throw new UnsupportedOperationException(\"{name}\");")
+            self.implementation(method, &names)
         } else {
             let ret = if result == "void" { "" } else { "return " };
             format!(
@@ -283,7 +335,11 @@ impl Writer<'_> {
                 names.join(", ")
             )
         };
-        let annotation = if overrides { "@Override\n" } else { "" };
+        let annotation = if overrides {
+            format!("@{}\n", self.w.java_spelling(self.f, "java.lang.Override"))
+        } else {
+            String::new()
+        };
         let access = if self.field.is_some() || m.is_public() {
             "public "
         } else if m.is_protected() {

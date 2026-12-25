@@ -134,6 +134,29 @@ completion	wordsTo	toArray,toList,toString
 conflict	available	false
 conflict	overloaded	false
 conflict	reserved	true
+declaration	annotatedGeneric	-
+declaration	generateBooleanGetter	public boolean isStarted()
+declaration	generateGetter	public int getSize()
+declaration	generateSetter	public void setTitle(String title)
+declaration	implementBound	U convertValue(U value)
+declaration	implementComparison	public int compareTo(Compare t)
+declaration	implementGeneric	public String readValue(String key)
+declaration	implementParent	public int computeTotal(int first, int second)
+declaration	implementRunnable	public void run()
+declaration	overrideDefault	public void resetCache()
+declaration	overrideHash	public int hashCode()
+declaration	overrideOneLeft	void send(String text)
+declaration	overrideOverloaded	void send(String text)|void send(int code)
+declaration	overrideParent	protected String storeValue(String text)
+declaration	overrideToString	public String toString()
+declaration	overrideVarargs	protected void printFiles( names)
+declaration	publicGeneric	public Long readValue(String key)
+declaration	skipDeclared	-
+declaration	skipExistingGetter	-
+declaration	skipFinal	-
+declaration	skipFinalSetter	-
+declaration	skipPrivate	-
+declaration	skipStatic	-
 fix	ArrayEquals	107	Replace with 'Arrays.equals()'
 fix	DataFlowIssue	10	Assert 'name != null'
 fix	DataFlowIssue	10	Find cause

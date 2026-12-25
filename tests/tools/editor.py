@@ -292,7 +292,7 @@ def smart_completion(server, uri, code):
                 snippet = row.get("insertText", row["label"])
                 return snippet.replace("$1", "0").replace("$0", "")
 
-            template = code[code.index("final class SmartValues"):]
+            template = code[code.index("final class SmartValues"):code.index("interface Loader<T>")]
             body = marker.sub(insert, template).replace("class SmartValues", f"class SmartValues{col}")
             path = Path(work) / f"SmartValues{col}.java"
             path.write_text("package sample;\n" + "\n".join(sorted(imports)) + "\n" + body)
@@ -321,6 +321,69 @@ class Invalid {
             ("9", "incomparable.types"), ("11", "cant.apply.symbols"), ("12", "cant.apply.symbols")], r.stderr
     print(f"Matched {len(choices)-len(differences)}/{len(choices)} IDEA SMART sets, "
           f"compiled {sum(map(len, choices.values()))} promoted candidates and verified 6 rejected alternatives")
+
+
+def declarations(server, uri, code):
+    """Compare declaration presentations and actually compile the inserted bodies."""
+    expected = {key: result for kind, key, result, *_ in (line.split("\t") for line in EXPECTED)
+                if kind == "declaration"}
+    start = code.index("interface Loader<T>")
+    source = "package sample;\n" + code[start:]
+    edits = []
+    count = matched = 0
+    for m in re.finditer(r"(\w+)/\*%(\w+)\*/", source):
+        prefix, key = m.groups()
+        end = start + m.end(1) - len("package sample;\n")
+        rows = server.call("textDocument/completion", at(uri, code, end))["items"]
+        assert not any(i["kind"] == 2 for i in rows), (key, rows)
+        items = [i for i in rows if i["kind"] == 15 and i["label"].startswith(prefix)]
+        actual = "|".join(sorted(i["detail"].split(" throws ")[0] for i in items)) or "-"
+        want = expected.pop(key)
+        if actual == want:
+            matched += 1
+        else:
+            # One additional implementation after @Override. The IDE display
+            # omits a generic bound and a vararg type and picks a different
+            # name for Comparable's parameter. Check each difference exactly.
+            assert (want, actual) == {
+                "annotatedGeneric": ("-", "public Long readValue(String key)"),
+                "implementBound": ("U convertValue(U value)", "<U extends Number> U convertValue(U value)"),
+                "overrideVarargs": ("protected void printFiles( names)", "protected void printFiles(String... names)"),
+                "implementComparison": ("public int compareTo(Compare t)", "public int compareTo(Compare compare)"),
+            }[key], (key, want, actual)
+        bodies = []
+        for item in items:
+            text = item["insertText"]
+            assert item["insertTextFormat"] == 2 and text.count("$0") == 1
+            if key.endswith("Generic"):
+                assert "throws java.io.IOException" in text
+            bodies.append(text.replace("$0", ""))
+        count += len(bodies)
+        edits.append({"range": {"start": position(source, m.start()), "end": position(source, m.end())},
+                      "newText": "\n    ".join(bodies)})
+    assert not expected, expected
+    program = apply_edits(source, edits) + """
+class Verify {
+    public static void main(String[] args) throws Exception {
+        assert new Extend() { public int computeTotal(int a, int b) {return a+b;} }.storeValue("value").equals("value");
+        new OverrideDefault() { public Long readValue(String s) {return 1L;} }.resetCache();
+        assert new Getters().getSize() == 0;
+        assert !new Flag().isStarted();
+        new Setters().setTitle("test");
+        Connection c = new Connection();
+        c.send(1); c.send("two");
+        new Batch().printFiles("a", "b");
+        try { new RunnableTask() {}.run(); throw new AssertionError(); }
+        catch (UnsupportedOperationException ok) { assert ok.getMessage().equals("run"); }
+    }
+}
+"""
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "Verify.java"
+        path.write_text(program)
+        sp.run(["javac", "-proc:none", "--release", "21", "-d", work, path], check=True)
+        sp.run(["java", "-ea", "-cp", work, "sample.Verify"], check=True)
+    print(f"Matched {matched} of {len(edits)} declaration presentations, compiled {count} completions and ran checks")
 
 
 def compare():
@@ -364,6 +427,7 @@ def compare():
             else:
                 continue
             counts[kind] += 1
+        declarations(server,uri,code)
         smart_completion(server,uri,code)
         insertion_probes(server)
     print("IntelliJ comparison", dict(counts))

@@ -216,6 +216,7 @@ pub fn serve(conn: &Connection) -> Result<()> {
         resource_create: supports("create"),
         preview_workspace_edits: caps["experimental"]["javaLsp"]["previewWorkspaceEdits"] == true,
         completion_edits: caps["experimental"]["javaLsp"]["completionEdits"] == true,
+        legacy_snippets: caps["experimental"]["javaLsp"]["legacySnippets"] == true,
         markdown: caps["textDocument"]["hover"]["contentFormat"][0] == "markdown",
         completion_markdown: caps["textDocument"]["completion"]["completionItem"]["documentationFormat"]
             [0]
