@@ -37,6 +37,8 @@ local cases = {
     nil, nil, "java.util.List<String>" },
   { "java.util.Collections::<String>emp|", "emptyList", "java.util.Collections::<String>emptyList",
     nil, nil, "java.util.function.Supplier<java.util.List<String>>" },
+  { "java.util.Optional.of(s).map(String::|)", "length", "java.util.Optional.of(s).map(String::length)",
+    nil, nil, "java.util.Optional<Integer>", rank = 2 }, -- hashCode is also compatible
   { "String::le|", "length", "String::length", nil, nil, "java.util.function.ToIntFunction<String>" },
   { "String[]::|", "new", "String[]::new", nil, nil, "java.util.function.IntFunction<String[]>" },
   { "s.sub|marine(1)", "substring", "s.submarine(1)", "<C-e>" },
@@ -88,7 +90,7 @@ local function test(i)
     if vim.fn.pumvisible() == 0 then return later(select_item) end
     for index, item in ipairs(vim.fn.complete_info({ "items" }).items) do
       if item.abbr == label then
-        if cases[i][6] then assert(index == 1, label .. " ranked " .. index) end
+        if cases[i][6] then assert(index == (cases[i].rank or 1), label .. " ranked " .. index) end
         api.nvim_select_popupmenu_item(index - 1, true, input ~= "<C-e>", {})
         -- On 0.11+ CompleteDone can first request documentation. Wait for
         -- the actual reply instead of guessing when expansion has finished.

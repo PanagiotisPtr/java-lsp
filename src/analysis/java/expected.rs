@@ -7,6 +7,18 @@ pub(in crate::analysis) struct Goal {
     pub ty: String,
     pub params: Vec<String>,
     pub throws: Vec<String>,
+    // Unresolved method variables can constrain a functional result,
+    // including self-referential bounds such as U extends Comparable<U>.
+    pub bounds: Vec<(String, Vec<String>)>,
+}
+
+impl Goal {
+    fn typed(ty: impl Into<String>) -> Self {
+        Self {
+            ty: ty.into(),
+            ..Default::default()
+        }
+    }
 }
 
 pub(in crate::analysis) fn parents(n: Node<'_>) -> impl Iterator<Item = Node<'_>> {
@@ -19,7 +31,13 @@ pub(in crate::analysis) fn arguments(list: Node<'_>) -> Vec<Node<'_>> {
 }
 
 impl Resolver<'_> {
-    fn parameter_goal(&self, open: usize, index: usize, start: usize) -> Option<String> {
+    fn parameter_goal(
+        &self,
+        open: usize,
+        index: usize,
+        start: usize,
+        context: impl FnOnce(&str) -> Option<String>,
+    ) -> Option<Goal> {
         // Infer the applicable overload from the *other* arguments. The
         // partial identifier under the cursor is deliberately unconstrained.
         let (call, explicit) = self.call_token(open)?;
@@ -44,23 +62,116 @@ impl Resolver<'_> {
         if best.issue.is_some() {
             return None;
         }
-        if best.member.m.flags.contains(Flags::VARARGS) && index + 1 >= best.params.len() {
-            let tail = best.params.last()?;
-            return Some(tail.strip_suffix("[]").unwrap_or(tail).to_owned());
+        let param =
+            if best.member.m.flags.contains(Flags::VARARGS) && index + 1 >= best.params.len() {
+                let tail = best.params.last()?;
+                tail.strip_suffix("[]").unwrap_or(tail)
+            } else {
+                best.params.get(index)?
+            };
+        // At map(String::) there is no reference name to analyze yet.
+        // Match the enclosing call's result against its own context, leaving
+        // substitutions from the receiver and other arguments intact.
+        let vars: Vec<_> = best
+            .member
+            .m
+            .types
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect();
+        if vars.is_empty() || !param.split(|c| !ident(c)).any(|s| vars.contains(&s)) {
+            return Some(Goal::typed(param));
         }
-        best.params.get(index).cloned()
+        let mut env = types::Substitutions::new();
+        if let Some(expected) =
+            context(&best.result).filter(|e| !matches!(e.as_str(), "void" | "var" | "?"))
+        {
+            let expected = self.w.ty_at(self.f, call, &expected);
+            let result = &best.result;
+            if types::base(result) == types::base(&expected)
+                || vars.contains(&result.as_str())
+                || result.ends_with("[]") && expected.ends_with("[]")
+            {
+                self.infer(result, &expected, &vars, &mut env, 0);
+            } else if let Some(projected) = self.w.supertype(self.f, result, types::base(&expected))
+            {
+                self.infer(&projected, &expected, &vars, &mut env, 0);
+            }
+        }
+        let mut goal = Goal::typed(types::replace(param, &env));
+        for var in &best.member.m.types {
+            if !env.contains_key(&var.name) {
+                let bounds = var
+                    .bounds
+                    .iter()
+                    .map(|b| {
+                        let ty = best
+                            .member
+                            .source
+                            .map_or_else(|| b.clone(), |src| self.w.ty_at(src, var.token, b));
+                        types::replace(&ty, &env)
+                    })
+                    .collect();
+                goal.bounds.push((var.name.clone(), bounds));
+            }
+        }
+        Some(goal)
     }
 }
 
 impl World {
     pub(in crate::analysis) fn expected_java(&self, f: &File, n: Node<'_>) -> Option<String> {
+        self.expected_at(f, n, 0).map(|g| g.ty)
+    }
+
+    fn result_context(&self, f: &File, call: Node<'_>, pattern: &str, depth: u8) -> Option<String> {
+        // For map(...).orElse(...) or stream.map(...).toList(), a
+        // non-generic selection carries its receiver's variables forward.
+        if depth >= 8 {
+            return None;
+        }
+        if let Some(next) = call.parent().filter(|n| {
+            n.kind() == "method_invocation" && n.child_by_field_name("object") == Some(call)
+        }) {
+            let at = f.text.index(next.child_by_field_name("name")?.start_byte());
+            let argc = arguments(next.child_by_field_name("arguments")?).len();
+            let site = Site::instance(pattern);
+            let method = unique(
+                self.select_members(f, at, &site, false, false, Some(f.text.name(at)))
+                    .into_iter()
+                    .filter(|m| {
+                        !m.m.static_()
+                            && !m.m.field()
+                            && m.m.types.is_empty()
+                            && m.m.args.len() == argc
+                    }),
+            )?;
+            let result = method.m.signature().1;
+            let expected = self.result_context(f, next, result, depth + 1)?;
+            let vars = types::arguments(pattern);
+            let mut env = types::Substitutions::new();
+            Resolver::outline(self, f).infer(
+                result,
+                &self.ty_at(f, at, &expected),
+                &vars,
+                &mut env,
+                0,
+            );
+            return Some(types::replace(pattern, &env));
+        }
+        self.expected_at(f, call, depth).map(|g| g.ty)
+    }
+    fn expected_at(&self, f: &File, n: Node<'_>, depth: u8) -> Option<Goal> {
+        if depth >= 8 {
+            return None;
+        }
         let t = &f.text;
         let mut current = n;
         while let Some(p) = current.parent() {
             if p.kind() != "switch_expression"
                 && p.child_by_field_name("condition") == Some(current)
             {
-                return Some("boolean".into());
+                return Some(Goal::typed("boolean"));
             }
             let value = match p.kind() {
                 "parenthesized_expression" | "ternary_expression" => {
@@ -74,10 +185,10 @@ impl World {
                         Some("&&" | "||")
                     ) =>
                 {
-                    return Some("boolean".into());
+                    return Some(Goal::typed("boolean"));
                 }
                 "unary_expression" if t.source[p.byte_range()].starts_with('!') => {
-                    return Some("boolean".into());
+                    return Some(Goal::typed("boolean"));
                 }
                 "binary_expression" => {
                     let other = if p.child_by_field_name("left") == Some(current) {
@@ -103,24 +214,28 @@ impl World {
                         .child_by_field_name("operator")
                         .is_some_and(|op| matches!(&t.source[op.byte_range()], "==" | "!="))
                     {
-                        return Some(ty);
+                        return Some(Goal::typed(ty));
                     }
                     return None;
                 }
                 "array_access" if p.child_by_field_name("index") == Some(current) => {
-                    return Some("int".into());
+                    return Some(Goal::typed("int"));
                 }
                 "array_initializer" => {
                     let decl = p.parent()?;
                     if decl.kind() == "array_creation_expression" {
-                        return Some(
-                            t.source[decl.child_by_field_name("type")?.byte_range()].into(),
-                        );
+                        return Some(Goal::typed(
+                            &t.source[decl.child_by_field_name("type")?.byte_range()],
+                        ));
                     }
                     let ty = decl.parent()?.child_by_field_name("type")?;
-                    return Some(t.source[ty.byte_range()].strip_suffix("[]")?.trim().into());
+                    return Some(Goal::typed(
+                        t.source[ty.byte_range()].strip_suffix("[]")?.trim(),
+                    ));
                 }
-                "lambda_expression" | "return_statement" => return self.return_goal(f, p),
+                "lambda_expression" | "return_statement" => {
+                    return self.return_goal(f, p).map(Goal::typed);
+                }
                 "argument_list" => {
                     let args = arguments(p);
                     let index = args.iter().position(|a| *a == current)?;
@@ -128,6 +243,7 @@ impl World {
                         t.index(p.start_byte()),
                         index,
                         t.index(current.start_byte()),
+                        |pattern| self.result_context(f, p.parent()?, pattern, depth + 1),
                     );
                 }
                 "variable_declarator" => p.parent()?.child_by_field_name("type")?,
@@ -142,7 +258,8 @@ impl World {
                     };
                     return self
                         .java(f)?
-                        .selection(p.child_by_field_name(other)?.byte_range());
+                        .selection(p.child_by_field_name(other)?.byte_range())
+                        .map(Goal::typed);
                 }
                 "expression_statement" if p.parent().is_some_and(|s| s.kind() == "switch_rule") => {
                     current = parents(p).find(|s| s.kind() == "switch_expression")?;
@@ -152,12 +269,12 @@ impl World {
                     current = parents(p).find(|s| s.kind() == "switch_expression")?;
                     continue;
                 }
-                "expression_statement" => return Some("void".into()),
+                "expression_statement" => return Some(Goal::typed("void")),
                 "cast_expression" => p.child_by_field_name("type")?,
                 _ => return None,
             };
             let ty = &t.source[value.byte_range()];
-            return (!matches!(ty, "void" | "var")).then(|| ty.into());
+            return (!matches!(ty, "void" | "var")).then(|| Goal::typed(ty));
         }
         None
     }
@@ -165,7 +282,10 @@ impl World {
     // Until the ';' or ')' is typed, the parser can reduce an entire
     // declaration to ERROR. Only use the immediate expression boundary,
     // leaving a nested call or a later statement free of an unrelated goal.
-    fn incomplete_goal(&self, f: &File, at: usize) -> Option<String> {
+    fn incomplete_goal(&self, f: &File, at: usize, depth: u8) -> Option<Goal> {
+        if depth >= 8 {
+            return None;
+        }
         let t = &f.text;
         let mut begin = match t.word(at.checked_sub(1)?) {
             "new" => at - 1,
@@ -182,7 +302,7 @@ impl World {
             root.named_descendant_for_byte_range(span.start, span.end)
         };
         match t.word(op) {
-            "return" => self.return_goal(f, node(op)?),
+            "return" => self.return_goal(f, node(op)?).map(Goal::typed),
             "=" => {
                 let name = op.checked_sub(1)?;
                 if let Some(i) = name.checked_sub(1)
@@ -193,16 +313,19 @@ impl World {
                         })
                         .last()
                 {
-                    return Some(t.source[ty.byte_range()].into());
+                    return Some(Goal::typed(&t.source[ty.byte_range()]));
                 }
-                Some(Resolver::new(self, f).end(name)?.ty)
+                Some(Goal::typed(Resolver::new(self, f).end(name)?.ty))
             }
             "(" | "," => {
                 let (open, active) = f.call_site(t.tokens[op].end())?;
                 if matches!(t.word(open.wrapping_sub(1)), "if" | "while") {
-                    return Some("boolean".into());
+                    return Some(Goal::typed("boolean"));
                 }
-                Resolver::new(self, f).parameter_goal(open, active, begin)
+                Resolver::new(self, f).parameter_goal(open, active, begin, |_| {
+                    self.incomplete_goal(f, open.checked_sub(1)?, depth + 1)
+                        .map(|g| g.ty)
+                })
             }
             _ => None,
         }
@@ -327,44 +450,66 @@ impl World {
             {
                 *ty = self.reference_type(f, at, std::mem::take(ty));
             }
+            // The compiler may erase an unresolved result variable to
+            // its upper bound when the first identifier character appears.
+            // Keep the receiver's constraints and any recursive bound.
+            if !target.ty.contains('<')
+                && node.parent().is_some_and(|p| p.kind() == "argument_list")
+                && let Some(expected) = self.expected_at(f, node, 0)
+                && let Some(context) = self.reference_goal(f, at, expected)
+                && context.params == target.params
+                && (target.ty == "java.lang.Object"
+                    || context.bounds.iter().any(|(key, bounds)| {
+                        *key == context.ty && bounds.iter().any(|ty| types::base(ty) == target.ty)
+                    }))
+            {
+                return Some(context);
+            }
             return Some(target);
         }
         let expected = self
-            .expected_java(f, node)
-            .filter(|ty| ty != "void")
+            .expected_at(f, node, 0)
+            .filter(|g| g.ty != "void")
             .or_else(|| {
                 (node.has_error() || parents(node).any(|p| p.is_error()))
-                    .then(|| self.incomplete_goal(f, selection))?
+                    .then(|| self.incomplete_goal(f, selection, 0))?
             })?;
-        let ty = self.ty_at(f, at, &expected);
         if reference {
-            // At a bare double colon there may be no reference expression
-            // in the compiler AST yet. Resolve the declared interface.
-            let methods = self.members(f, at, &Site::instance(ty), false, false);
-            let sam = unique(methods.into_iter().filter(|m| {
-                m.m.flags.contains(Flags::ABSTRACT)
-                    && !m.m.static_()
-                    && !matches!(
-                        (m.m.name.as_str(), m.m.args.len()),
-                        ("equals", 1) | ("toString" | "hashCode", 0)
-                    )
-            }))?;
-            let ty = |ty: &str| {
-                sam.source.map_or_else(
-                    || ty.to_owned(),
-                    |s| self.scoped_ty(s, sam.m.token, &sam.m.owner, ty),
-                )
-            };
-            let (params, result) = sam.m.signature();
-            return Some(Goal {
-                ty: ty(result),
-                params: params.iter().map(|p| ty(p)).collect(),
-                throws: sam.m.throws.iter().map(|e| ty(e)).collect(),
-            });
+            return self.reference_goal(f, at, expected);
         }
-        (!matches!(ty.as_str(), "void" | "var" | "" | "?" | "java.lang.Object")).then_some(Goal {
-            ty,
-            ..Default::default()
+        let ty = self.ty_at(f, at, &expected.ty);
+        (!matches!(ty.as_str(), "void" | "var" | "" | "?" | "java.lang.Object"))
+            .then_some(Goal { ty, ..expected })
+    }
+    fn reference_goal(&self, f: &File, at: usize, expected: Goal) -> Option<Goal> {
+        let ty = self.ty_at(f, at, &expected.ty);
+        // At a bare double colon there may be no reference expression
+        // in the compiler AST yet. Resolve the declared interface.
+        let methods = self.members(f, at, &Site::instance(ty), false, false);
+        let sam = unique(methods.into_iter().filter(|m| {
+            m.m.flags.contains(Flags::ABSTRACT)
+                && !m.m.static_()
+                && !matches!(
+                    (m.m.name.as_str(), m.m.args.len()),
+                    ("equals", 1) | ("toString" | "hashCode", 0)
+                )
+        }))?;
+        let ty = |ty: &str| {
+            let ty = ty
+                .strip_prefix("? super ")
+                .or_else(|| ty.strip_prefix("? extends "))
+                .unwrap_or(ty);
+            sam.source.map_or_else(
+                || ty.to_owned(),
+                |s| self.scoped_ty(s, sam.m.token, &sam.m.owner, ty),
+            )
+        };
+        let (params, result) = sam.m.signature();
+        Some(Goal {
+            ty: ty(result),
+            params: params.iter().map(|p| ty(p)).collect(),
+            throws: sam.m.throws.iter().map(|e| ty(e)).collect(),
+            bounds: expected.bounds,
         })
     }
 }

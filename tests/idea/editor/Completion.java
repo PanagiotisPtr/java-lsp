@@ -224,6 +224,41 @@ class Scope<TargetType extends Number> {
 }
 
 final class SmartValues {
+    Object mapUnknown(java.util.Optional<String> input) {return input.map(String::/*~bareUnknown*/);}
+    void inferred(java.util.List<String> values){var names = values.stream().map(String::/*~bareVar*/);}
+    java.util.Comparator<String> order() {return java.util.Comparator.comparing(String::/*~bareComparable*/);}
+    java.util.Comparator<String> orderSize() {return java.util.Comparator.comparingInt(String::/*~bareSize*/);}
+    java.util.Optional<String> flatten(java.util.Optional<String> input) {return input.flatMap(String::/*~bareOptional*/);}
+    java.util.stream.Stream<Integer> flattenStream(java.util.stream.Stream<String> input) {return input.flatMap(String::/*~bareFlat*/);}
+    java.util.function.Function<Integer,String> intConvert(){return String::/*~bareInt*/;}
+    java.util.function.Function<String,Boolean> stringToBool(){return String::/*~bareBool*/;}
+    java.util.function.Consumer<String> discarded(){return String::/*~bareVoid*/;}
+    String item(java.util.Optional<String> input){return input.map(String::/*~bareChain*/).orElse("");}
+    java.util.stream.IntStream words(java.util.stream.Stream<String> input){return input.flatMapToInt(String::/*~bareFlatInt*/);}
+    java.util.function.Function<String,CharSequence> chars(){return String::/*~bareSequence*/;}
+    java.util.function.Function<String,Object> obj(){return String::/*~bareObject*/;}
+    java.util.function.Function<String,String[]> split(){return String::/*~bareSplit*/;}
+    java.util.function.Function<String,java.util.Optional<String>> describe(){return String::/*~bareDescribe*/;}
+    void printAll(List<String> strings) {strings.forEach(this::/*~bareConsumer*/);}
+    void log(String s){}
+    int write(String s){ return 0; }
+    void io(String s) throws java.io.IOException {}
+
+    java.util.Optional<String> mapString(java.util.Optional<String> input) {return input.map(String::/*~bareMapString*/);}
+    java.util.Optional<Integer> mapLength(java.util.Optional<String> input) {return input.map(String::/*~bareLength*/);}
+    java.util.stream.Stream<Integer> lengths(java.util.stream.Stream<String> input) {return input.map(String::/*~bareMap*/);}
+    java.util.stream.Stream<String> strings(java.util.stream.Stream<Integer> input) {return input.map(String::/*~bareConvert*/);}
+    java.util.stream.Stream<String> filtered(java.util.stream.Stream<String> input) {return input.filter(String::/*~bareFilter*/);}
+    int totalCount(List<String> labels) {return labels.stream().mapToInt(String::/*~bareMapInt*/).sum();}
+    void consumeStrings(List<String> xs) {xs.forEach(System.out::/*~barePrint*/);}
+    void consumeLength(java.util.function.ToIntFunction<String> length) {}
+    void callLength(){consumeLength(String::/*~bareArgument*/);}
+    String[] arrayOf(java.util.stream.Stream<String> s) {return s.toArray(String[]::/*~bareArray*/);}
+    java.util.function.Function<String,Integer> lengthOf(){return String::/*~bareFn*/;}
+    java.util.function.Predicate<String> testString(){return String::/*~barePredicate*/;}
+    java.util.function.Supplier<String> valueOf(String s){return s::/*~bareSupplier*/;}
+    java.util.function.Supplier<List<String>> makeList(){return java.util.ArrayList<String>::/*~bareNew*/;}
+
     <T> T takeValue() {return null;}
     <T extends Number> T takeNumeric() {return null;}
     <T> T takeOther(T t) {return t;}

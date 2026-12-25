@@ -267,8 +267,12 @@ def smart_completion(server, uri, code):
         "equalInt": {"pickCount", "pickLength"},
         "explicitOwn": {"takeOther", "takeString", "takeValue"},
         "explicitSupplier": {"takeString", "takeValue"},
+        "bareArray": {"new"},
+        "bareComparable": expected["bareComparable"] - {
+            "chars", "codePoints", "describeConstable", "getBytes", "getClass", "lines", "toCharArray"},
+        "bareChain": expected["bareMapString"],
     }
-    marker = re.compile(r"(\w+)/\*~(\w+)\*/")
+    marker = re.compile(r"(\w*)/\*~(\w+)\*/")
     choices = {}
     for mark in marker.finditer(code):
         prefix, key = mark.groups()
@@ -300,6 +304,9 @@ def smart_completion(server, uri, code):
                 return snippet.replace("$1", arg).replace("$0", "")
 
             template = code[code.index("final class SmartValues"):code.index("interface Loader<T>")]
+            # The two negative cases deliberately have no applicable method.
+            template = template.replace("String::/*~bareFlat*/", "s -> java.util.stream.Stream.empty()")
+            template = template.replace("String::/*~bareSplit*/", 's -> s.split(",")')
             body = marker.sub(insert, template).replace("class SmartValues", f"class SmartValues{col}")
             path = Path(work) / f"SmartValues{col}.java"
             path.write_text("package sample;\n" + "\n".join(sorted(imports)) + "\n" + body)
@@ -326,8 +333,18 @@ class Invalid {
         assert r.returncode and errors == [
             ("6", "package.not.visible"), ("7", "prob.found.req"), ("8", "prob.found.req"),
             ("9", "incomparable.types"), ("11", "cant.apply.symbols"), ("12", "cant.apply.symbols")], r.stderr
+        rejected = []
+        for key in ["bareChain", "bareComparable"]:
+            line = next(line for line in code.splitlines() if f"/*~{key}*/" in line)
+            for name in sorted(expected[key] - differences[key]):
+                method = line.replace("String::/*~" + key + "*/", "String::" + name)
+                rejected.append(f"class Bad{len(rejected)} {{ {method} }}")
+        invalid.write_text("import java.util.List;\n" + "\n".join(rejected))
+        r = sp.run([*cmd, "-XDrawDiagnostics", invalid], text=True, capture_output=True)
+        errors = re.findall(r"Invalid.java:(\d+):\d+: compiler.err.", r.stderr)
+        assert r.returncode and list(map(int,errors)) == list(range(2,len(rejected)+2)), r.stderr
     print(f"Matched {len(choices)-len(differences)}/{len(choices)} IDEA SMART sets, "
-          f"compiled {sum(map(len, choices.values()))} promoted candidates and verified 6 rejected alternatives")
+          f"compiled {sum(map(len, choices.values()))} promoted candidates and verified {6+len(rejected)} rejected alternatives")
 
 
 def declarations(server, uri, code):

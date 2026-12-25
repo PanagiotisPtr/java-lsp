@@ -87,6 +87,7 @@ impl View {
             params: args,
             ty: self.display(&sam.sam_return_type),
             throws: sam.sam_throws.iter().map(|t| self.display(t)).collect(),
+            ..Default::default()
         })
     }
 

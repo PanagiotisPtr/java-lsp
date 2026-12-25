@@ -381,6 +381,24 @@ class RefTest {
     IntFunction<String> m = Integer::toString/*primitive*/;
     void take(Consumer<String> op) {}
     void call() { take(System.out::/*print*/); }
+    java.util.List<Integer> names(java.util.stream.Stream<String> input) {
+        return input.map(String::/*list*/).toList();
+    }
+    java.util.List<Integer> rejected(java.util.stream.Stream<String> input) {
+        return input.map(String::is/*wrong*/).toList();
+    }
+    String maybe(java.util.Optional<String> input) {
+        return input.map(String::le/*after*/).orElse("");
+    }
+    int length(java.util.Optional<String> input) {
+        return input.map(String::le/*nested*/).orElse(0);
+    }
+    static class Different implements Comparable<String> {
+        public int compareTo(String s){return 1;}
+        Different bad() {return this;}
+        String best() {return "";}
+    }
+    java.util.Comparator<Different> order = java.util.Comparator.comparing(Different::b/*comparable*/);
     int choose(boolean flag) { return flag ? 1 :/*single*/ 0; }
 }"#;
     let mut c = Client::init(json!({"capabilities":{"textDocument":{"completion":{
@@ -403,6 +421,11 @@ class RefTest {
         ("sameName", ""),
         ("primitive", "toString"),
         ("print", "print printf println"),
+        ("list", "hashCode length"),
+        ("wrong", ""),
+        ("after", ""),
+        ("nested", "length"),
+        ("comparable", "best"),
         ("single", ""),
     ] {
         let mut query = at(J, source, &format!("/*{marker}*/"));

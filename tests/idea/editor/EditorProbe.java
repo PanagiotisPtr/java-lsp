@@ -102,7 +102,7 @@ public final class EditorProbe implements ApplicationStarter {
     }
 
     private static void completion(List<String> out, Project project, PsiJavaFile file, Editor editor) {
-        var marks = java.util.regex.Pattern.compile("(\\w+)/\\*([?~%])(\\w+)\\*/").matcher(file.getText());
+        var marks = java.util.regex.Pattern.compile("(\\w*)/\\*([?~%])(\\w+)\\*/").matcher(file.getText());
         while (marks.find()) {
             String prefix = marks.group(1), key = marks.group(3);
             boolean declaration = marks.group(2).equals("%");
@@ -113,7 +113,7 @@ public final class EditorProbe implements ApplicationStarter {
             String text = file.getText();
             var copy = PsiFileFactory.getInstance(project).createFileFromText(
                     text.substring(0, offset) + CompletionUtilCore.DUMMY_IDENTIFIER_TRIMMED + text.substring(offset), file);
-            var position = Objects.requireNonNull(copy.findElementAt(offset - 1));
+            var position = Objects.requireNonNull(copy.findElementAt(prefix.isEmpty() ? offset : offset - 1));
             try (var session = new Session(editor, file, offset)) {
                 var params = new CompletionParameters(position, file, smart ? CompletionType.SMART : CompletionType.BASIC, offset, 1, editor, session);
                 session.setParameters(params);

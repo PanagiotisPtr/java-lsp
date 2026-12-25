@@ -4,11 +4,23 @@ use calls::Argument;
 
 impl Expected<'_> {
     fn returns(&self, ty: &str) -> bool {
-        self.goal.ty == "void"
-            || self
-                .world
-                .conversion(self.file, ty, &self.goal.ty)
-                .is_some_and(|cost| cost < 40)
+        if self.goal.ty == "void" {
+            return true;
+        }
+        if ty == "void" {
+            return false;
+        }
+        if let Some((key, bounds)) = self.goal.bounds.iter().find(|(k, _)| *k == self.goal.ty) {
+            let env = types::Substitutions::from([(key.clone(), types::boxed(ty).into())]);
+            return bounds.iter().all(|b| {
+                self.world
+                    .conversion(self.file, ty, &types::replace(b, &env))
+                    .is_some()
+            });
+        }
+        self.world
+            .conversion(self.file, ty, &self.goal.ty)
+            .is_some_and(|cost| cost < 40)
     }
 
     fn permits(&self, member: &Member) -> bool {
@@ -182,7 +194,9 @@ impl Resolver<'_> {
         }
         let (_, empty) = w.construction(f, at, name, flags)?;
         let Some(goal) = goal else { return Some(false) };
-        if !goal.returns(&site.ty) && (site.ty.contains('<') || !goal.accepts(name)) {
+        if !goal.returns(&site.ty)
+            && (site.ty.contains('<') || !goal.goal.ty.contains('<') || !goal.accepts(name))
+        {
             return Some(false);
         }
         let mut constructors = w.members(f, at, site, false, true);
