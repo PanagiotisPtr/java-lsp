@@ -84,15 +84,21 @@ impl Client {
             json!({"textDocument":{"uri":uri,"version":v},"contentChanges":edits}),
         );
     }
-    fn diag(&self, uri: &str) -> &[Value] {
-        self.notes
+    fn diag(&mut self, uri: &str) -> &[Value] {
+        // Hover can finish before the background publisher. Request a fresh
+        // report on the diagnostic worker and check both delivery paths.
+        let report = self.call(
+            "textDocument/diagnostic",
+            json!({"textDocument":{"uri":uri}}),
+        );
+        let note = self
+            .notes
             .iter()
             .rev()
             .find(|n| n.method == "textDocument/publishDiagnostics" && n.params["uri"] == uri)
-            .unwrap()
-            .params["diagnostics"]
-            .as_array()
-            .unwrap()
+            .expect("missing push diagnostics");
+        assert_eq!(note.params["diagnostics"], report["items"]);
+        note.params["diagnostics"].as_array().unwrap()
     }
     fn wait_log(&mut self, prefix: &str) {
         while !self.notes.iter().any(|n| {
@@ -188,6 +194,7 @@ fn live_three_language_rename() {
 #[test]
 fn unsaved_signatures_and_undo() {
     let mut c = Client::start(Value::Null, Value::Null);
+    c.ready();
     let java = "class Job { void run(Helper h, Codec c){ h.load(2); c.read(2); } int size(int n){return n;} }";
     let scala = "class Helper { def load(n: Int): Int = n }";
     let kt = "class Codec { fun read(n: Int): Int = n }\nfun use(job: Job) = job.size(2)";
@@ -1207,6 +1214,101 @@ mod navigation;
 
 #[path = "cases/refactor.rs"]
 mod refactor;
+
+#[test]
+fn diagnostic_refresh_leaves_room_for_user_actions() {
+    let mut c = Client::init(json!({"capabilities":{
+        "textDocument":{"diagnostic":{}},
+        "workspace":{"diagnostics":{"refreshSupport":true}}
+    }}));
+    c.ready();
+    // Simulate a client pulling every buffer, then asking for an edit
+    // before waiting for any diagnostic responses.
+    let docs: Vec<_> = (0..120).map(|i| format!("file:///p/C{i}.java")).collect();
+    for (i, u) in docs.iter().enumerate() {
+        c.open(u, &format!("package p; class C{i} {{}}"));
+    }
+    let code = "package p;\nimport p.C1;\nimport p.C1;\nclass App { C0 helper; }";
+    c.open(J, code);
+    for uri in &docs {
+        c.seq += 1;
+        c.send(
+            Request::new(
+                c.seq.into(),
+                "textDocument/diagnostic".into(),
+                json!({"textDocument":{"uri":uri}}),
+            )
+            .into(),
+        );
+    }
+    c.seq += 1;
+    let pos = pos(code, "App");
+    c.send(
+        Request::new(
+            c.seq.into(),
+            "textDocument/codeAction".into(),
+            json!({"textDocument":{"uri":J},"range":{"start":pos,"end":pos},
+            "context":{"only":["source.organizeImports"],"diagnostics":[]}}),
+        )
+        .into(),
+    );
+    let mut left = docs.len() + 1;
+    let mut refresh = 0;
+    while left > 0 || refresh == 0 {
+        match c.rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+            Message::Response(r) => {
+                assert!(r.error.is_none(), "{r:?}");
+                let result = r.result.unwrap();
+                if r.id == c.seq.into() {
+                    assert_eq!(result[0]["kind"], "source.organizeImports", "{result}");
+                } else {
+                    assert_eq!(result["kind"], "full");
+                }
+                left -= 1;
+            }
+            Message::Request(r) => {
+                assert_eq!(r.method, "workspace/diagnostic/refresh");
+                c.send(lsp_server::Response::new_ok(r.id, ()).into());
+                refresh += 1;
+            }
+            Message::Notification(n) => c.notes.push(n),
+        }
+    }
+    assert!(refresh < docs.len());
+    c.shutdown();
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn closing_an_overlay_refreshes_the_remaining_dependent() {
+    let mut c = Client::init(json!({"capabilities":{
+        "textDocument":{"diagnostic":{}},
+        "workspace":{"diagnostics":{"refreshSupport":true}}
+    }}));
+    c.ready();
+    let helper = "file:///example/Helper.java";
+    let p = json!({"textDocument":{"uri":J}});
+    c.open(J, "class App { Helper h; }");
+    c.open(helper, "class Helper {}");
+    for open in [true, false] {
+        let request = loop {
+            if let Message::Request(r) = c.rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+                break r;
+            }
+        };
+        assert_eq!(request.method, "workspace/diagnostic/refresh");
+        c.send(lsp_server::Response::new_ok(request.id, ()).into());
+        let d = c.call("textDocument/diagnostic", p.clone());
+        assert_eq!(d["items"].as_array().unwrap().is_empty(), open, "{d}");
+        if open {
+            c.notify(
+                "textDocument/didClose",
+                json!({"textDocument":{"uri":helper}}),
+            );
+        }
+    }
+    c.shutdown()
+}
 
 #[test]
 fn shutdown_drains_racing_client_messages() {

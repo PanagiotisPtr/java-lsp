@@ -48,8 +48,8 @@ struct Work {
     job: Job,
 }
 
-fn worker(events: Sender<Event>) -> Sender<Work> {
-    let (tx, rx) = bounded::<Work>(64);
+fn worker(events: Sender<Event>, capacity: usize) -> Sender<Work> {
+    let (tx, rx) = bounded::<Work>(capacity);
     thread::spawn(move || {
         for Work {
             rev,
@@ -120,6 +120,8 @@ struct Server<'c> {
     check: Flag,
     interactive: Sender<Work>,
     search: Sender<Work>,
+    diagnostics: Sender<Work>,
+    refresh_at: Option<Instant>,
     events: Sender<Event>,
     scan_id: u64,
     active: bool,
@@ -241,8 +243,12 @@ pub fn serve(conn: &Connection) -> Result<()> {
         rev: 0,
         pending: HashMap::new(),
         check: Flag::default(),
-        interactive: worker(events.clone()),
-        search: worker(events.clone()),
+        interactive: worker(events.clone(), 64),
+        search: worker(events.clone(), 64),
+        // A refresh can pull one diagnostic report per open buffer. Keep
+        // this work off the queue that serves typing, navigation and actions.
+        diagnostics: worker(events.clone(), 256),
+        refresh_at: None,
         events,
         scan_id: 0,
         active: false,
@@ -454,7 +460,7 @@ impl Server<'_> {
         world.libs = view.fallback;
         world.ready = !busy;
         self.watch_files();
-        self.changed(true)?;
+        self.changed(None)?;
         if let Some(count) = imported {
             if view.failed != 0 {
                 self.log(2,"Build import failed. Local analysis is still available. Cached dependencies may be stale. Use javaLsp.reload to retry.")?
@@ -538,7 +544,7 @@ impl Server<'_> {
                     } else {
                         types.insert(name.to_owned());
                     }
-                    self.changed(true)?;
+                    self.changed(None)?;
                     return self.send(Response::new_ok(r.id, Value::Null));
                 }
                 Some("javaLsp.trust") => {
@@ -602,7 +608,9 @@ impl Server<'_> {
             return Ok(());
         }
         let cancel = Flag::default();
-        let tx = if refactor
+        let tx = if r.method == "textDocument/diagnostic" {
+            &self.diagnostics
+        } else if refactor
             || matches!(
                 r.method.as_str(),
                 "workspace/symbol"
@@ -612,7 +620,8 @@ impl Server<'_> {
                     | "typeHierarchy/supertypes"
                     | "callHierarchy/incomingCalls"
                     | "callHierarchy/outgoingCalls"
-            ) {
+            )
+        {
             &self.search
         } else {
             &self.interactive
@@ -634,18 +643,17 @@ impl Server<'_> {
         Ok(())
     }
 
-    fn changed(&mut self, index: bool) -> Result<()> {
+    fn changed(&mut self, edited: Option<&str>) -> Result<()> {
+        let index = edited.is_none();
         self.rev += 1;
         self.check.store(true, Ordering::Release);
         self.check = Flag::default();
-        let docs = self
+        let mut open = self
             .versions
             .keys()
-            .filter(|uri| !self.invalid.contains(*uri))
-            .cloned()
-            .collect::<Vec<_>>();
+            .filter(|uri| !self.invalid.contains(*uri));
         if index && self.world.ready {
-            for uri in &docs {
+            for uri in open.clone() {
                 if self
                     .world
                     .files
@@ -657,21 +665,20 @@ impl Server<'_> {
             }
         }
         if self.pull {
-            if self.refresh && !docs.is_empty() && (index || docs.len() > 1) {
-                self.send(Request::new(
-                    format!("java-lsp:refresh:{}", self.rev).into(),
-                    "workspace/diagnostic/refresh".into(),
-                    Value::Null,
-                ))?;
+            // The editor already pulls the buffer it edits. Fold a burst of
+            // changes into one refresh for the other open buffers. Closing
+            // an overlay can change the only document still open.
+            if self.refresh && open.any(|uri| edited != Some(uri.as_str())) {
+                self.refresh_at = Some(Instant::now() + Duration::from_millis(60));
             }
-        } else if !docs.is_empty() {
+        } else if !self.versions.is_empty() {
             let work = Work {
                 rev: self.rev,
                 world: self.world.clone(),
                 cancel: self.check.clone(),
-                job: Job::Check(docs),
+                job: Job::Check(open.cloned().collect()),
             };
-            if let Err(err) = self.interactive.try_send(work) {
+            if let Err(err) = self.diagnostics.try_send(work) {
                 let _ = self.search.try_send(err.into_inner());
             }
         }
@@ -716,7 +723,7 @@ impl Server<'_> {
                     json!({"uri":uri,"diagnostics":[]}),
                 )?;
             }
-            return self.changed(false);
+            return self.changed(Some(uri));
         }
         let doc = &p["textDocument"];
         let Some(ver) = doc["version"].as_i64().and_then(|v| i32::try_from(v).ok()) else {
@@ -763,7 +770,7 @@ impl Server<'_> {
                             f.text.warm_tree()
                         }
                     });
-                    return self.changed(false);
+                    return self.changed(Some(uri));
                 }
                 Text::new(source.into(), lang)
             }
@@ -781,7 +788,7 @@ impl Server<'_> {
                 let Some(t) = f.text.changes(edits) else {
                     self.invalid.insert(uri.into());
                     self.versions.insert(uri.into(), ver);
-                    return self.changed(false);
+                    return self.changed(Some(uri));
                 };
                 t
             }
@@ -794,7 +801,7 @@ impl Server<'_> {
         }
         let file = Arc::new(File::parse(uri, text, Some(ver)));
         Arc::make_mut(&mut self.world).insert(file);
-        self.changed(false)
+        self.changed(Some(uri))
     }
 
     fn notification(&mut self, n: Notification) -> Result<()> {
@@ -1041,9 +1048,22 @@ impl Server<'_> {
     fn run(&mut self, rx: Receiver<Event>, watch: Receiver<()>) -> Result<()> {
         loop {
             self.scan()?;
+            if self.refresh_at.is_some_and(|t| t <= Instant::now()) {
+                self.refresh_at = None;
+                if !self.versions.is_empty() {
+                    self.send(Request::new(
+                        format!("java-lsp:refresh:{}", self.rev).into(),
+                        "workspace/diagnostic/refresh".into(),
+                        Value::Null,
+                    ))?;
+                }
+            }
             let wake = self
                 .scan_at
                 .filter(|_| !self.active)
+                .into_iter()
+                .chain(self.refresh_at)
+                .min()
                 .map_or_else(crossbeam_channel::never, |t| {
                     crossbeam_channel::after(t.saturating_duration_since(Instant::now()))
                 });

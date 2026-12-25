@@ -25,6 +25,8 @@ Versions are pinned in `tests/tools/fixtures.py`. It writes compiler paths under
 
 The stdio test `completion_documentation_follows_overrides_and_live_edits` checks overloads, inheritance, comment formatting and document versions. `archives.py` checks documentation and definitions against multi-release source JARs. The headless Spark test resolves an inherited Scala comment from a Java completion and a hover.
 
+The stdio suite opens 120 Java documents, requests diagnostics for all of them and requests an import edit before receiving any replies. It checks every response and the refresh notifications. A second test closes an unsaved dependency and verifies that the editor is prompted to update the remaining caller's diagnostics.
+
 The insert-mode test opens Neovim's built-in completion menu, selects Java methods and constructors and verifies the edited buffer, arguments, imports, cursor placement and cancellation. The headless Neovim test also selects type and parameter creation through `vim.lsp.buf.code_action`. It checks cancellation, document changes, a destination created during preview, navigation to the new class, grouped undo and refusal to delete a modified file.
 
 Run individual optional tests with `cargo test --release NAME -- --ignored`. For example, `gradle_` tests generated sources and source-set classpaths. `reactor_links_sources` exercises a clean Maven reactor. `clean_bsp_without_descriptor` runs sbt discovery. `automatic_maven_source_download` checks source lookup from a fresh repository.
