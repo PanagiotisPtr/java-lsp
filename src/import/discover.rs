@@ -197,6 +197,37 @@ impl Plan {
                 hash.update(&cache::stamp(path).unwrap_or_default().to_le_bytes());
             }
         }
+        // Linked checkouts can be outside the initial directory walk.
+        if let Some(model) = model {
+            let real = self
+                .root
+                .canonicalize()
+                .unwrap_or_else(|_| self.root.clone());
+            let linked = model
+                .iter()
+                .flat_map(|t| std::iter::once(&t.dir).chain(&t.build_root))
+                .filter(|dir| !dir.starts_with(&real) && !dir.starts_with(&self.root))
+                .collect::<BTreeSet<_>>();
+            for dir in linked {
+                for file in [
+                    "settings.gradle",
+                    "settings.gradle.kts",
+                    "build.gradle",
+                    "build.gradle.kts",
+                    "gradle.properties",
+                    "gradle/libs.versions.toml",
+                    "pom.xml",
+                    "build.sbt",
+                    "project/build.properties",
+                ] {
+                    hash.update(
+                        &cache::stamp(&dir.join(file))
+                            .unwrap_or_default()
+                            .to_le_bytes(),
+                    );
+                }
+            }
+        }
         *hash.finalize().as_bytes()
     }
 

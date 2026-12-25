@@ -104,6 +104,33 @@ def missing_artifact(root, cache, docs, repo):
     print("Maven partial classpath and offline recovery without a project edit passed")
 
 
+def linked(root, cache):
+    _, _, old, app, check = make(root)
+    lib = root.parent / "sibling"
+    (root / "lib").rename(lib)
+    pom = root / "pom.xml"
+    pom.write_text(pom.read_text().replace("<module>lib", "<module>../sibling"))
+    pom = lib / "pom.xml"
+    pom.write_text(pom.read_text().replace("</parent>", f"<relativePath>../{root.name}/pom.xml</relativePath></parent>"))
+    fixture = lib / old.relative_to(root / "lib")
+    for mode in "fresh", "cached", "untrusted":
+        with Lsp(root=root, cache=cache, options={"trusted": mode != "untrusted",
+                 "offline": True, "watchFiles": False}) as client:
+            if mode == "fresh":
+                imported(client, "Imported 4 ")
+            else:
+                assert "4 cached" in client.ready()["message"]
+            assert not model(client, app, "lib.Fixture")["source"]
+            m = model(client, check, "lib.Fixture")
+            if mode == "untrusted":
+                assert m["incomplete"] and not m["source"], m
+            else:
+                assert not m["incomplete"] and not errors(client, check), m
+                locate(client, check, "Fixture", fixture)
+                assert model(client, fixture)["release"] == 17
+    print("Maven sibling module navigation, classifier visibility, cache and trust passed")
+
+
 def verify(root, cache, offline):
     repo = ROOT / "repo"
     os.environ["JAVA_TOOL_OPTIONS"] = f'"-Dmaven.repo.local={repo}"'
@@ -167,3 +194,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work:
         base = Path(work).resolve()
         verify(base / "reactor", base / "cache", args.offline)
+        linked(base / "aggregator", base / "cache")

@@ -1,5 +1,6 @@
 //! Build complete immutable workspace views off the protocol thread. A snapshot
 //! is always installed as a unit. The protocol thread preserves open overlays.
+mod linked;
 mod local;
 use crate::{
     binary::Libraries,
@@ -25,6 +26,7 @@ pub struct Root {
     pub release: Option<u8>,
     pub jdk: Option<PathBuf>,
     excluded: Vec<PathBuf>,
+    peers: Vec<PathBuf>,
 }
 
 impl Root {
@@ -68,6 +70,7 @@ impl Root {
             release,
             jdk,
             excluded: vec![],
+            peers: vec![],
         })
     }
 
@@ -83,6 +86,9 @@ impl Root {
             .collect::<Vec<_>>();
         for (root, base) in roots.iter_mut().zip(&paths) {
             for other in &paths {
+                if other != base && !root.peers.contains(other) {
+                    root.peers.push(other.clone());
+                }
                 if let Ok(rel) = other.strip_prefix(base)
                     && !rel.as_os_str().is_empty()
                 {
@@ -110,6 +116,9 @@ pub struct Folder {
     pub root: Root,
     locals: Vec<Local>,
     primary: Local,
+    linked: Vec<String>,
+    pub watches: BTreeMap<PathBuf, bool>,
+    additional: Vec<String>,
     pub targets: Vec<Target>,
     pub builds: Vec<PathBuf>,
     stale: BTreeSet<PathBuf>,
@@ -242,6 +251,9 @@ impl Snapshot {
                 root: root.clone(),
                 locals,
                 primary,
+                linked: vec![],
+                watches: BTreeMap::new(),
+                additional: vec![],
                 builds: plans.iter().map(|p| p.root.clone()).collect(),
                 targets: vec![],
                 stale: BTreeSet::new(),
@@ -267,11 +279,7 @@ impl Snapshot {
                     work.push(plan)
                 }
             }
-            if !folder.targets.is_empty() {
-                let extra = Project::generated(&root.path, &folder.targets, &root.excluded);
-                view.files.extend(extra.files);
-                folder.incomplete |= extra.incomplete;
-            }
+            folder.attach_sources(&mut view.files);
             view.folders.push(folder);
         }
         view.fallback = if view.folders.len() == 1 {
@@ -317,10 +325,7 @@ impl Snapshot {
                 }
             }
             if updated {
-                let extra =
-                    Project::generated(&folder.root.path, &folder.targets, &folder.root.excluded);
-                folder.incomplete |= extra.incomplete;
-                self.files.extend(extra.files);
+                folder.attach_sources(&mut self.files);
             }
         }
         count
@@ -332,6 +337,13 @@ pub fn folder<'a>(folders: &'a [Folder], uri: &str) -> Option<&'a Folder> {
         .iter()
         .filter(|s| uri.starts_with(&s.root.uri) && !s.root.excludes(uri))
         .max_by_key(|s| s.root.uri.len())
+        .or_else(|| {
+            let mut owners = folders
+                .iter()
+                .filter(|s| s.linked.iter().any(|r| uri.starts_with(r)));
+            let owner = owners.next()?;
+            owners.next().is_none().then_some(owner)
+        })
 }
 
 pub fn share_workspace(folders: &[Folder], a: &str, b: &str) -> bool {

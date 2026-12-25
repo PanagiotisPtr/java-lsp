@@ -13,7 +13,7 @@ use lsp_server::{Connection, Message, Notification, Request, RequestId, Response
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     sync::{
         Arc,
@@ -132,7 +132,8 @@ struct Server<'c> {
     attempted: HashSet<PathBuf>,
     progress: bool,
     progress_token: Option<(String, bool)>,
-    watchers: Vec<RecommendedWatcher>,
+    watcher: Option<RecommendedWatcher>,
+    paths: BTreeMap<PathBuf, bool>,
     watched: Sender<()>,
     dynamic: bool,
     pull: bool,
@@ -249,7 +250,8 @@ pub fn serve(conn: &Connection) -> Result<()> {
         attempted: HashSet::new(),
         progress: caps["window"]["workDoneProgress"] == true,
         progress_token: None,
-        watchers: vec![],
+        watcher: None,
+        paths: BTreeMap::new(),
         watched,
         pull: caps["textDocument"]["diagnostic"].is_object(),
         refresh: caps["workspace"]["diagnostics"]["refreshSupport"] == true,
@@ -281,28 +283,69 @@ impl Server<'_> {
             ]);
             self.send(Request::new("java-lsp/register".to_owned().into(),"client/registerCapability".into(),
                 json!({"registrations":[{"id":"java-lsp/watch","method":"workspace/didChangeWatchedFiles","registerOptions":{"watchers":watchers}}]})))?;
-        } else if self.options["watchFiles"] != false {
-            self.watchers.clear();
-            for root in &self.roots {
-                let tx = self.watched.clone();
-                let mut watcher =
-                    match notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-                        if let Ok(e) = res
-                            && !e.kind.is_access()
-                            && e.paths.iter().any(|p| workspace::watch(p))
-                        {
-                            let _ = tx.try_send(());
-                        }
-                    }) {
-                        Ok(w) => w,
-                        Err(_) => continue,
-                    };
-                if watcher.watch(&root.path, RecursiveMode::Recursive).is_ok() {
-                    self.watchers.push(watcher)
-                }
-            }
+        } else {
+            self.watch_files();
         }
         Ok(())
+    }
+
+    fn watch_files(&mut self) {
+        if self.options["watchFiles"] == false {
+            return;
+        }
+        let mut paths = BTreeMap::new();
+        if !self.dynamic {
+            paths.extend(self.roots.iter().map(|r| (r.path.clone(), true)));
+        }
+        // Client workspace globs do not necessarily include linked projects.
+        for folder in self.world.folders.iter() {
+            paths.extend(
+                folder
+                    .watches
+                    .iter()
+                    .map(|(p, recursive)| (p.clone(), *recursive)),
+            );
+        }
+        if self.paths == paths {
+            return;
+        }
+        if paths.is_empty() {
+            self.paths.clear();
+            self.watcher = None;
+            return;
+        }
+        let shallow: HashSet<_> = paths
+            .iter()
+            .filter(|(_, r)| !**r)
+            .map(|(p, _)| p.clone())
+            .collect();
+        let tx = self.watched.clone();
+        let Ok(mut watcher) =
+            notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+                if let Ok(e) = res
+                    && !e.kind.is_access()
+                    && e.paths.iter().any(|p| {
+                        workspace::watch(p)
+                            || p.parent().is_some_and(|parent| shallow.contains(parent))
+                                && p.is_dir()
+                    })
+                {
+                    let _ = tx.try_send(());
+                }
+            })
+        else {
+            return;
+        };
+        paths.retain(|p, recursive| {
+            let mode = if *recursive {
+                RecursiveMode::Recursive
+            } else {
+                RecursiveMode::NonRecursive
+            };
+            watcher.watch(p, mode).is_ok()
+        });
+        self.paths = paths;
+        self.watcher = Some(watcher);
     }
 
     fn schedule(&mut self, force: bool) {
@@ -397,6 +440,7 @@ impl Server<'_> {
         world.folders = Arc::new(view.folders);
         world.libs = view.fallback;
         world.ready = !busy;
+        self.watch_files();
         self.changed(true)?;
         if let Some(count) = imported {
             if view.failed != 0 {

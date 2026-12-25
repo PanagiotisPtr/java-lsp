@@ -59,7 +59,7 @@ gradle.projectsEvaluated {
                     } catch (Exception ignored) {}
                     def paths = { files -> files.collect { it.absolutePath } }
                     model.add([dir:module.projectDir.absolutePath, buildRoot:root.projectDir.absolutePath, scope:s.name,
-                        roots:paths(s.allSource.srcDirs), generated:paths(generated), outputs:paths(classes),
+                        roots:paths((s.allSource.srcDirs - s.resources.srcDirs) + s.java.srcDirs), generated:paths(generated), outputs:paths(classes),
                         classpath:paths(cp), unresolved:missing, jdk:home, release:release ?: (target?.isInteger()?target.toInteger():null),
                         preview:compile?.options?.compilerArgs?.contains('--enable-preview') ?: false,
                         scala:scala?.name?.tokenize('-')?.last()?.minus('.jar'),

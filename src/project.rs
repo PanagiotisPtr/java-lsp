@@ -86,7 +86,12 @@ impl Project {
             root
         }
     }
-    pub fn generated(root: &Path, targets: &[crate::import::Target], excluded: &[PathBuf]) -> Self {
+    pub fn generated(
+        root: &Path,
+        targets: &[crate::import::Target],
+        excluded: &[PathBuf],
+        linked: &[PathBuf],
+    ) -> Self {
         let mut p = Self::default();
         let dirs: std::collections::BTreeSet<_> = targets
             .iter()
@@ -110,6 +115,11 @@ impl Project {
             {
                 p.scan(root, path, 0, excluded);
             }
+        }
+        // Linked project roots have already been checked by the importer.
+        // Discover only the declared sources, never new builds from here.
+        for path in linked {
+            p.scan(path, path, 0, excluded);
         }
         p.paths.sort();
         p.paths.dedup();

@@ -27,12 +27,14 @@ All keys go in `initializationOptions`. Omit settings for automatic discovery.
 | `preview` | Boolean for preview API access in unmanaged files. Build targets use their preview flag. Enabling this does not add unsupported preview syntax. |
 | `kotlinVersion`, `scalaVersion` | Optional strings for language versions. Explicit settings precede target, source directive and library inference. |
 | `kotlinModule`, `kotlinFlags` | Module name for JVM name mangling and an array of Kotlin feature flags. |
-| `watchFiles` | Set to `false` to disable fallback filesystem watching. A client with dynamic registration supplies watched-file events. |
+| `watchFiles` | Set to `false` to disable server-side filesystem watching. A client with dynamic registration supplies events for its own workspace folders. |
 | `disabledInspections`, `ignoredSizeTypes` | Lists of inspection identifiers and fully qualified types to ignore for the collection size inspection. |
 
 Local analysis and `--inspect` check `.java-version`, `.sdkmanrc`, `.tool-versions`, `.mise.toml` and `mise.toml` in the project root, in that order. A recognized Java major version selects the API level. Version-manager commands and paths in these files are ignored. The server looks for a matching installed JDK or uses a newer JDK’s `ct.sym`. A version pin also supplies a default for imported targets that specify neither a toolchain nor a release.
 
 When trust is unspecified, handle `window/showMessageRequest` for each unfamiliar build root. Only the explicit **Trust and import** response allows execution. A separately opened nested workspace folder has its own trust decision. Automatic discovery in its parent skips it, even after the client removes it during the session. A trusted build may still run arbitrary project code, including scripts explicitly referenced in other directories, even in offline mode. Keep credentials and proxy settings in the existing build environment.
+
+A trusted Gradle or Maven import can link a module in a sibling checkout. The server indexes the declared source directories inside that module and watches them for changes, including when a client supplies events only for the open folder. It skips unrelated directories, symlink escapes and modules owned by a separate workspace folder. If you reopen the project without trust, cached build targets remain available but the server skips external source scans and marks affected targets incomplete.
 
 Through `workspace/executeCommand`, send `javaLsp.trust` with the root URI as its first argument, `javaLsp.reload` with no arguments, or `javaLsp.offline` with a boolean. Trust is session-local. Reload forces a scan and reimport of trusted builds. Quitting the server clears in-memory trust. `javaLsp.showCause` and `javaLsp.ignoreSizeType` are also used by returned code actions.
 

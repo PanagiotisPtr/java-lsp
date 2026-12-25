@@ -1,6 +1,7 @@
 """Import clean projects over stdio. Keep the workspace, model and user tooling separate."""
 import subprocess
 import tempfile
+import time
 import zipfile
 from urllib.parse import unquote, urlparse
 from pathlib import Path
@@ -28,6 +29,78 @@ def locate(client, path, needle, dest, token=None):
     result = client.call("textDocument/definition", at(path.as_uri(), path.read_text(), needle))
     assert result and result["uri"] == dest.as_uri(), (needle, result, dest)
     assert result["range"]["start"] == at("", dest.read_text(), token or needle)["position"], result
+
+
+def linked(root, cache):
+    lib = root.parent / "sibling"
+    settings = write(root / "settings.gradle", "rootProject.name='shop'\nincludeBuild('../sibling')\n")
+    build = write(root / "build.gradle", "plugins { id 'java' }\ndependencies { implementation 'demo:tool:1.0' }\n")
+    write(lib / "settings.gradle", "rootProject.name='tool'\n")
+    config = write(lib / "build.gradle", """plugins { id 'java-library' }
+group='demo'
+version='1.0'
+tasks.withType(JavaCompile).configureEach { options.release=11 }
+sourceSets.main.java.srcDirs('alias', 'optional/code')
+""")
+    helper = write(lib / "src/main/java/example/Helper.java",
+                   "package example; public class Helper { public static int run(){return 2;} }")
+    app = write(root / "src/main/java/example/Job.java",
+                "package example; public class Job { int test(){return Helper.run();} }")
+    write(lib / "misc/Secret.java", "package misc; public class Secret {}")
+    write(lib / "src/main/resources/SecretData.java", "class SecretData {}")
+    other = write(root.parent / "unrelated/Secret.java", "package unrelated; public class Secret {}")
+    (lib / "alias").symlink_to(other.parent)
+
+    def start(trusted=True, watch=False):
+        caps = {"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": True}}}
+        return Lsp(root=root, cache=cache, caps=caps,
+                   options={"trusted": trusted, "offline": True, "watchFiles": watch})
+
+    def check(client, release=11):
+        assert model(client, helper)["release"] == release
+        m = model(client, app, "example.Helper")
+        assert m["origin"] == "source" and not m["incomplete"], m
+        assert m["dependencyTarget"] in m["sourceDependencies"]
+        locate(client, app, "run", helper)
+        assert not client.call("workspace/symbol", {"query": "Secret"})
+        assert not [d for d in client.diagnostics(app.as_uri()) if d["severity"] == 1]
+
+    with start() as client:
+        imported(client, "Imported 4 ")
+        check(client)
+    with start(False) as client:
+        assert "4 cached" in client.ready()["message"]
+        m = model(client, app, "example.Helper")
+        assert m["source"] is None and m["incomplete"], m
+        assert not client.call("workspace/symbol", {"query": "Helper"})
+
+    def wait_for(predicate):
+        end = time.monotonic() + 15
+        while not predicate():
+            assert time.monotonic() < end, client.notes[-6:]
+            time.sleep(.04)
+
+    with start(watch=True) as client:
+        assert "4 cached" in client.ready()["message"]
+        check(client)
+        helper.write_text("\n" + helper.read_text())
+        position = at(app.as_uri(), app.read_text(), "run")
+        wait_for(lambda: client.call("textDocument/definition", position)["range"]["start"]["line"] == 1)
+        new = write(lib / "optional/code/example/NewApi.java", "package example; public class NewApi {}")
+        wait_for(lambda: model(client, app, "example.NewApi")["origin"] == "source")
+        assert model(client, app, "example.NewApi")["source"]["uri"] == new.as_uri()
+        config.write_text(config.read_text().replace("release=11", "release=17"))
+        wait_for(lambda: model(client, helper)["release"] == 17)
+        check(client, 17)
+        client.open(helper.as_uri(), helper.read_text())
+        client.change(helper.as_uri(), helper.read_text().replace("run()", "other()"), 2)
+        assert any("run" in d["message"] for d in client.diagnostics(app.as_uri()))
+    settings.write_text("rootProject.name='shop'\n")
+    build.write_text("plugins { id 'java' }\n")
+    with start() as client:
+        imported(client, "Imported 2 ")
+        assert not client.call("workspace/symbol", {"query": "Helper"})
+    print("Linked builds passed clean navigation, trust boundaries, watched edits, release changes and removal")
 
 
 def composite(root, cache):
@@ -267,3 +340,4 @@ if __name__ == "__main__":
         eclipse(base / "eclipse", base / "cache")
         composite(base / "app", base / "cache")
         partial(base / "partial", base / "cache")
+        linked(base / "linked", base / "cache")
