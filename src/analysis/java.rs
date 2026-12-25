@@ -451,7 +451,7 @@ impl World {
         }
         (inputs, partial)
     }
-    pub(super) fn library_arc(&self, uri: &str) -> &Arc<Libraries> {
+    pub(crate) fn library_arc(&self, uri: &str) -> &Arc<Libraries> {
         if let Some(folder) = self.folder(uri) {
             folder.target(uri).map_or(&folder.libs, |t| &t.libraries)
         } else {

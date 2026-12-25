@@ -40,6 +40,43 @@ impl View {
         cx
     }
 
+    // Use the contextual interface when the lambda body or method
+    // reference itself is unresolved. The failed expression has no type.
+    pub(in crate::analysis) fn functional_signature(
+        &self,
+        f: &File,
+        bytes: std::ops::Range<usize>,
+    ) -> Option<(Vec<String>, String)> {
+        let arena = &self.db.unit(self.id)?.arena;
+        let sema = self.db.unit_sema(self.id)?;
+        let id = arena
+            .exprs
+            .iter()
+            .rev()
+            .find(|e| {
+                let r = arena.expr_span(e.id).range;
+                self.original(r.start, r.end).as_ref() == Some(&bytes)
+            })?
+            .id;
+        let table = self.db.symbols().for_file(self.id);
+        let inferred;
+        let sam = if let Some(lambda) = sema.lambda_targets.get(&id) {
+            lambda
+        } else {
+            let cx = self.inference(f, arena, sema);
+            inferred = table.resolve_functional_interface(
+                cx.targets.get(&id).unwrap_or_else(|| sema.get_type(id)),
+            )?;
+            &inferred
+        };
+        let args = sam
+            .sam_param_types
+            .iter()
+            .map(|t| self.display(t))
+            .collect();
+        Some((args, self.display(&sam.sam_return_type)))
+    }
+
     pub(super) fn inferred(&self, f: &File, id: ExprId) -> Option<&Type> {
         self.refinements(f).types.get(&id)
     }

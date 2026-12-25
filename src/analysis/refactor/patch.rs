@@ -51,6 +51,7 @@ impl Draft {
 #[derive(Default)]
 pub(in crate::analysis) struct Patch {
     docs: BTreeMap<String, Draft>,
+    signature: Option<Symbol>,
     pub watch: BTreeSet<String>,
     pub lexical: bool,
     external_move: bool,
@@ -96,6 +97,10 @@ impl Patch {
     // the same code and text is accounted for exactly once.
     pub fn repair(&mut self, f: &File, diagnostic: &Value) {
         self.docs.entry(f.uri.clone()).or_default().repaired = Some(diagnostic.clone());
+    }
+    pub fn signature(&mut self, f: &File, i: usize) {
+        self.signature = Some(Symbol::Source(f.uri.clone(), i));
+        self.watch.insert(f.text.name(i).into());
     }
     pub fn check(&mut self, f: &File, i: usize) {
         self.docs
@@ -200,7 +205,21 @@ impl Patch {
                 let actual = new
                     .at(j)
                     .filter(|e| e.precise && e.issue.is_none())
-                    .and_then(|e| Symbol::binding(after, next, j, &e));
+                    .and_then(|e| {
+                        // An implicit constructor is identified by its class.
+                        // Preserve that identity when it becomes explicit.
+                        // Already explicit overloads must still match exactly.
+                        if !required
+                            && e.member
+                                .as_ref()
+                                .is_some_and(|m| m.m.flags.contains(Flags::CTOR))
+                            && let Some(key) = Symbol::of(after, next, j, &e)
+                            && Some(&key) == expected.as_ref()
+                        {
+                            return Some(key);
+                        }
+                        Symbol::binding(after, next, j, &e)
+                    });
                 if actual.is_none() || actual != expected {
                     return Err("The edit would change or lose a binding");
                 }
@@ -236,11 +255,29 @@ impl Patch {
     }
 
     pub fn validate(
-        self,
+        mut self,
         search: &Search,
         check: impl FnOnce(&World) -> Result<(), &'static str>,
     ) -> Result<Value, &'static str> {
         let w = search.w;
+        // A signature quick fix may compile by itself and still invalidate a
+        // caller. Recheck known users, including closed files and aliases.
+        if let Some(key) = self.signature.take() {
+            let keys = search.family(key)?;
+            if keys.len() != 1 {
+                return Err("Changing the signature would break an override");
+            }
+            for hit in search.hits(&keys, None, false)? {
+                if !hit.declaration
+                    && !self
+                        .docs
+                        .get(&hit.file.uri)
+                        .is_some_and(|d| d.repaired.is_some())
+                {
+                    self.check(hit.file, hit.token);
+                }
+            }
+        }
         let mut after = w.clone();
         after.java_cache = Default::default();
         for (uri, doc) in &self.docs {

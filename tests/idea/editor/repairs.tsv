@@ -41,3 +41,67 @@ repair	36	Change 1st parameter of method 'take' from 'int' to 'long'
 repair	36	Change parameter 'n' type to 'int'
 repair	36	Create method 'take' in 'Repairs'
 repair	37	Create method 'process' in 'Helper in Repairs'
+repair	39	Create method 'count' in 'Repairs'
+repair	40	Create method 'factor' in 'Repairs'
+repair	41	Import static method 'sun.security.ssl.SSLScope.nameOf()'
+repair	41	Qualify static call 'sun.security.ssl.SSLScope.nameOf()'
+repair	41	Create method 'nameOf' in 'Repairs'
+repair	42	Create method 'sizeOf' in 'Repairs'
+repair	43	Create method 'runWork' in 'Repairs'
+repair	44	Create method 'convertValue' in 'Repairs'
+repair	46	Create method 'fetch' in 'Repairs'
+repair	47	Import static method...
+repair	47	Qualify static call...
+repair	47	Create method 'lookup' in 'Repairs'
+repair	48	Create method 'select' in 'Repairs'
+repair	49	Import static method...
+repair	49	Qualify static call...
+repair	49	Create method 'check' in 'Repairs'
+repair	50	Create method 'logItem' in 'Repairs'
+repair	51	Make 'map()' return 'java.util.List<java.lang.Object>' or ancestor
+repair	51	Cast argument to 'Function<? super String, ?>'
+repair	51	Create method 'lengthOf' in 'Repairs'
+repair	52	Create method 'twice'
+repair	53	Change parameter 'x' type to 'String'
+repair	53	Adapt using 'toString()'
+repair	53	Wrap using 'String.valueOf()'
+repair	53	Cast expression to 'java.lang.String'
+repair	53	Make 'typeCast()' return 'java.lang.Object'
+repair	54	Change parameter 'text' type to 'long'
+repair	54	Wrap using 'Long.parseLong()'
+repair	54	Make 'parse()' return 'java.lang.String' or ancestor
+repair	55	Adapt using 'Math.toIntExact()'
+repair	55	Cast expression to 'int'
+repair	55	Make 'expression()' return 'long'
+repair	56	Wrap using 'Boolean.parseBoolean()'
+repair	56	Replace '=' with '=='
+repair	56	Make 'compareText()' return 'java.lang.String' or ancestor
+repair	57	Import static method 'java.lang.Integer.parseInt()'
+repair	57	Qualify static call 'java.lang.Integer.parseInt()'
+repair	57	Create method 'parseInt' in 'Repairs'
+repair	58	Import static method...
+repair	58	Qualify static call...
+repair	58	Create method 'max' in 'Repairs'
+repair	59	Import static method 'java.lang.System.getenv()'
+repair	59	Qualify static call 'java.lang.System.getenv()'
+repair	59	Create method 'getenv' in 'Repairs'
+repair	61	Create constructor
+repair	61	Remove redundant arguments
+repair	66	Change parameter 'arg' type to 'String'
+repair	66	Adapt using 'toString()'
+repair	66	Wrap using 'String.valueOf()'
+repair	66	Cast expression to 'java.lang.String'
+repair	66	Change variable 'value' type to 'Object'
+repair	67	Add 'return' statement
+repair	67	Make 'required()' return 'void'
+repair	68	Add 'return' statement
+repair	68	Make 'value()' return 'void'
+repair	69	Add exception to method signature
+repair	69	Surround with try/catch
+repair	70	Add 'catch' clause(s)
+repair	70	Add 'IOException' to catch with 'IllegalStateException'
+repair	70	Add exception to method signature
+repair	70	Surround with try/catch
+repair	71	Surround with try/catch
+repair	73	Create method 'outerCall'
+repair	75	Initialize variable 'level'

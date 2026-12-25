@@ -543,3 +543,136 @@ Runnable fail(boolean x){if (x) {int branchCount=1;} return ()-> System.out.prin
     );
     c.shutdown()
 }
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn compiler_fixes_rebind_unsaved_targets_and_preserve_existing_construction() {
+    let mut c = Client::start(Value::Null, Value::Null);
+    c.ready();
+    let dst = "file:///example/items/Item.java";
+    let class = "package items;\r\npublic class Item {}\r\n";
+    c.open(dst, class);
+    let code = r#"package user; import items.Item;
+class Use {
+    Item empty = new Item();
+    Item get(){return new Item(getName());}
+    String getName() {return "ok";}
+}"#;
+    c.open(J, code);
+    let fixes = actions(&mut c, J, code, "Item(getName", "quickfix");
+    assert!(
+        !fixes
+            .iter()
+            .any(|a| a["title"] == "Remove redundant arguments"),
+        "would discard getName()"
+    );
+    let fix = fixes
+        .iter()
+        .find(|a| a["title"] == "Create constructor")
+        .unwrap();
+    let docs = fix["edit"]["documentChanges"].as_array().unwrap();
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0]["textDocument"], json!({"uri":dst,"version":1}));
+    let new_class = apply(class, &docs[0]["edits"]);
+    assert!(
+        new_class.contains("public Item() {}") && new_class.contains("public Item(String value)"),
+        "{new_class}"
+    );
+    assert!(!new_class.replace("\r\n", "").contains('\n'));
+    c.change(dst, 2, json!([{"text":new_class}]));
+    assert!(actions(&mut c, J, code, "Item(getName", "quickfix").is_empty());
+    assert_eq!(
+        c.call("textDocument/diagnostic", json!({"textDocument":{"uri":J}}))["items"],
+        json!([])
+    );
+    c.shutdown()
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn compiler_fixes_only_offer_accessible_static_overloads_with_compatible_results() {
+    let mut c = Client::start(Value::Null, Value::Null);
+    c.ready();
+    for (name, body) in [
+        (
+            "Maths",
+            "public class Maths { public static int twice(int n){return n*2;} }",
+        ),
+        (
+            "DoubleMaths",
+            "public class DoubleMaths { public static double twice(int n){return n*2;} }",
+        ),
+        (
+            "Local",
+            "class Local { public static int twice(int n){ return n*2; } }",
+        ),
+        (
+            "Hidden",
+            "public class Hidden { private static int twice(int n){ return n*2; } }",
+        ),
+    ] {
+        c.open(
+            &format!("file:///example/items/{name}.java"),
+            &format!("package items; {body}"),
+        );
+    }
+    let code =
+        "package user; class Use { int value(int a){return twice(a);} double pi(){return PI;} }";
+    c.open(J, code);
+    let fixes = actions(&mut c, J, code, "twice", "quickfix");
+    let alternatives = fixes
+        .iter()
+        .filter_map(|a| a["title"].as_str().filter(|s| s.contains("static ")))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        alternatives,
+        [
+            "Import static method 'items.Maths.twice()'",
+            "Qualify static call 'items.Maths.twice()'"
+        ]
+    );
+    let fixes = actions(&mut c, J, code, "PI;", "quickfix");
+    assert!(
+        fixes
+            .iter()
+            .any(|a| a["title"] == "Import static field 'java.lang.Math.PI'"),
+        "{fixes:?}"
+    );
+    c.shutdown()
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn compiler_fixes_skip_signature_changes_that_break_a_caller() {
+    let mut c = Client::start(Value::Null, Value::Null);
+    c.ready();
+    let code = "import java.nio.file.*; class Reader { String read(Path p) { return Files.readString(p); } }";
+    let caller = "class Caller { String load(Reader r, java.nio.file.Path p) {return r.read(p);} }";
+    let target = "file:///example/Caller.java";
+    c.open(J, code);
+    c.open(target, caller);
+    for handled in [false, true] {
+        if handled {
+            c.change(
+                target,
+                2,
+                json!([{"text":caller.replace("p) {","p) throws java.io.IOException {")}]),
+            );
+        }
+        let fixes = actions(&mut c, J, code, "readString", "quickfix");
+        assert!(
+            fixes
+                .iter()
+                .any(|a| a["title"] == "Surround with try/catch"),
+            "{fixes:?}"
+        );
+        assert_eq!(
+            fixes
+                .iter()
+                .any(|a| a["title"] == "Add exception to method signature"),
+            handled,
+            "{fixes:?}"
+        );
+    }
+    c.shutdown()
+}

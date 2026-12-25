@@ -14,7 +14,7 @@ from idea import BASE, BUILD, setup
 from lsp import Lsp, at, apply_edits, position
 
 EDITOR = BASE / "editor"
-EXPECTED = (EDITOR / "expected.tsv").read_text().splitlines()
+EXPECTED = sorted((EDITOR / "expected.tsv").read_text().splitlines() + (EDITOR / "repairs.tsv").read_text().splitlines())
 
 
 def run_ide(idea, work):
@@ -281,6 +281,8 @@ if __name__ == "__main__":
                 args.work.mkdir()
             run_ide(args.idea.resolve(), (args.work or Path(tmp)).resolve())
     else:
+        import repairs
         compare()
         variants()
+        repairs.verify()
 

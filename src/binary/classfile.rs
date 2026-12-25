@@ -574,6 +574,48 @@ impl BinaryClass {
         }
     }
 }
+// Walk member headers without decoding descriptors, code or annotations.
+fn headers(b: &mut Bytes<'_>, mut visit: impl FnMut(bool, usize, usize)) -> Option<()> {
+    for field in [true, false] {
+        for _ in 0..b.u16()? {
+            let bits = b.u16()?;
+            let name = b.u16()?;
+            b.take(2)?;
+            visit(field, bits, name);
+            for _ in 0..b.u16()? {
+                b.take(2)?;
+                let len = b.u32()? as usize;
+                b.take(len)?;
+            }
+        }
+    }
+    Some(())
+}
+pub(super) fn statics(bytes: &[u8], mut add: impl FnMut(bool, &str)) -> Option<()> {
+    let mut b = Bytes(bytes);
+    if b.u32()? != 0xcafebabe {
+        return None;
+    }
+    b.take(4)?;
+    let cp = Pool::parse(&mut b)?;
+    let class = Flags::from_bits_truncate(b.u16()? as u64);
+    if class.intersects(Flags::SYNTHETIC | Flags::PRIVATE) {
+        return None;
+    }
+    b.take(4)?;
+    let interfaces = b.u16()?;
+    b.take(interfaces * 2)?;
+    headers(&mut b, |field, bits, index| {
+        let flags = Flags::from_bits_truncate(bits as u64);
+        if flags.contains(Flags::STATIC)
+            && !flags.intersects(Flags::SYNTHETIC | Flags::PRIVATE)
+            && let Some(name) = cp.text(index)
+            && !name.starts_with('<')
+        {
+            add(field, name);
+        }
+    })
+}
 pub(super) fn access(bytes: &[u8]) -> Option<Flags> {
     let mut b = Bytes(bytes);
     if b.u32()? != 0xcafebabe {
@@ -605,16 +647,7 @@ pub(super) fn access(bytes: &[u8]) -> Option<Flags> {
     b.take(2)?;
     let interfaces = b.u16()?;
     b.take(interfaces * 2)?;
-    for _ in 0..2 {
-        for _ in 0..b.u16()? {
-            b.take(6)?;
-            for _ in 0..b.u16()? {
-                b.take(2)?;
-                let len = b.u32()? as usize;
-                b.take(len)?;
-            }
-        }
-    }
+    headers(&mut b, |_, _, _| {})?;
     let attrs = Attributes::parse(&mut b, &cp, this)?;
     // A dollar in a filename alone does not establish a member class.
     if inner && !attrs.nested {

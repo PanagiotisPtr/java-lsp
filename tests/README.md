@@ -54,6 +54,8 @@ python3 tests/tools/spring.py
 
 For a specific native JDK, pass `--home /absolute/jdk` to `releases.py` and `bindings.py` without `--releases`. The former compares Java-visible platform methods. The latter compares types, descriptors, overloads, declarations and diagnostics at specific positions. Use the actual JDK, including its platform files. The `--release` sweep on JDK 25 and the per-JDK runs answer different questions.
 
+`editor.py` also runs `tests/tools/repairs.py`. It isolates errors from `tests/idea/editor/Repairs.java`, requests fixes over stdio, applies the versioned edits in memory and checks the resulting files with JDK 21. `repairs.tsv` contains the IDE's registered actions, including options that leave an isolated example invalid. The test records the exceptions and separately asserts additional server suggestions.
+
 The IDE replays compare the server with checked-in results in `tests/idea`. To regenerate independently on Linux, pass `--idea /path/to/idea` to each of `idea.py` and `editor.py`. Each creates a new IDE configuration. Use the [pinned build and profile](../docs/COMPATIBILITY.md) and a JDK 21. An optional `--work` path retains the raw results in a new directory. Review differences against compiler behavior before changing expected outcomes.
 
 For production inspection comparisons, use JDK 21 for both the server and the IDE. The compiler replays separately use Java 8 for Commons Lang and Java 17 for Spring.

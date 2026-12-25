@@ -1,0 +1,158 @@
+use super::*;
+
+fn default_value(ty: &str) -> &'static str {
+    match ty {
+        "boolean" => "false",
+        "char" => r"'\0'",
+        "byte" | "short" | "int" | "long" | "float" | "double" => "0",
+        _ => "null",
+    }
+}
+
+impl Repairs<'_> {
+    pub(super) fn initialize(&mut self, at: Node<'_>) -> Option<()> {
+        let f = self.f;
+        let t = &f.text;
+        let b = f
+            .binding(t.index(at.start_byte()))
+            .filter(|b| !b.parameter && b.value.is_empty())?;
+        let name = t.tokens.get(b.token)?;
+        let decl = node(f, &name.bytes()).ok()?.parent()?;
+        if decl.kind() != "variable_declarator"
+            || decl.parent()?.kind() != "local_variable_declaration"
+            || decl.child_by_field_name("value").is_some()
+        {
+            return None;
+        }
+        let at = decl.end_byte();
+        self.replace(
+            &format!("Initialize variable '{}'", t.name(b.token)),
+            at..at,
+            format!(" = {}", default_value(&b.ty)),
+        );
+        Some(())
+    }
+
+    pub(super) fn missing_return(&mut self, at: Node<'_>) -> Option<()> {
+        let f = self.f;
+        let t = &f.text;
+        let method =
+            parents(at).find(|p| matches!(p.kind(), "lambda_expression" | "method_declaration"))?;
+        let ty = method.child_by_field_name("type")?;
+        let body = method.child_by_field_name("body")?;
+        let stop = body.end_byte().checked_sub(1)?;
+        if t.source.as_bytes().get(stop) != Some(&b'}') {
+            return None;
+        }
+        let old = &t.source[ty.byte_range()];
+        let outer = indent(t, method.start_byte());
+        let unit = if outer.contains('\t') { "\t" } else { "    " };
+        let nl = t.line_ending();
+        let value = default_value(old);
+        let line = t.line_start(t.row(stop));
+        let (start, text) = if t.source[line..stop].trim().is_empty() {
+            (line, format!("{outer}{unit}return {value};{nl}"))
+        } else {
+            (stop, format!(" return {value}; "))
+        };
+        self.replace("Add 'return' statement", start..start, text);
+
+        // A return type change may discard constants or local reads.
+        // Never remove evaluation of a call or other observable operation.
+        let name = t.index(method.child_by_field_name("name")?.start_byte());
+        let mut patch = Patch::default();
+        for i in t.index(body.start_byte())..t.index(stop) {
+            if t.word(i) != "return" || t.word(i + 1) == ";" {
+                continue;
+            }
+            let stmt = node(f, &t.tokens[i].bytes()).ok()?;
+            if parents(stmt)
+                .find(|p| matches!(p.kind(), "lambda_expression" | "method_declaration"))
+                != Some(method)
+            {
+                continue;
+            }
+            let end = t.index(stmt.end_byte() - 1);
+            if stmt.kind() != "return_statement"
+                || t.word(end) != ";"
+                || !signature::pure(f, &(i + 1..end))
+            {
+                return None;
+            }
+            let span = t.tokens[i].end()..t.tokens[end].start();
+            if t.comments.iter().any(|c| span.contains(&c.start())) {
+                return None;
+            }
+            patch.edit(f, span, "").ok()?;
+        }
+        patch.edit(f, ty.byte_range(), "void").ok()?;
+        patch.signature(f, name);
+        self.fixes
+            .push((format!("Make '{}()' return 'void'", t.name(name)), patch));
+        Some(())
+    }
+
+    pub(super) fn constructor(&mut self, at: Node<'_>) -> Option<()> {
+        let f = self.f;
+        let t = &f.text;
+        let creation = parents(at).find(|p| p.kind() == "object_creation_expression")?;
+        let target = creation.child_by_field_name("type")?;
+        let i = t.index(target.start_byte());
+        let name = self.w.ty_at(f, i, &t.source[target.byte_range()]);
+        let (_, src, idx) = self.w.source(f, types::base(&name))?;
+        let class = src.classes.iter().find(|c| c.token == idx)?;
+        if !self.editable(src)
+            || class.flags.intersects(
+                Flags::INTERFACE | Flags::RECORD | Flags::ENUM | Flags::LOCAL | Flags::ANNOTATION,
+            )
+            || class.body.is_empty()
+            || src.text.word(class.body.end - 1) != "}"
+        {
+            return None;
+        }
+        let list = creation.child_by_field_name("arguments")?;
+        let open = t.index(list.start_byte());
+        let args = f.arguments(open, false)?;
+        if !args.is_empty()
+            && args.iter().all(|r| signature::pure(f, r))
+            && !t
+                .comments
+                .iter()
+                .any(|c| list.byte_range().contains(&c.start()))
+        {
+            self.replace("Remove redundant arguments", list.byte_range(), "()".into());
+        }
+        let view = self.w.java(f).filter(|v| !v.partial)?;
+        let params = self.parameters(src, &view, list)?;
+        let name = simple(&class.name);
+        let mut patch = Patch::default();
+        patch.watch.insert(name.into());
+        let mut additions = vec![];
+        // Declaring a constructor removes the default constructor. Preserve
+        // existing construction, including from code outside the workspace.
+        if !params.is_empty()
+            && !src.methods.iter().any(|m| {
+                m.owner == class.name && m.flags.contains(Flags::CTOR) && m.token != class.token
+            })
+        {
+            let access = if class.flags.contains(Flags::PUBLIC) {
+                "public "
+            } else if class.flags.contains(Flags::PRIVATE) {
+                "private "
+            } else if class.flags.contains(Flags::PROTECTED) {
+                "protected "
+            } else {
+                ""
+            };
+            additions.push(format!("{access}{name}() {{}}"));
+        }
+        let access = if f.pkg != src.pkg { "public " } else { "" };
+        additions.push(format!(
+            "{access}{name}({}) {{\n    throw new UnsupportedOperationException(\"{name}\");\n}}",
+            params.join(", ")
+        ));
+        src.insert_members(class, additions, &mut patch).ok()?;
+        self.fixes.push(("Create constructor".into(), patch));
+        Some(())
+    }
+}

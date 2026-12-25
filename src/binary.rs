@@ -149,6 +149,7 @@ pub struct Libraries {
     pub sources: BTreeMap<PathBuf, PathBuf>,
     pub versions: crate::languages::Versions,
     archives: Vec<Arc<Archive>>,
+    static_warm: std::sync::Once,
     builtins: std::sync::OnceLock<HashMap<String, Arc<BinaryClass>>>,
     packages: BTreeMap<String, Vec<usize>>,
     classes: Mutex<LruCache<String, Arc<BinaryClass>>>,
@@ -167,6 +168,7 @@ impl Default for Libraries {
             sources: Default::default(),
             versions: Default::default(),
             archives: vec![],
+            static_warm: std::sync::Once::new(),
             builtins: Default::default(),
             packages: BTreeMap::new(),
             classes: Mutex::new(lru(768)),
@@ -238,6 +240,37 @@ impl Libraries {
         })
     }
 
+    // Start only when Java is open in this target. Don't hold obsolete
+    // workspaces alive or delay indexing, completion or diagnostics.
+    pub fn warm_statics(self: &Arc<Self>) {
+        use rayon::prelude::*;
+        self.static_warm.call_once(|| {
+            let archives = self.archives.iter().map(Arc::downgrade).collect::<Vec<_>>();
+            rayon::spawn(move || {
+                let dir = crate::cache::subdir("statics-v1");
+                archives.into_par_iter().for_each(|weak| {
+                    if let Some(a) = weak.upgrade() {
+                        a.static_index(dir.as_deref());
+                    }
+                });
+            });
+        });
+    }
+    pub fn static_owners(
+        &self,
+        field: bool,
+        name: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Vec<&str> {
+        use rayon::prelude::*;
+        let key = crate::cache::hash((field, name)) as u32;
+        let dir = crate::cache::subdir("statics-v1");
+        self.archives
+            .par_iter()
+            .filter(|_| !cancel.load(std::sync::atomic::Ordering::Relaxed))
+            .flat_map_iter(|a| a.static_owners(key, dir.as_deref()))
+            .collect()
+    }
     pub fn matching(&self, prefix: &str) -> impl Iterator<Item = &str> {
         self.archives.iter().flat_map(move |a| a.matching(prefix))
     }

@@ -1,5 +1,8 @@
 //! Java fixes derived from current compiler errors. Validate the entire edit
 //! against an isolated revision, including when other errors remain.
+mod conversion;
+mod declarations;
+mod statics;
 use super::{extract::node, *};
 use crate::syntax::Class;
 use std::ops::Range;
@@ -31,6 +34,7 @@ struct Repairs<'a> {
     w: &'a World,
     f: &'a File,
     fixes: Vec<Fix>,
+    diagnostics: &'a [Value],
 }
 impl Search<'_> {
     pub(in crate::analysis) fn compiler_fixes(
@@ -58,9 +62,33 @@ impl Search<'_> {
             w: self.w,
             f,
             fixes: vec![],
+            diagnostics,
         };
         match diagnostic["code"].as_str() {
+            Some("J0300")
+                if diagnostic["message"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("might not have been initialized")) =>
+            {
+                r.initialize(at);
+            }
+            Some("J0301") if diagnostic["message"] == "missing return statement" => {
+                r.missing_return(at);
+            }
+            Some("J0201")
+                if diagnostic["message"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("no suitable constructor")) =>
+            {
+                r.constructor(at);
+            }
+            Some("J0200") => r.mismatch(at, diagnostic["message"].as_str().unwrap_or_default()),
             Some("J0100" | "J0201") => {
+                if diagnostic["code"] == "J0201" {
+                    r.arguments(at);
+                } else {
+                    r.statics(at, diagnostic["message"].as_str().unwrap_or_default(), self);
+                }
                 if let Some(fix) = r.create_member(at, diagnostic) {
                     r.fixes.push(fix);
                 }
@@ -93,6 +121,28 @@ impl Repairs<'_> {
     fn replace(&mut self, title: &str, span: Range<usize>, text: String) {
         let mut edit = Patch::default();
         if edit.edit(self.f, span, text).is_ok() {
+            self.fixes.push((title.to_owned(), edit));
+        }
+    }
+
+    fn editable(&self, src: &File) -> bool {
+        let w = self.w;
+        src.text.lang == Lang::Java
+            && !crate::sources::is_library(&src.uri)
+            && w.folder(&self.f.uri).map(|p| &p.root.uri) == w.folder(&src.uri).map(|p| &p.root.uri)
+            && w.target(&self.f.uri).map(|p| &p.set.id) == w.target(&src.uri).map(|p| &p.set.id)
+            && !w.target(&src.uri).is_some_and(|p| {
+                crate::file_path(&src.uri)
+                    .is_some_and(|path| p.set.generated.iter().any(|r| path.starts_with(r)))
+            })
+    }
+    fn signature(&mut self, f: &File, i: usize, title: &str, span: Range<usize>, text: String) {
+        if !self.editable(f) || f.text.source[span.clone()] == text {
+            return;
+        }
+        let mut edit = Patch::default();
+        if edit.edit(f, span, text).is_ok() {
+            edit.signature(f, i);
             self.fixes.push((title.to_owned(), edit));
         }
     }
@@ -167,11 +217,15 @@ impl Repairs<'_> {
             } else {
                 (params.end_byte(), " throws ")
             };
-            self.replace(
-                "Add exception to method signature",
-                pos..pos,
-                format!("{sep}{}", names.join(", ")),
-            );
+            if let Some(name) = decl.child_by_field_name("name") {
+                self.signature(
+                    f,
+                    t.index(name.start_byte()),
+                    "Add exception to method signature",
+                    pos..pos,
+                    format!("{sep}{}", names.join(", ")),
+                );
+            }
         }
         let Some(stmt) = stmt else { return };
         if stmt.kind() == "explicit_constructor_invocation" {
@@ -236,6 +290,41 @@ impl Repairs<'_> {
             .find(|s| !f.vars.iter().any(|b| t.word(b.token) == s))
             .unwrap_or_else(|| "cause".into());
         let catch = names.join(" | ");
+        if let Some(enclosing) = parents(stmt)
+            .take_while(|n| {
+                !matches!(
+                    n.kind(),
+                    "lambda_expression" | "class_body" | "method_declaration"
+                )
+            })
+            .find(|n| {
+                matches!(n.kind(), "try_statement" | "try_with_resources_statement")
+                    && n.child_by_field_name("body")
+                        .is_some_and(|b| b.byte_range().contains(&stmt.start_byte()))
+            })
+        {
+            let outer = indent(t, enclosing.start_byte());
+            let mut last = enclosing.child_by_field_name("body");
+            for clause in enclosing
+                .named_children(&mut enclosing.walk())
+                .filter(|n| n.kind() == "catch_clause")
+            {
+                last = Some(clause);
+                if let Some(param) =
+                    child(clause, "catch_formal_parameter").and_then(|p| child(p, "catch_type"))
+                {
+                    let ty = &t.source[param.byte_range()];
+                    self.replace(
+                        &format!("Add '{catch}' to catch with '{ty}'"),
+                        param.end_byte()..param.end_byte(),
+                        format!(" | {catch}"),
+                    );
+                }
+            }
+            if let Some(last) = last {
+                self.replace("Add 'catch' clause(s)",last.end_byte()..last.end_byte(),format!(" catch ({catch} {var}) {{{nl}{outer}{unit}throw new RuntimeException({var});{nl}{outer}}}"));
+            }
+        }
         let wrap = |action: &str, outer: &str| {
             let inner = format!("{outer}{unit}");
             format!(
@@ -329,14 +418,65 @@ impl<'a> Repairs<'a> {
                 "unary_expression" if t.source[p.byte_range()].starts_with('!') => {
                     return Some("boolean".into());
                 }
+                "binary_expression" => {
+                    let other = if p.child_by_field_name("left") == Some(current) {
+                        "right"
+                    } else {
+                        "left"
+                    };
+                    let ty = view.selection(p.child_by_field_name(other)?.byte_range())?;
+                    if matches!(
+                        ty.as_str(),
+                        "int"
+                            | "byte"
+                            | "short"
+                            | "char"
+                            | "long"
+                            | "boolean"
+                            | "float"
+                            | "double"
+                            | "java.lang.String"
+                    ) || p
+                        .child_by_field_name("operator")
+                        .is_some_and(|op| matches!(&t.source[op.byte_range()], "==" | "!="))
+                    {
+                        return Some(ty);
+                    }
+                    return None;
+                }
+                "array_access" if p.child_by_field_name("index") == Some(current) => {
+                    return Some("int".into());
+                }
+                "array_initializer" => {
+                    let decl = p.parent()?;
+                    if decl.kind() == "array_creation_expression" {
+                        return Some(
+                            t.source[decl.child_by_field_name("type")?.byte_range()].into(),
+                        );
+                    }
+                    let ty = decl.parent()?.child_by_field_name("type")?;
+                    return Some(t.source[ty.byte_range()].strip_suffix("[]")?.trim().into());
+                }
+                "lambda_expression" => {
+                    return view
+                        .functional_signature(self.f, p.byte_range())
+                        .map(|s| s.1);
+                }
                 "argument_list" => {
                     let args = arguments(p);
                     let index = args.iter().position(|a| *a == current)?;
                     return self.target(p.parent()?, args.len())?.1.get(index).cloned();
                 }
-                "return_statement" => parents(p)
-                    .find(|a| matches!(a.kind(), "method_declaration" | "lambda_expression"))?
-                    .child_by_field_name("type")?,
+                "return_statement" => {
+                    let owner = parents(p)
+                        .find(|a| matches!(a.kind(), "method_declaration" | "lambda_expression"))?;
+                    if owner.kind() == "lambda_expression" {
+                        return view
+                            .functional_signature(self.f, owner.byte_range())
+                            .map(|s| s.1);
+                    }
+                    owner.child_by_field_name("type")?
+                }
                 "variable_declarator" => p.parent()?.child_by_field_name("type")?,
                 "assignment_expression" => {
                     let other = if p.child_by_field_name("left") == Some(current) {
@@ -386,7 +526,11 @@ impl<'a> Repairs<'a> {
     ) -> Option<(&'a File, &'a Class, bool)> {
         let f = self.f;
         let c = f.owner(at)?;
-        let Some(obj) = n.child_by_field_name("object") else {
+        let Some(obj) = n.child_by_field_name("object").or_else(|| {
+            (n.kind() == "method_reference")
+                .then(|| n.named_child(0))
+                .flatten()
+        }) else {
             let static_ = f.enclosing_methods(at).next().is_some_and(Method::static_)
                 || parents(n).any(|p| p.kind() == "static_initializer");
             return Some((f, c, static_));
@@ -404,13 +548,40 @@ impl<'a> Repairs<'a> {
         Some((src, class, static_))
     }
 
+    fn parameters(&self, src: &File, view: &java::View, list: Node<'_>) -> Option<Vec<String>> {
+        let mut used = BTreeSet::new();
+        arguments(list)
+            .into_iter()
+            .map(|arg| {
+                let ty = self.source_type(src, &view.selection(arg.byte_range())?);
+                let hint = if arg.kind() == "identifier" {
+                    &self.f.text.source[arg.byte_range()]
+                } else {
+                    "value"
+                };
+                let mut key = hint.to_owned();
+                for j in 2.. {
+                    if used.insert(key.clone()) {
+                        break;
+                    }
+                    key = format!("{hint}{j}");
+                }
+                Some(format!("{ty} {key}"))
+            })
+            .collect()
+    }
     fn create_member(&self, at: Node<'_>, d: &Value) -> Option<Fix> {
         let f = self.f;
         let t = &f.text;
         let view = self.w.java(f).filter(|v| !v.partial)?;
         let msg = d["message"].as_str()?;
         let method = msg.contains("method ") || d["code"] == "J0201";
-        let (node, id) = if method {
+        let reference = at
+            .parent()
+            .filter(|p| p.kind() == "method_reference" && at.kind() == "identifier");
+        let (node, id) = if let Some(n) = reference {
+            (n, at)
+        } else if method {
             let call = parents(at).find(|p| p.kind() == "method_invocation")?;
             if call.child_by_field_name("type_arguments").is_some() {
                 return None;
@@ -434,19 +605,46 @@ impl<'a> Repairs<'a> {
             return None;
         }
         let (src, class, static_) = self.destination(node, i, &view)?;
-        if src.text.lang != Lang::Java
+        if !self.editable(src)
             || class.body.is_empty()
             || class
                 .flags
                 .intersects(Flags::INTERFACE | Flags::ANNOTATION | Flags::ENUM | Flags::LOCAL)
             || src.text.word(class.body.end - 1) != "}"
-            || crate::sources::is_library(&src.uri)
-            || self.w.target(&src.uri).map(|r| &r.set.id)
-                != self.w.target(&f.uri).map(|r| &r.set.id)
         {
             return None;
         }
-        let ty = self.expected(node, &view)?;
+        let sam = reference.and_then(|n| view.functional_signature(f, n.byte_range()));
+        let ty = if let Some((_, ty)) = &sam {
+            ty.clone()
+        } else {
+            self.expected(node, &view)?
+        };
+        // An unresolved mapper often leaves Object as the sole inferred
+        // argument of the returned collection. Its assignment still carries
+        // the intended element type. Rechecking the entire edit is required.
+        let ty = if matches!(ty.as_str(), "Object" | "java.lang.Object")
+            && parents(node).any(|p| p.kind() == "lambda_expression")
+        {
+            self.diagnostics
+                .iter()
+                .find_map(|problem| {
+                    let range = t.bytes(&problem["range"])?;
+                    if problem["code"] != "J0200" || !range.contains(&id.start_byte()) {
+                        return None;
+                    }
+                    let (from, to) = conversion::mismatch_types(problem["message"].as_str()?)?;
+                    let args = types::arguments(to);
+                    let [target] = args.as_slice() else {
+                        return None;
+                    };
+                    (from.replace("java.lang.Object", target) == to && from != to)
+                        .then(|| target.to_string())
+                })
+                .unwrap_or(ty)
+        } else {
+            ty
+        };
         let ty = self.source_type(src, &self.w.ty_at(f, i, &ty));
         let same_nest = f.uri == src.uri
             && src
@@ -471,25 +669,15 @@ impl<'a> Repairs<'a> {
         let kind;
         let member = if method {
             kind = "method";
-            let list = node.child_by_field_name("arguments")?;
-            let mut used = BTreeSet::new();
-            let mut params = vec![];
-            for arg in arguments(list) {
-                let ty = self.source_type(src, &view.selection(arg.byte_range())?);
-                let hint = if arg.kind() == "identifier" {
-                    &t.source[arg.byte_range()]
-                } else {
-                    "value"
-                };
-                let mut key = hint.to_owned();
-                for j in 2.. {
-                    if used.insert(key.clone()) {
-                        break;
-                    }
-                    key = format!("{hint}{j}");
-                }
-                params.push(format!("{ty} {key}"));
-            }
+            let params = if let Some((types, _)) = sam {
+                types
+                    .iter()
+                    .enumerate()
+                    .map(|(i, ty)| format!("{} value{}", self.source_type(src, ty), i + 1))
+                    .collect()
+            } else {
+                self.parameters(src, &view, node.child_by_field_name("arguments")?)?
+            };
             format!(
                 "{prefix}({}) {{\n    throw new UnsupportedOperationException(\"{name}\");\n}}",
                 params.join(", ")

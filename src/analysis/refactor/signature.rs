@@ -81,7 +81,7 @@ fn list(
         f.arguments(open, decl).ok_or("Incomplete argument list")?,
     ))
 }
-fn pure(f: &File, r: &Range<usize>) -> bool {
+pub(super) fn pure(f: &File, r: &Range<usize>) -> bool {
     let t = &f.text;
     let i = r.start;
     let word = t.word(i);

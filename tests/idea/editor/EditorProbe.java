@@ -147,7 +147,6 @@ public final class EditorProbe implements ApplicationStarter {
                     var issues = new com.intellij.codeInsight.daemon.impl.analysis.HighlightInfoHolder(file);
                     for (var base : HighlightVisitor.EP_HIGHLIGHT_VISITOR.getPoint(project).getExtensionList()) {
                         if (!base.suitableForFile(file)) continue;
-                        System.out.println("Visitor " + base.getClass());
                         var visitor = base.clone();
                         visitor.analyze(file, false, issues, () -> file.accept(new PsiRecursiveElementWalkingVisitor() {
                             @Override public void visitElement(PsiElement e) {
@@ -170,13 +169,10 @@ public final class EditorProbe implements ApplicationStarter {
             int start = info.getStartOffset();
             int line = document.getLineNumber(start) + 1;
             app.invokeAndWait(() -> editor.getCaretModel().moveToOffset(start));
-            if (info.hasLazyQuickFixes()) lazy.invoke(info, file, document);
-            System.out.println("PROBE " + line + " " + info.getDescription());
+            if (info.hasLazyQuickFixes()) ReadAction.run(() -> lazy.invoke(info, file, document));
             ReadAction.run(() -> info.findRegisteredQuickFix((desc, range) -> {
                 var action = desc.getAction();
-                boolean ok = action.isAvailable(project, editor, file);
-                System.out.println("FIX " + line + " " + ok + " " + action.getText());
-                if (ok) out.add("repair\t" + line + "\t" + action.getText());
+                if (action.isAvailable(project, editor, file)) out.add("repair\t" + line + "\t" + action.getText());
                 return null;
             }));
         }

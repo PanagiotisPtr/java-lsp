@@ -565,6 +565,18 @@ impl Server<'_> {
             .filter(|uri| !self.invalid.contains(*uri))
             .cloned()
             .collect::<Vec<_>>();
+        if index && self.world.ready {
+            for uri in &docs {
+                if self
+                    .world
+                    .files
+                    .get(uri)
+                    .is_some_and(|f| f.text.lang == Lang::Java)
+                {
+                    self.world.library_arc(uri).warm_statics();
+                }
+            }
+        }
         if self.pull {
             if self.refresh && !docs.is_empty() && (index || docs.len() > 1) {
                 self.send(Request::new(
@@ -696,6 +708,9 @@ impl Server<'_> {
         };
         self.invalid.remove(uri);
         self.versions.insert(uri.into(), ver);
+        if method == "textDocument/didOpen" && text.lang == Lang::Java && self.world.ready {
+            self.world.library_arc(uri).warm_statics();
+        }
         let file = Arc::new(File::parse(uri, text, Some(ver)));
         Arc::make_mut(&mut self.world).insert(file);
         self.changed(false)

@@ -73,7 +73,7 @@ impl File {
         item
     }
 
-    fn imported_type(&self, name: &str) -> bool {
+    pub(super) fn imported_type(&self, name: &str) -> bool {
         let (pkg, _) = name.rsplit_once('.').unwrap_or(("", name));
         self.pkg == pkg
             || self.implicit_packages().contains(&pkg)

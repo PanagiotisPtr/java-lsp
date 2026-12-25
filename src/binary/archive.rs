@@ -90,6 +90,8 @@ struct Directory {
 pub(super) struct Archive {
     pub path: PathBuf,
     stamp: u64,
+    version: u8,
+    statics: std::sync::OnceLock<Vec<(u32, u32)>>,
     dir: Directory,
     package_starts: Vec<u32>,
     short_names: [Vec<u32>; 27],
@@ -378,6 +380,8 @@ impl Archive {
         let archive = Arc::new(Self {
             path,
             stamp,
+            version,
+            statics: Default::default(),
             dir,
             package_starts,
             short_names,
@@ -464,6 +468,45 @@ impl Archive {
             .data
             .read(self.open()?.as_ref())
     }
+    pub fn static_index(&self, dir: Option<&Path>) -> &[(u32, u32)] {
+        self.statics.get_or_init(|| {
+            if crate::cache::stamp(&self.path) != Some(self.stamp) {
+                return vec![];
+            }
+            crate::cache::archive(dir, &self.path, self.version, || {
+                let file = self.open()?;
+                let mut out = vec![];
+                let mut budget = 1u64 << 30;
+                for (i, entry) in self.dir.entries.iter().enumerate() {
+                    if out.len() >= 1_000_000 || u64::from(entry.data.size) > budget {
+                        break;
+                    }
+                    budget -= u64::from(entry.data.size);
+                    if let Some(bytes) = entry.data.read(&file) {
+                        classfile::statics(&bytes, |field, name| {
+                            out.push((crate::cache::hash((field, name)) as u32, i as u32))
+                        });
+                    }
+                }
+                out.sort_unstable();
+                out.dedup();
+                Some(out)
+            })
+            .unwrap_or_default()
+        })
+    }
+
+    // Hash collisions and shadowed JARs never decide a fix: the resolver
+    // checks the actual class, name, accessibility and overload.
+    pub fn static_owners(&self, key: u32, dir: Option<&Path>) -> impl Iterator<Item = &str> {
+        let index = self.static_index(dir);
+        let start = index.partition_point(|&(hash, _)| hash < key);
+        index[start..]
+            .iter()
+            .take_while(move |&&(hash, _)| hash == key)
+            .filter_map(|&(_, i)| self.dir.entries.get(i as usize).map(|e| e.name.as_str()))
+    }
+
     pub fn flags(&self, slot: u32) -> Option<Flags> {
         let entry = self.dir.entries.get(slot as usize)?;
         let cached = entry.access.load(Ordering::Relaxed);
