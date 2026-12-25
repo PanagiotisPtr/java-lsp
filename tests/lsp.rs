@@ -850,7 +850,8 @@ esac; done
         ),
     )
     .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    // A wrapper extracted from a source ZIP can lack execute permission.
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o600)).unwrap();
     let main = uri(&source.join("Example.java"));
     let code = "class Example { Auto value; }";
     let info = json!({"textDocument":{"uri":main}});
@@ -866,6 +867,10 @@ esac; done
     assert!(!module.join("count").exists());
     c.send(lsp_server::Response::new_ok(prompt.id, json!({"title":"Trust and import"})).into());
     c.wait_log("Imported ");
+    assert_eq!(
+        wrapper.metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
     c.open(&main, code);
     assert_eq!(c.call("javaLsp/projectModel", info.clone())["release"], 17);
     assert_eq!(

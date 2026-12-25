@@ -36,7 +36,7 @@ impl Client {
             cmd.args(&argv[1..]);
             cmd
         } else {
-            let mut cmd = super::import::tool(root, "sbt", "sbt", offline);
+            let mut cmd = super::import::Build::Sbt.tool(root, offline);
             cmd.arg("-bsp");
             cmd
         };

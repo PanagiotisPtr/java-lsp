@@ -6,7 +6,7 @@ pub(super) fn sbt(root: &Path, tmp: &Path, offline: bool) -> Result<Model> {
     let mut model = vec![];
     for (name, scope) in [("main", "Compile"), ("test", "Test")] {
         let output = tmp.join(name);
-        let mut cmd = tool(root, "sbt", "sbt", offline);
+        let mut cmd = Build::Sbt.tool(root, offline);
         if offline {
             cmd.env("COURSIER_MODE", "offline");
         }

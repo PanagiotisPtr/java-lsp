@@ -42,6 +42,8 @@ python3 tests/tools/navigation.py
 
 To repeat the completion stress test on another project, set `SPARK_PROJECT` to the absolute path of an unmanaged workspace with Spark SQL dependencies in `lib` or `.classpath`. Otherwise it uses the pinned Spark 4 classpath. Neovim runs without a user configuration. Its test includes Spark when those dependencies are present.
 
+The wrapper cache regression uses directory names from Gradle 9.7.1 and both Maven Wrapper 3.3.4 layouts for Maven 3.9.9. To exercise a real offline installation, populate the distribution and plugin caches online first, then restart a trusted workspace offline with a fresh server cache and no build tools on `PATH`. Check `javaLsp/projectModel` for resolved targets.
+
 The opt-in navigation test requires a JDK 17 or newer and Maven Central. It uses a clean Neovim session and temporary project and cache directories. Each case presses `gd` once and verifies the visited filename, language, cursor, permissions and client count. It covers unmanaged Spark 4.2.1, Commons Lang 3.17.0, a renamed Kotlin 2.4.0 JAR, overloads, offline restarts, disabled downloads, cache corruption, linked and embedded sources, and readable fallbacks. Set `NVIM_BIN` to select Neovim and `JAVA_LSP` to select the server.
 
 ## Java compiler and IDE comparisons

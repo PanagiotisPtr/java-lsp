@@ -10,7 +10,7 @@ const TREE: &str = "org.apache.maven.plugins:maven-dependency-plugin:3.7.0:tree"
 const CP: &str = "org.apache.maven.plugins:maven-dependency-plugin:3.7.0:build-classpath";
 
 fn command(root: &Path, offline: bool) -> Command {
-    let mut cmd = tool(root, "mvn", "mvnw", offline);
+    let mut cmd = Build::Maven.tool(root, offline);
     cmd.args(["-B", "-ntp", "-Dstyle.color=never"]);
     if offline {
         cmd.arg("--offline");

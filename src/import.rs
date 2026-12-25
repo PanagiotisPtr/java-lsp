@@ -8,6 +8,7 @@ mod maven;
 mod sbt;
 #[cfg(test)]
 mod tests;
+mod tool;
 use crate::{Result, binary::Libraries, project};
 use gradle::gradle;
 use maven::maven;
@@ -209,20 +210,6 @@ fn resolve(root: &Path, kind: Build, offline: bool) -> Result<Model> {
     Ok(model)
 }
 
-pub(crate) fn tool(root: &Path, name: &str, wrapper: &str, offline: bool) -> Command {
-    let path = root.join(wrapper);
-    // Wrappers can bootstrap over the network even when the underlying tool is offline.
-    let mut cmd = if !offline && path.is_file() {
-        Command::new(path)
-    } else {
-        Command::new(name)
-    };
-    cmd.current_dir(root)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .stdout(Stdio::null());
-    cmd
-}
 fn run(cmd: &mut Command) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let mut child = cmd.process_group(0).spawn()?;

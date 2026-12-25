@@ -78,7 +78,7 @@ pub(super) fn gradle(root: &Path, tmp: &Path, offline: bool) -> Result<Model> {
     let script = tmp.join("model.gradle");
     let output = tmp.join("model.json");
     fs::write(&script, GRADLE)?;
-    let mut cmd = tool(root, "gradle", "gradlew", offline);
+    let mut cmd = Build::Gradle.tool(root, offline);
     if offline {
         cmd.args([
             "--offline",

@@ -20,7 +20,7 @@ All keys go in `initializationOptions`. Omit settings for automatic discovery.
 | --- | --- |
 | `trusted` | Boolean for all roots in this session. Avoid granting trust globally. |
 | `trustedRoots` | Array of absolute paths or folder URIs. Used when `trusted` is absent. Roots outside the list stay local. |
-| `offline` | Request offline imports, skip wrapper bootstrap and skip source downloads. The server uses installed tools. Cached artifacts and plugins must already be available. |
+| `offline` | Request offline imports, skip wrapper bootstrap and skip source downloads. The server looks for the pinned distribution in standard Gradle or Maven wrapper caches, then checks installed tools. Required plugins and artifacts must already be available. |
 | `downloadSources` | Set to `false` to keep definition requests local. |
 | `classpath` | Nonempty ordered array of JAR paths or directories of JARs. Replaces automatic imports, retaining the Java platform. Relative paths resolve against each workspace root. |
 | `release`, `javaHome` | Java API release as a number from 8 to 25 and an absolute JDK directory for local analysis. An explicit `release` overrides a local version pin. Imported compiler settings take precedence for build targets. |

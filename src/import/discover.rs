@@ -135,7 +135,38 @@ struct Stored {
 impl Plan {
     fn fingerprint(&self, model: Option<&Model>) -> [u8; 32] {
         let mut hash = blake3::Hasher::new();
-        hash.update(&cache::hash(std::env::var_os("JAVA_HOME")).to_le_bytes());
+        // Settings can select repositories, profiles and toolchains. Keep
+        // only a digest of file identity and environment, never their contents.
+        let (vars, settings): (&[_], &[_]) = match self.kind {
+            Build::Gradle => (
+                &["GRADLE_HOME", "GRADLE_OPTS"],
+                &["gradle.properties", "init.gradle", "init.gradle.kts"],
+            ),
+            Build::Maven => (
+                &["MAVEN_HOME", "MAVEN_OPTS", "MAVEN_ARGS"],
+                &["settings.xml", "toolchains.xml"],
+            ),
+            Build::Sbt => (
+                &["SBT_HOME", "SBT_OPTS", "COURSIER_CACHE"],
+                &["repositories", "global.sbt"],
+            ),
+        };
+        for key in ["JAVA_HOME", "JDK_HOME"].iter().chain(vars) {
+            hash.update(
+                blake3::hash(std::env::var_os(key).unwrap_or_default().as_encoded_bytes())
+                    .as_bytes(),
+            );
+        }
+        if let Some(home) = self.kind.user_home() {
+            hash.update(home.as_os_str().as_encoded_bytes());
+            for name in settings {
+                hash.update(
+                    &cache::stamp(&home.join(name))
+                        .unwrap_or_default()
+                        .to_le_bytes(),
+                );
+            }
+        }
         // A composite has one dependency graph. Changes in included builds
         // invalidate its snapshot, but unrelated nested builds stay independent.
         let included = model

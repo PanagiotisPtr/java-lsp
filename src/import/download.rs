@@ -34,7 +34,8 @@ pub fn fetch(target: Option<&Target>, archive: &Path) -> Result<()> {
     let id = id.id();
     let root = &target.root;
     match target.build {
-        Build::Maven => run(tool(root, "mvn", "mvnw", false)
+        Build::Maven => run(Build::Maven
+            .tool(root, false)
             .args([
                 "-B",
                 "-ntp",
@@ -50,7 +51,8 @@ pub fn fetch(target: Option<&Target>, archive: &Path) -> Result<()> {
             fs::write(&script, GRADLE)?;
             // An included project has its own repositories, but the
             // composite's wrapper still selects the Gradle distribution.
-            run(tool(root, "gradle", "gradlew", false)
+            run(Build::Gradle
+                .tool(root, false)
                 .current_dir(target.set.build_root.as_ref().unwrap_or(root))
                 .args(["-q", "--no-configuration-cache", "--init-script"])
                 .arg(script)
