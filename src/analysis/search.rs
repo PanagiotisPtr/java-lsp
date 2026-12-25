@@ -103,7 +103,7 @@ impl Symbol {
             _ => None,
         }
     }
-    fn visible(&self, w: &World, f: &File) -> bool {
+    pub(super) fn visible(&self, w: &World, f: &File) -> bool {
         match self {
             Self::Source(uri, i) | Self::Generated(uri, i, _) => {
                 if f.uri == *uri {
@@ -128,7 +128,7 @@ impl Symbol {
             }
         }
     }
-    fn names(&self, w: &World, lang: Lang, names: &mut HashSet<String>) {
+    pub(super) fn names(&self, w: &World, lang: Lang, names: &mut HashSet<String>) {
         let mut add = |m: Member| {
             if let Some(src) = m
                 .source
@@ -392,7 +392,17 @@ impl<'a> Search<'a> {
                 }
             }
         }
-        let hits = self.hits(&BTreeSet::from([key]), highlight.then_some(f), false)?;
+        let keys = BTreeSet::from([key]);
+        let only = highlight.then_some(f);
+        for hit in self.doc_hits(&keys, only, false, None)? {
+            let range = hit.file.text.span(hit.range);
+            results.push(if highlight {
+                json!({"range":range,"kind":1})
+            } else {
+                json!({"uri":hit.file.uri,"range":range})
+            })
+        }
+        let hits = self.hits(&keys, only, false)?;
         for hit in hits {
             if highlight {
                 let t = &f.text;

@@ -50,7 +50,9 @@ class Base {
 
 def check(client, line):
     path, begin, signature, owner, name, params, dest = line.split("\t")
-    start = int(begin) + signature.find("#") + 1
+    # Select the actual target identifier, e.g. Entry in Map.Entry.
+    prefix = signature[:(signature.find("#") if "#" in signature else signature.rfind(".")) + 1]
+    start = int(begin) + len(prefix.encode("utf-16-le")) // 2
     uri, loc = destination(f"{path}:{start}")
     pos = {"textDocument": {"uri": uri}, "position": loc}
     info = client.call("javaLsp/resolve", dict(pos, includeLocation=False))

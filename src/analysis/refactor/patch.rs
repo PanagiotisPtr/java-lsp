@@ -10,11 +10,16 @@ struct Change {
     end: usize,
     text: String,
 }
+pub(super) struct Tag {
+    text: String,
+    links: Vec<(usize, Symbol)>,
+}
 #[derive(Default)]
 struct Draft {
     changes: BTreeMap<usize, Change>,
     destination: Option<String>,
     checked: BTreeSet<usize>,
+    links: Vec<(usize, usize, Symbol)>,
     repaired: Option<Value>,
     anchors: BTreeMap<usize, (usize, usize)>,
     locals: BTreeSet<String>,
@@ -38,15 +43,24 @@ impl Draft {
         }
         offset.checked_add_signed(delta)
     }
-    fn apply(&self, f: &File, uri: &str) -> Result<Arc<File>, &'static str> {
+    fn rewrite(&self, f: &File, span: Range<usize>) -> Result<String, &'static str> {
         let mut code = String::new();
-        let mut prev = 0;
+        let mut prev = span.start;
         for (&start, c) in &self.changes {
             code.push_str(f.text.source.get(prev..start).ok_or("Overlapping edits")?);
             code.push_str(&c.text);
             prev = c.end
         }
-        code.push_str(&f.text.source[prev..]);
+        code.push_str(
+            f.text
+                .source
+                .get(prev..span.end)
+                .ok_or("Overlapping edits")?,
+        );
+        Ok(code)
+    }
+    fn apply(&self, f: &File, uri: &str) -> Result<Arc<File>, &'static str> {
+        let code = self.rewrite(f, 0..f.text.source.len())?;
         let out = File::parse(uri, Text::new(code, f.text.lang), f.ver);
         if out.text.errors.len() > f.text.errors.len() {
             return Err("The edit introduces a syntax error");
@@ -151,6 +165,47 @@ impl Patch {
         self.signature = Some(Symbol::Source(f.uri.clone(), i));
         self.watch.insert(f.text.name(i).into());
     }
+    pub(super) fn check_link(&mut self, f: &File, offset: usize, key: Symbol) {
+        self.docs
+            .entry(f.uri.clone())
+            .or_default()
+            .links
+            .push((offset, 0, key));
+    }
+
+    // A parameter description can contain a link to the method being
+    // changed. Move any edits and binding checks with the description.
+    pub(super) fn take_tag(&mut self, f: &File, span: Range<usize>) -> Result<Tag, &'static str> {
+        let doc = self.docs.entry(f.uri.clone()).or_default();
+        let edits = Draft {
+            changes: doc.changes.extract_if(span.clone(), |_, _| true).collect(),
+            ..Draft::default()
+        };
+        let text = edits.rewrite(f, span.clone())?;
+        let links = doc
+            .links
+            .extract_if(.., |(pos, _, _)| span.contains(pos))
+            .map(|(pos, _, key)| Some((edits.mapped(pos, false)?.checked_sub(span.start)?, key)))
+            .collect::<Option<_>>()
+            .ok_or("Cannot move a Javadoc link")?;
+        Ok(Tag { text, links })
+    }
+
+    pub(super) fn put_tag(
+        &mut self,
+        f: &File,
+        slot: Range<usize>,
+        tag: Tag,
+    ) -> Result<(), &'static str> {
+        let doc = self.docs.entry(f.uri.clone()).or_default();
+        doc.links.extend(
+            tag.links
+                .into_iter()
+                .map(|(rel, key)| (slot.start, rel, key)),
+        );
+        self.edit(f, slot, tag.text)
+    }
+
     pub fn check(&mut self, f: &File, i: usize) {
         self.docs
             .entry(f.uri.clone())
@@ -311,6 +366,20 @@ impl Patch {
                 }
             }
             if let Some(doc) = doc {
+                for (offset, rel, key) in &doc.links {
+                    let actual = doc.mapped(*offset, false).and_then(|pos| {
+                        let pos = pos.checked_add(*rel)?;
+                        let owner = next.documented_at(pos)?;
+                        let (_, choices) = Resolver::outline(after, next).doc_link(owner, pos)?;
+                        let [target] = choices.as_slice() else {
+                            return None;
+                        };
+                        Symbol::binding(after, next, owner, target)
+                    });
+                    if actual.is_none() || actual != self.remap(w, after, key.clone()) {
+                        return Err("The edit would change or lose a Javadoc link");
+                    }
+                }
                 let mut old = None;
                 for d in after
                     .basic_diagnostics(next)

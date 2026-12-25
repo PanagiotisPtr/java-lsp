@@ -20,9 +20,9 @@ public final class Choice<T> {
      * @param <E> value type
      * @param first the initial {@code value}
      *     on two lines 🌱
-     * @param ignored obsolete
+     * @param ignored obsolete {@link #pick(Object, int, Object)}
      *     description
-     * @param last the final value
+     * @param last the final value, see {@link #pick(Object a, int b, Object c)}
      * @return the first value
      */
     public static <E> E pick(E first, int ignored, E last) {return first;}
@@ -32,7 +32,14 @@ public final class Choice<T> {
 }
 """
 CALLER = '''package demo;
-class Caller {String run(){return Choice.pick("one", 0, "two");}}
+/**
+ * Use {@linkplain Choice#pick(Object, int, Object) pick} for two values.
+ * @see demo.Choice#pick(Object,int,Object)
+ */
+public final class Caller {
+    private Caller() {}
+    String run(){return Choice.pick("one", 0, "two");}
+}
 '''
 
 
@@ -61,14 +68,25 @@ def verify(home, release, markdown):
                         prep = client.call("textDocument/prepareRename", p)
                         assert prep["range"]["start"] == p["position"] and prep["placeholder"] == tag.split(">")[0].split()[0]
                         buffers.refactor("textDocument/rename", a, tag, newName=new)
-                    buffers.refactor("javaLsp/changeSignature", a, "pick(Value",
-                                     parameters=[2, {"index":0, "name":"start"}])
+                    marker = "pick(Object, int, Object) pick"
+                    link = at(b, buffers.docs[b], marker)
+                    prep = client.call("textDocument/prepareRename", link)
+                    assert prep["placeholder"] == "pick" and prep["range"]["start"] == link["position"]
+                    refs = client.call("textDocument/references", dict(link, context={"includeDeclaration": True}))
+                    assert len(refs) == 6 and {x["uri"] for x in refs} == {a, b}, refs
+                    buffers.refactor("textDocument/rename", b, marker, newName="choose")
+                    assert "int pick(int first)" in buffers.docs[a] and buffers.docs[b].count("choose(") == 3
+                    buffers.refactor("javaLsp/changeSignature", b, "choose(Object,int,Object)",
+                                     newName="select", parameters=[2, {"index":0, "name":"start"}])
                     text = buffers.docs[a]
                     assert "@param <Item> element type" in text and "@param <Value> value type" in text
                     assert text.index("@param last") < text.index("@param start the initial")
                     assert "@param first alternative" in text and "obsolete" not in text and "description" not in text
                     assert "\n" not in text.replace("\r\n","")
-                    assert 'pick("two", "one")' in buffers.docs[b]
+                    assert "#select(Object c, Object start)" in text, text
+                    assert 'select("two", "one")' in buffers.docs[b]
+                    assert "#select(Object, Object) pick}" in buffers.docs[b]
+                    assert "demo.Choice#select(Object,Object)" in buffers.docs[b]
                 help_ = client.call("textDocument/signatureHelp", at(b, buffers.docs[b], '"one"'))
                 active = help_["signatures"][help_["activeSignature"]]
                 doc = active["parameters"][help_["activeParameter"]]["documentation"]
@@ -81,7 +99,7 @@ def verify(home, release, markdown):
                 flags = ["--release",str(release),"-encoding","UTF-8"]
                 sp.run([home/"bin/javac", *flags, "-proc:none", "-d", root/phase, src, user], check=True)
                 sp.run([home/"bin/javadoc", *flags, "-quiet", "-Werror", "-Xdoclint:all",
-                        "-d", root/phase, src], check=True)
+                        "-d", root/phase, src, user], check=True)
         print(f"Java {release} {'Markdown' if markdown else 'block'} tags, navigation, rename, signature edits, hover, signature help, javac and doclint passed")
 
 

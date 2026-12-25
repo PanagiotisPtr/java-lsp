@@ -667,15 +667,6 @@ impl World {
             } else if let Some((range, mut choices)) =
                 Resolver::outline(self, f).doc_link(owner, offset)
             {
-                if matches!(
-                    method,
-                    "textDocument/prepareRename"
-                        | "textDocument/rename"
-                        | "javaLsp/changeSignature"
-                        | "javaLsp/prepareChangeSignature"
-                ) {
-                    return Ok(Value::Null);
-                }
                 if choices.len() != 1 {
                     return Ok(self.link_alternatives(f, method, range, choices));
                 }
@@ -727,17 +718,27 @@ impl World {
                     p["context"]["includeDeclaration"] == true,
                 )
             }
-            "textDocument/rename" | "textDocument/prepareRename" => search.rename(
-                f,
-                i,
-                &entity,
-                if method == "textDocument/rename" {
-                    Some(p["newName"].as_str().ok_or("Missing new name")?)
+            "textDocument/rename" | "textDocument/prepareRename" => {
+                let (file, token): (&File, usize) = if doc.is_some() {
+                    let Some(decl) = entity.decl else {
+                        return Ok(Value::Null);
+                    };
+                    decl
                 } else {
-                    None
-                },
-                false,
-            ),
+                    (f, i)
+                };
+                search.rename(
+                    file,
+                    token,
+                    &entity,
+                    if method == "textDocument/rename" {
+                        Some(p["newName"].as_str().ok_or("Missing new name")?)
+                    } else {
+                        None
+                    },
+                    false,
+                )
+            }
             _ => Err("Unsupported request"),
         };
         if let Some(range) = doc

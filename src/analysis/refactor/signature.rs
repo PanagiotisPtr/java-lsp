@@ -348,6 +348,33 @@ impl Plan {
             .unwrap_or_else(|| parameter(f, m, p.index.unwrap()))
     }
 
+    fn link_parameters(&self, args: &str) -> Result<String, &'static str> {
+        let original: Vec<_> = args.split(',').map(str::trim).collect();
+        let mut parts = vec![];
+        for spec in &self.parameters {
+            let old = match spec.index {
+                Some(i) => Some(original.get(i).ok_or("Missing Javadoc parameter")?),
+                None => None,
+            };
+            let mut words = old.into_iter().flat_map(|s| s.split_whitespace());
+            let mut ty = match (&spec.ty, words.next()) {
+                (Some(ty), _) => types::erase(&source_type(ty, Lang::Java)?),
+                (_, Some(s)) => s.into(),
+                _ => return Err("Missing Javadoc parameter type"),
+            };
+            if let Some(name) = words.next() {
+                ty.push(' ');
+                ty.push_str(spec.name.as_deref().unwrap_or(name));
+            }
+            parts.push(ty);
+        }
+        Ok(parts.join(if args.contains(", ") || !args.contains(',') {
+            ", "
+        } else {
+            ","
+        }))
+    }
+
     fn declaration(
         &self,
         search: &Search,
@@ -836,6 +863,22 @@ impl Search<'_> {
         if let Some(name) = &plan.rename {
             patch.watch.insert(name.clone());
         }
+        for hit in self.doc_hits(&keys, None, true, plan.rename.as_deref())? {
+            let file = hit.file;
+            patch.check_link(file, hit.range.start, hit.key);
+            if !hit.selected {
+                continue;
+            }
+            if let Some(name) = &plan.rename {
+                let next =
+                    replacement(src, token, file, &file.text.source[hit.range.clone()], name)?;
+                patch.edit(file, hit.range, next)?;
+            }
+            if let Some(args) = hit.params {
+                let next = plan.link_parameters(&file.text.source[args.clone()])?;
+                patch.edit(file, args, next)?;
+            }
+        }
         for key in &keys {
             let (f, token) = key.source(self.w).unwrap();
             let method = callable(f, token)
@@ -865,7 +908,7 @@ impl Search<'_> {
                 if let Some(name) = &plan.rename
                     && hit.alias.is_none()
                 {
-                    let next = replacement(src, token, f, hit.token, name)?;
+                    let next = replacement(src, token, f, f.text.name(hit.token), name)?;
                     patch.edit(f, f.text.tokens[hit.token].bytes(), next)?;
                 }
                 if !hit.declaration {

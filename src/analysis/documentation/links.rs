@@ -90,7 +90,7 @@ impl Link {
                 {
                     add(pos + inner.len() - text.len(), text)
                 } else if end == ']'
-                    && !after.starts_with('(')
+                    && !after.starts_with(['(', '['])
                     && !inner.contains(char::is_whitespace)
                 {
                     add(pos, inner);
@@ -100,6 +100,64 @@ impl Link {
         }
         links
     }
+    // The owner, member and parameter types are independently selectable.
+    // Keep only identifier spans. A refactor must preserve package names,
+    // type punctuation, optional parameter names and the author's link label.
+    fn parts(&self, source: &str) -> Vec<Part> {
+        let mut out = vec![];
+        let mut class = |span: Range<usize>| {
+            let mut start = span.start;
+            for part in source[span.clone()].split('.') {
+                let end = start + part.len();
+                if start < end {
+                    out.push(Part {
+                        range: start..end,
+                        prefix: Some(span.start),
+                    });
+                }
+                start = end + 1;
+            }
+        };
+        class(self.class.clone());
+        if let Some(args) = &self.params {
+            let mut at = args.start;
+            for item in source[args.clone()].split(',') {
+                let arg = item.trim_start();
+                let start = at + item.len() - arg.len();
+                let ty = arg
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .trim_end_matches("...")
+                    .trim_end_matches("[]");
+                if !ty.is_empty() && ty.chars().all(|c| ident(c) || c == '.') {
+                    class(start..start + ty.len());
+                }
+                at += item.len() + 1;
+            }
+        }
+        if let Some(member) = &self.member {
+            out.push(Part {
+                range: member.clone(),
+                prefix: None,
+            });
+        }
+        out
+    }
+
+    fn resolve<'a>(&self, r: &Resolver<'a>, part: &Part) -> Option<Vec<Entity<'a>>> {
+        let Some(start) = part.prefix else {
+            return self.members(r);
+        };
+        let name = &r.f.text.source[start..part.range.end];
+        let entity = if let Some(var) = r.f.type_variable(self.at, name) {
+            r.at(var.token)?
+        } else {
+            r.class(self.at, name)?
+        };
+        Some(vec![entity])
+    }
+
     fn members<'a>(&self, r: &Resolver<'a>) -> Option<Vec<Entity<'a>>> {
         let f = r.f;
         let s = &f.text.source;
@@ -184,22 +242,122 @@ impl<'a> Resolver<'a> {
     ) -> Option<(Range<usize>, Vec<Entity<'a>>)> {
         let f = self.f;
         for link in Link::collect(f, at, f.doc_comment(at)?) {
-            if !link.class.is_empty() && link.class.contains(&offset) {
-                let name = &f.text.source[link.class.clone()];
-                let entity = if let Some(var) = f.type_variable(at, name) {
-                    self.at(var.token)?
-                } else {
-                    self.class(at, name)?
-                };
-                return Some((link.class, vec![entity]));
+            for part in link.parts(&f.text.source) {
+                if part.range.contains(&offset)
+                    && let Some(entities) = link.resolve(self, &part)
+                {
+                    return Some((part.range, entities));
+                }
             }
-            if let Some(name) = &link.member
-                && name.contains(&offset)
-            {
-                return Some((name.clone(), link.members(self)?));
+            if link.class.contains(&offset) {
+                // Starting on a package qualifier still opens the named type.
+                let entity = self.class(at, &f.text.source[link.class.clone()])?;
+                let leaf = f.text.source[link.class.clone()].rsplit('.').next()?;
+                return Some((link.class.end - leaf.len()..link.class.end, vec![entity]));
             }
         }
         None
+    }
+}
+
+struct Part {
+    range: Range<usize>,
+    prefix: Option<usize>,
+}
+
+pub(in crate::analysis) struct DocHit<'a> {
+    pub file: &'a File,
+    pub range: Range<usize>,
+    pub key: Symbol,
+    pub selected: bool,
+    pub params: Option<Range<usize>>,
+}
+
+impl<'a> Search<'a> {
+    pub(in crate::analysis) fn doc_hits(
+        &self,
+        keys: &BTreeSet<Symbol>,
+        only: Option<&File>,
+        exact: bool,
+        watch: Option<&str>,
+    ) -> Result<Vec<DocHit<'a>>, &'static str> {
+        let symbol = if exact { Symbol::binding } else { Symbol::of };
+        let mut names = std::collections::HashSet::new();
+        for key in keys {
+            if let Some((src, token)) = key.source(self.w)
+                && src.vars.iter().any(|b| b.token == token)
+                && src.declared_method(token).is_none()
+            {
+                continue;
+            }
+            key.names(self.w, Lang::Java, &mut names)
+        }
+        let mut hits = vec![];
+        if names.is_empty() {
+            return Ok(hits);
+        }
+        if let Some(new) = watch {
+            names.insert(new.into());
+        }
+        for (uri, f) in &self.w.files {
+            self.checkpoint()?;
+            let t = &f.text;
+            if t.lang != Lang::Java
+                || t.comments.is_empty()
+                || only.is_some_and(|doc| doc.uri != *uri)
+                || crate::sources::is_library(uri)
+                || !names.iter().any(|name| t.source.contains(name))
+                || !keys.iter().any(|k| k.visible(self.w, f))
+            {
+                continue;
+            }
+            let r = Resolver::outline(self.w, f);
+            let mut skip = 0;
+            for comment in &t.comments {
+                let start = comment.start();
+                if start < skip {
+                    continue;
+                }
+                let raw = &t.source[comment.bytes()];
+                if !raw.starts_with("///") && !raw.starts_with("/**") {
+                    continue;
+                }
+                let Some(at) = f.documented_at(start) else {
+                    continue;
+                };
+                let Some(doc) = f.doc_comment(at).filter(|d| d.start == start) else {
+                    continue;
+                };
+                skip = doc.end;
+                if !names.iter().any(|n| t.source[doc.clone()].contains(n)) {
+                    continue;
+                }
+                self.checkpoint()?;
+                for link in Link::collect(f, at, doc) {
+                    for part in link.parts(&t.source) {
+                        if exact && part.prefix.is_some()
+                            || !names.contains(&t.source[part.range.clone()])
+                        {
+                            continue;
+                        }
+                        if let Some(choices) = link.resolve(&r, &part)
+                            && let [target] = choices.as_slice()
+                            && let Some(key) = symbol(self.w, f, at, target)
+                            && (keys.contains(&key) || watch == Some(&t.source[part.range.clone()]))
+                        {
+                            hits.push(DocHit {
+                                selected: keys.contains(&key),
+                                file: f,
+                                range: part.range,
+                                params: link.params.clone(),
+                                key: Symbol::binding(self.w, f, at, target).unwrap_or(key),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        Ok(hits)
     }
 }
 

@@ -80,7 +80,7 @@ python3 tests/tools/spring.py
 
 `doc_links.py` uses JDK 21 `DocTrees` to compare declaration positions for source links and binary owners, names and erased signatures for library links. Use `--commons` with the pinned Commons Lang checkout. When the Javadoc omits an overloaded method's parameters, the server must offer the compiler's choice and withhold automatic rename. `archives.py` also compiles three overloads with the same type variable name and checks signature help and navigation in live source and from a JAR.
 
-`javadoc.py` follows parameter tags back to declarations and checks hover, references and signature help after live renames and reordering. Both revisions must compile and pass `javadoc -Xdoclint:all -Werror`. From Java 23 it repeats the checks with Markdown comments.
+`javadoc.py` follows parameter tags back to declarations and checks hover, references and signature help after live renames and reordering. It also starts a rename and a signature change from a second file, moves and drops linked descriptions and retains the label on a renamed link. Both revisions must compile and pass `javadoc -Xdoclint:all -Werror`. From Java 23 it repeats the checks with Markdown comments.
 
 `transform.py` applies edits to Java buffers, compiles the original and modified classes side by side and checks the observable results. Generation cases exercise default interfaces, generic method bounds, varargs, checked exceptions, delegation and overload preservation. The headless Neovim suite previews, applies and undoes member generation and inlining.
 

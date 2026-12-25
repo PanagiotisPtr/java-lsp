@@ -1123,3 +1123,74 @@ fn extract_interface_validates_visibility_and_name_collisions() {
     assert!(!dir.path().join("Reader.java").exists());
     c.shutdown()
 }
+
+#[test]
+fn javadoc_rename_preserves_labels_examples_and_other_overloads() {
+    let mut c = Client::init(transactional());
+    let src = r#"package demo;
+/**
+ * 🌱 {@link demo.Book#Book(String)} and {@link Book#read(Book, int) read a Book}.
+ * {@link Book#read(int)} or {@link Book#read} with {@value Book#MAX}.
+ * {@link Book.Inner} {@code {@link Book#read(int x)}}.
+ * @param <T> see {@link T}
+ * @see Book#read(Book, int)
+ */
+class Book<T> {
+  static class Inner {}
+  static final int MAX=3;
+  Book(String label) {}
+  String read(Book b, int n) {return "";}
+  String read(int n) {return "";}
+  /** See {@link #read(Book b, int n)}. */
+  String call(){ return read(this, 1); }
+}"#;
+    c.open(J, src);
+    c.ready();
+    for (from, new, expected) in [
+        ("Book#Book(", "Manual", "demo.Manual#Manual(String)"),
+        (
+            "Book(String)}",
+            "Manual",
+            "Manual#read(Manual, int) read a Book",
+        ),
+        ("T}", "Entry", "@param <Entry> see {@link Entry}"),
+        ("Inner}", "Page", "Book.Page}"),
+        ("MAX}", "LIMIT", "{@value Book#LIMIT}"),
+        ("read(Book, int) read", "lookup", "#lookup(Book b, int n)"),
+    ] {
+        let out = changed(&rename(&mut c, J, src, from, new).result.unwrap(), J, src);
+        assert!(out.contains(expected), "{out}");
+        assert!(out.contains("{@code {@link Book#read(int x)}}"));
+        assert!(out.contains("String read(int n)") && out.contains(" read a Book}"));
+    }
+    let from = at(J, src, "read(Book, int) read");
+    let results = c.call("textDocument/documentHighlight", from);
+    assert_eq!(results.as_array().unwrap().len(), 5, "{results}");
+    assert_eq!(
+        results
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|x| x["kind"] == 1)
+            .count(),
+        3
+    );
+    let collision = "/** {@link #take} and {@link #read(int)} */
+       class Example { void take(String s){} void read(int n){} }";
+    c.change(J, 2, json!([{"text":collision}]));
+    let error = rename(&mut c, J, collision, "read(int n)", "take")
+        .error
+        .unwrap();
+    assert!(error.message.contains("Javadoc"), "{error:?}");
+    let explicit = collision.replace("#take}", "#take(String)}");
+    c.change(J, 3, json!([{"text":explicit}]));
+    let out = changed(
+        &rename(&mut c, J, &explicit, "read(int n)", "take")
+            .result
+            .unwrap(),
+        J,
+        &explicit,
+    );
+    assert!(out.contains("#take(String)} and {@link #take(int)}"));
+    c.shutdown()
+}

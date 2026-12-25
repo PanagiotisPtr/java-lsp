@@ -8,16 +8,14 @@ impl Patch {
         token: usize,
         new: &str,
     ) -> Result<(), &'static str> {
-        let Some((owner, key)) = f.parameter_tag(token) else {
-            return Ok(());
-        };
-        let ty = key.starts_with('<');
-        let value = if ty {
-            format!("<{new}>")
-        } else {
-            new.to_owned()
-        };
-        self.doc_parameters(f, owner, |name| (name == key).then_some(Some((0, &value))))
+        if let Some((owner, _)) = f.parameter_tag(token) {
+            for (target, range) in f.parameter_links(owner) {
+                if target == token {
+                    self.edit(f, range, new)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     // Only the slots occupied by retained value parameters participate
@@ -44,14 +42,16 @@ impl Patch {
             };
             let mut range = comment.start + tag.span.start..comment.start + tag.span.end;
             if let Some((rank, name)) = dest {
-                let mut text = raw[tag.span.clone()].to_owned();
-                text.replace_range(
-                    tag.name.start - tag.span.start..tag.name.end - tag.span.start,
+                self.edit(
+                    f,
+                    comment.start + tag.name.start..comment.start + tag.name.end,
                     name,
-                );
+                )?;
+                let item = self.take_tag(f, range.clone())?;
                 slots.push(range);
-                entries.push((rank, text));
+                entries.push((rank, item));
             } else {
+                self.take_tag(f, range.clone())?;
                 // Remove the comment prefix and newline with a dropped tag
                 // unless the opener or closing delimiter shares its line.
                 let start = t.line_start(t.row(range.start));
@@ -66,7 +66,7 @@ impl Patch {
         }
         entries.sort_by_key(|(rank, _)| *rank);
         for (slot, (_, text)) in slots.into_iter().zip(entries) {
-            self.edit(f, slot, text)?;
+            self.put_tag(f, slot, text)?;
         }
         Ok(())
     }

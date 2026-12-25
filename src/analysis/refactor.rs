@@ -198,11 +198,10 @@ fn replacement(
     src: &File,
     token: usize,
     f: &File,
-    at: usize,
+    used: &str,
     new: &str,
 ) -> Result<String, &'static str> {
     let old = src.text.name(token);
-    let used = f.text.name(at);
     if used == old {
         return Ok(new.into());
     }
@@ -589,6 +588,21 @@ impl<'a> Search<'a> {
                 BTreeMap::new()
             };
         patch.watch.extend(lombok.values().cloned());
+        if alias.is_none() {
+            for hit in self.doc_hits(&keys, None, false, Some(new))? {
+                let file = hit.file;
+                patch.check_link(file, hit.range.start, hit.key);
+                if !hit.selected {
+                    continue;
+                }
+                let spelling = &file.text.source[hit.range.clone()];
+                let name = match lombok.get(spelling) {
+                    Some(next) => next.clone(),
+                    None => replacement(src, token, file, spelling, new)?,
+                };
+                patch.edit(file, hit.range, name)?;
+            }
+        }
         let hits = self.hits(&keys, alias.map(|_| f), true)?;
         if !hits.iter().any(|h| h.file.uri == f.uri && h.token == i) {
             return Err("No verified reference at this position");
@@ -605,7 +619,7 @@ impl<'a> Search<'a> {
             } else if let Some(name) = lombok.get(file.text.name(at)) {
                 name.clone()
             } else {
-                replacement(src, token, file, at, new)?
+                replacement(src, token, file, file.text.name(at), new)?
             };
             if !identifier(&name, file.text.lang) {
                 return Err("The new spelling is reserved in a calling language");
