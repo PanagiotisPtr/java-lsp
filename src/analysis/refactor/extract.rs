@@ -287,6 +287,50 @@ impl Search<'_> {
     }
 }
 
+// Only introduce statements where the entire call runs unconditionally
+// and no earlier expression has already read or changed the program state.
+pub(super) fn statement<'a>(f: &File, call: Node<'a>) -> Option<Node<'a>> {
+    let mut root = call;
+    while let Some(p) = root
+        .parent()
+        .filter(|p| p.kind() == "parenthesized_expression")
+    {
+        root = p
+    }
+    let p = root.parent()?;
+    let stmt = match p.kind() {
+        "return_statement" | "throw_statement" | "expression_statement" => p,
+        "variable_declarator" if p.child_by_field_name("value") == Some(root) => {
+            p.parent().filter(|s| {
+                s.kind() == "local_variable_declaration"
+                    && s.named_children(&mut s.walk())
+                        .filter(|c| c.kind() == "variable_declarator")
+                        .count()
+                        == 1
+            })?
+        }
+        "assignment_expression"
+            if p.child_by_field_name("right") == Some(root)
+                && p.child_by_field_name("left").is_some_and(|lhs| {
+                    lhs.kind() == "identifier"
+                        && f.binding(f.text.index(lhs.start_byte())).is_some()
+                        && f.text.word(f.text.index(lhs.end_byte())) == "="
+                }) =>
+        {
+            p.parent().filter(|s| s.kind() == "expression_statement")?
+        }
+        _ => return None,
+    };
+    if stmt
+        .parent()
+        .is_some_and(|n| matches!(n.kind(), "block" | "constructor_body"))
+    {
+        Some(stmt)
+    } else {
+        None
+    }
+}
+
 fn trim(t: &Text, range: Range<usize>) -> EditResult<Range<usize>> {
     let src = &t.source[range.clone()];
     let trimmed = src.trim();

@@ -330,13 +330,7 @@ impl<'a> InlineBody<'a> {
     }
     fn fresh(&mut self, token: usize) -> String {
         let name = self.f.text.name(token);
-        let mut value = name.to_owned();
-        let mut n = 1;
-        while !self.used.insert(value.clone()) {
-            n += 1;
-            value = format!("{name}{n}");
-        }
-        value
+        fresh(&mut self.used, name)
     }
 
     fn rewrite(&self, n: Node<'_>, values: &BTreeMap<usize, String>) -> EditResult<String> {
@@ -366,58 +360,6 @@ impl<'a> InlineBody<'a> {
         }
         out.push_str(&t.source[start..n.end_byte()]);
         Ok(out)
-    }
-
-    // Only introduce statements where the entire call runs unconditionally
-    // and no earlier expression has already read or changed the program state.
-    fn insertion(&self, call: Node<'a>) -> EditResult<Node<'a>> {
-        let err = "Inlining could change evaluation order or control flow";
-        let mut root = call;
-        while let Some(p) = root
-            .parent()
-            .filter(|p| p.kind() == "parenthesized_expression")
-        {
-            root = p
-        }
-        let p = root.parent().ok_or(err)?;
-        let stmt = match p.kind() {
-            "return_statement" | "throw_statement" if self.result.is_some() => p,
-            "expression_statement" if self.result.is_none() => p,
-            "variable_declarator" if p.child_by_field_name("value") == Some(root) => p
-                .parent()
-                .filter(|s| {
-                    s.kind() == "local_variable_declaration"
-                        && s.named_children(&mut s.walk())
-                            .filter(|c| c.kind() == "variable_declarator")
-                            .count()
-                            == 1
-                })
-                .ok_or(err)?,
-            "assignment_expression"
-                if p.child_by_field_name("right") == Some(root)
-                    && p.child_by_field_name("left").is_some_and(|lhs| {
-                        lhs.kind() == "identifier"
-                            && self
-                                .f
-                                .binding(self.f.text.index(lhs.start_byte()))
-                                .is_some()
-                            && self.f.text.word(self.f.text.index(lhs.end_byte())) == "="
-                    }) =>
-            {
-                p.parent()
-                    .filter(|s| s.kind() == "expression_statement")
-                    .ok_or(err)?
-            }
-            _ => return Err(err),
-        };
-        if stmt
-            .parent()
-            .is_some_and(|n| matches!(n.kind(), "block" | "constructor_body"))
-        {
-            Ok(stmt)
-        } else {
-            Err(err)
-        }
     }
 
     fn expand(&mut self, at: usize, patch: &mut Patch) -> EditResult<(usize, usize)> {
@@ -489,7 +431,12 @@ impl<'a> InlineBody<'a> {
             values.insert(param.token, value);
         }
         if !direct {
-            let s = self.insertion(call)?;
+            let s = statement(f, call)
+                .filter(|s| {
+                    self.result.is_some()
+                        || s.kind() == "expression_statement" && call.parent() == Some(*s)
+                })
+                .ok_or("Inlining could change evaluation order or control flow")?;
             for v in f.vars.iter().filter(|v| m.body.contains(&v.token)) {
                 values.insert(v.token, self.fresh(v.token));
             }

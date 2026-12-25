@@ -119,4 +119,6 @@ For a signature change, send the desired parameter order. Each integer denotes a
 }
 ```
 
-The server can refuse ambiguous or unsafe edits, including argument reordering that might change evaluation order. On a refusal, leave files untouched. If another edit or build refresh intervenes, repeat preparation before retrying.
+For a direct Java method call in a block, changing parameter order or removing an argument may introduce typed local variables. These preserve the original receiver, argument evaluation order and conversions, including unboxing that can throw. The edit can also qualify fields hidden by a new parameter. The server verifies existing bindings and checks that the same methods override each other in the revised workspace.
+
+The server can refuse ambiguous or unsafe edits. This includes moving computations out of a conditional, changing execution order in a larger expression and dropping a parameter still used in the method. On a refusal, leave files untouched. If another edit or build refresh intervenes, repeat preparation before retrying.

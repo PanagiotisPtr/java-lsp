@@ -49,11 +49,18 @@ import demo.Book;
 import demo.Api;
 class Child extends Book { Child() {super("C", 3);} }
 class App {
+    static int calls;
+    static String label() {calls = calls * 10 + 1; return "P";}
+    static int number() {calls = calls * 10 + 2; return 7;}
     public static void main(String[] args) {
         Book b = new Book();
         K k = new K();
         S s = new S();
         Api<String> model = b;
+        String book = b.format(label(), number());
+        String kotlin = k.format(label(), number());
+        String scala = s.format(label(), number());
+        if (calls != 121212 || !(book+kotlin+scala).equals("P7P7P7")) throw new AssertionError();
         System.out.print(model.read("a") + k.read("b") + s.read("c") +
             k.text(b) + s.text(b) + k.format("k", 4) + s.format("s", 5) +
             b.format("j", 6) + b.read(6) + new Child().getName() + new Book("J", 4).getName());
@@ -98,6 +105,7 @@ def replay():
         assert "b.read(1)" in buffers.docs[s]
         assert "b.decode(\"x\")" in buffers.docs[s]
         assert 'k.render(4, "k", "!")' in buffers.docs[app]
+        assert buffers.docs[app].count(" = label();") == buffers.docs[app].count(" = number();") == 3
         for uri in (root+"demo/Volume.java", k, s):
             buffers.refactor("javaLsp/move", uri, "package", newPackage="sample.dto")
         assert "import sample.dto.{Volume => B}" in buffers.docs[root+"sample/dto/S.scala"]

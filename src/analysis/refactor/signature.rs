@@ -85,9 +85,132 @@ pub(super) fn pure(f: &File, r: &Range<usize>) -> bool {
     let t = &f.text;
     let i = r.start;
     let word = t.word(i);
+    if t.lang == Lang::Kotlin && word.starts_with('"') && word.contains('$') {
+        return false;
+    }
     r.len() == 1 && (literal_type(word).is_some() || word == "this" || f.binding(i).is_some())
         || r.len() == 2 && matches!(word, "+" | "-") && literal_type(t.word(i + 1)).is_some()
 }
+// Even a bare local read can throw on conversion from Integer to int.
+// Test the type before invocation conversion as well as the source text.
+fn movable(r: &Resolver, range: &Range<usize>, formal: &str) -> bool {
+    if !pure(r.f, range) {
+        return false;
+    }
+    if r.f.text.lang != Lang::Java || types::boxed(formal) == formal {
+        return true;
+    }
+    let t = &r.f.text;
+    let actual = literal_type(t.word(range.end - 1))
+        .map(str::to_string)
+        .or_else(|| r.java.as_ref()?.selection(t.token_bytes(range)?))
+        .or_else(|| Some(r.f.binding(range.start)?.ty.clone()));
+    actual.is_some_and(|ty| types::boxed(&ty) != ty)
+}
+type Arguments = BTreeMap<usize, (usize, Range<usize>)>;
+
+// Keep the call's original assignment conversions. In particular unboxing
+// and any exceptions happen before the next argument is evaluated.
+fn evaluate(
+    r: &Resolver,
+    at: usize,
+    member: &Member,
+    args: &Arguments,
+    patch: &mut Patch,
+) -> Result<Vec<String>, &'static str> {
+    let f = r.f;
+    let t = &f.text;
+    let fail = "Reordering or dropping an argument could change evaluation side effects";
+    if t.lang != Lang::Java
+        || member.m.flags.contains(Flags::CTOR)
+        || r.java.as_ref().is_none_or(|v| v.partial)
+    {
+        return Err(fail);
+    }
+    let call = extract::node(f, &t.tokens[at].bytes())?
+        .parent()
+        .filter(|n| n.kind() == "method_invocation")
+        .ok_or(fail)?;
+    let stmt = extract::statement(f, call).ok_or(fail)?;
+    let (src, token) = member.decl().ok_or(fail)?;
+    let original = callable(src, token).ok_or(fail)?;
+    let parameters = member.m.signature().0;
+    if original.params.len() != args.len() || args.len() != parameters.len() {
+        return Err(fail);
+    }
+    let start = stmt.start_byte();
+    let sep = if t.source[t.line_start(t.row(start))..start]
+        .trim_end()
+        .ends_with('{')
+        && t.row(start) == t.row(stmt.end_byte())
+    {
+        " ".into()
+    } else {
+        format!("{}{}", t.line_ending(), indent(t, start))
+    };
+    let mut prefix = String::new();
+    let mut bind = |hint: &str, ty: &str, range: &Range<usize>| {
+        let ty = source_type(&r.w.java_spelling(f, &ty.replace('$', ".")), Lang::Java)?;
+        let name = patch.local(f, hint);
+        prefix.push_str(&format!("{ty} {name} = "));
+        let first = t.token_bytes(range).ok_or(fail)?.start;
+        for j in range.clone() {
+            patch.anchor(f, j, start, prefix.len() + t.tokens[j].start() - first);
+            if identifier(t.word(j), Lang::Java)
+                && r.at(j)
+                    .is_some_and(|e| e.member.is_some() || e.decl.is_some())
+            {
+                patch.check(f, j);
+            }
+        }
+        prefix.push_str(t.code(range));
+        prefix.push(';');
+        prefix.push_str(&sep);
+        Ok::<_, &'static str>(name)
+    };
+    // A computed receiver runs first, even for static calls through an
+    // expression. A null receiver throws only after evaluating the arguments.
+    let mut receiver = None;
+    if let Some(obj) = call.child_by_field_name("object") {
+        let range = t.index(obj.start_byte())..t.index(obj.end_byte());
+        let local = obj.kind() == "identifier"
+            && f.binding(range.start).is_some()
+            && !args
+                .values()
+                .any(|(_, span)| span.clone().any(|j| t.word(j) == t.word(range.start)));
+        let owner = member.m.static_()
+            && r.at(range.end.saturating_sub(1))
+                .is_some_and(|e| e.precise && e.site.static_);
+        if !matches!(obj.kind(), "this" | "super") && !local && !owner {
+            let ty = r
+                .java
+                .as_ref()
+                .and_then(|v| v.selection(obj.byte_range()))
+                .ok_or(fail)?;
+            receiver = Some((obj.byte_range(), bind("receiver", &ty, &range)?));
+        }
+    }
+    let mut names = vec![];
+    for (&i, (pos, range)) in args {
+        if i != *pos {
+            return Err(fail);
+        }
+        let ty = r.w.scoped_ty(src, token, &original.owner, &parameters[i]);
+        if range.len() == 1
+            && (literal_type(t.word(range.start)).is_some() || t.word(range.start) == "this")
+        {
+            names.push(t.code(range).to_owned());
+        } else {
+            names.push(bind(parameter(src, original, i), &ty, range)?);
+        }
+    }
+    if let Some((bytes, name)) = receiver {
+        patch.edit(f, bytes, name)?;
+    }
+    patch.prepend(f, start, prefix)?;
+    Ok(names)
+}
+
 fn default_argument(value: &str, lang: Lang) -> Result<&str, &'static str> {
     if value.len() <= 2048 && !value.is_empty() {
         let t = crate::text::Text::new(value.to_owned(), lang);
@@ -256,6 +379,48 @@ impl Plan {
                 types.push(ty)
             }
         }
+        // A new or renamed parameter can capture an unqualified field
+        // even in a method that still compiles. Preserve Java field reads
+        // explicitly, and rebind every possible capture in the draft.
+        let introduced = self
+            .parameters
+            .iter()
+            .filter_map(|p| p.name.as_deref())
+            .collect::<BTreeSet<_>>();
+        if !introduced.is_empty() {
+            let resolver = Resolver::new(search.w, f);
+            for j in m.body.clone() {
+                if !introduced.contains(t.name(j))
+                    || matches!(t.word(j.wrapping_sub(1)), "." | "::" | "?.")
+                {
+                    continue;
+                }
+                // Create Parameter intentionally binds a previously
+                // unresolved name. It has no old target to preserve.
+                let Some(old) = resolver
+                    .at(j)
+                    .filter(|e| e.member.is_some() || e.decl.is_some())
+                else {
+                    continue;
+                };
+                patch.check(f, j);
+                if t.lang == Lang::Java
+                    && f.owner(j).is_some_and(|c| c.name == m.owner)
+                    && let Some(field) = old.member
+                    && field.m.field()
+                    && field.m.owner == m.owner
+                {
+                    let owner = if field.m.static_() {
+                        simple(&m.owner)
+                    } else {
+                        "this"
+                    };
+                    let pos = t.tokens[j].bytes();
+                    patch.anchor(f, j, pos.start, owner.len() + 1);
+                    patch.edit(f, pos, format!("{owner}.{}", t.word(j)))?;
+                }
+            }
+        }
         let erased = |args: &[String]| {
             args.iter()
                 .map(|ty| types::erase(&search.w.ty(f, ty)))
@@ -306,6 +471,18 @@ impl Plan {
         let ent = r.at(at).ok_or("Unresolved call")?;
         let (src, token) = ent.decl.ok_or("Missing source for a call")?;
         let m = callable(src, token).ok_or("Missing source signature")?;
+        // Pure parameter renames need no positional argument edits,
+        // including method references and commented argument lists.
+        if self.parameters.len() == m.params.len()
+            && self
+                .parameters
+                .iter()
+                .enumerate()
+                .all(|(i, p)| p.index == Some(i) && p.ty.is_none())
+            && (t.lang == Lang::Java || t.word(at.wrapping_sub(1)) == "::")
+        {
+            return Ok(());
+        }
         let open = r
             .open(at)
             .0
@@ -328,22 +505,42 @@ impl Plan {
                 return Err("Unverified argument mapping");
             }
         }
+        let order = self
+            .parameters
+            .iter()
+            .filter_map(|p| args.get(&p.index?).map(|v| v.0))
+            .collect::<Vec<_>>();
+        let changed_order = !order.is_sorted();
+        let kept = self
+            .parameters
+            .iter()
+            .filter_map(|p| p.index)
+            .collect::<BTreeSet<_>>();
+        let member = ent.member.as_ref().ok_or("Missing invocation signature")?;
+        let formal = member.m.signature().0;
+        let bind = args.iter().any(|(i, (_, range))| {
+            (changed_order || !kept.contains(i))
+                && formal.get(*i).is_none_or(|ty| !movable(r, range, ty))
+        });
+        let temps = bind
+            .then(|| evaluate(r, at, member, &args, patch))
+            .transpose()?;
         let mut text = String::new();
-        let mut kept = BTreeSet::new();
-        let mut order = vec![];
         let mut gap = false;
         for spec in &self.parameters {
             let value = if let Some(i) = spec.index {
-                let Some((pos, range)) = args.get(&i) else {
+                let Some((_, range)) = args.get(&i) else {
                     if !m.params[i].optional {
                         return Err("A caller omits a required argument");
                     }
                     gap = true;
                     continue;
                 };
-                kept.insert(i);
-                order.push(*pos);
-                t.code(range)
+                if let Some(names) = &temps {
+                    names.get(i).ok_or("Missing argument temporary")?.as_str()
+                } else {
+                    t.code(range)
+                }
             } else {
                 default_argument(spec.default_value.as_deref().unwrap(), t.lang)?
             };
@@ -358,13 +555,6 @@ impl Plan {
                 text.push_str(" = ");
             }
             text.push_str(value)
-        }
-        let changed_order = !order.is_sorted();
-        if args
-            .iter()
-            .any(|(i, (_, r))| (changed_order || !kept.contains(i)) && !pure(f, r))
-        {
-            return Err("Reordering or dropping an argument could change evaluation side effects");
         }
         patch.edit(f, bytes, text)
     }
@@ -540,6 +730,12 @@ impl Search<'_> {
             if !hit.declaration {
                 plan.call(&Resolver::new(self.w, f), hit.token, &mut patch)?
             }
+        }
+        if !m
+            .flags
+            .intersects(Flags::STATIC | Flags::PRIVATE | Flags::LOCAL | Flags::CTOR)
+        {
+            patch.family = keys;
         }
         Ok(patch)
     }

@@ -94,6 +94,16 @@ impl java::View {
         m.param_names.clone()
     }
 }
+fn fresh(used: &mut BTreeSet<String>, base: &str) -> String {
+    let mut name = base.to_owned();
+    let mut n = 1;
+    while !used.insert(name.clone()) {
+        n += 1;
+        name = format!("{base}{n}");
+    }
+    name
+}
+
 fn parameter_name(
     name: Option<&String>,
     index: usize,
@@ -113,13 +123,7 @@ fn parameter_name(
             hint = "value".into()
         }
     }
-    let mut result = hint.clone();
-    let mut n = 1;
-    while !used.insert(result.clone()) {
-        n += 1;
-        result = format!("{hint}{n}");
-    }
-    result
+    fresh(used, &hint)
 }
 
 fn declared(src: &File, i: usize) -> Option<&Method> {
@@ -606,6 +610,15 @@ impl<'a> Search<'a> {
             }
             patch.watch.insert(name.clone());
             patch.edit(file, file.text.tokens[at].bytes(), name)?;
+        }
+        if alias.is_none()
+            && declared(src, token).is_some_and(|m| {
+                !m.flags.intersects(
+                    Flags::FIELD | Flags::STATIC | Flags::PRIVATE | Flags::LOCAL | Flags::CTOR,
+                )
+            })
+        {
+            patch.family = keys;
         }
         patch.finish(self)
     }

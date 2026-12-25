@@ -186,28 +186,96 @@ fn mixed_signature_reordering_and_literal_argument() {
 }
 
 #[test]
+fn edits_preserve_field_bindings_and_override_families() {
+    let mut c = Client::init(transactional());
+    let src = "class Base { int load(int value) {return 1;} }
+class Person extends Base {
+    int offset=10;
+    static int limit=99;
+    int calc(int input, int ignored){ return input+offset+limit; }
+    int apply(int value){return value;}
+    int use(){return calc(3,4);}
+}
+class Child extends Person { int render(int value){return 0;} }";
+    c.open(J, src);
+    c.ready();
+    let mut p = at(J, src, "calc(int");
+    p["parameters"] =
+        json!([{"index":0,"name":"offset"},{"name":"limit","type":"int","defaultValue":"0"}]);
+    let edit = c.call("javaLsp/changeSignature", p.clone());
+    let out = changed(&edit, J, src);
+    assert!(
+        out.contains("return offset+this.offset+Person.limit;"),
+        "{out}"
+    );
+    for name in ["load", "render"] {
+        p["parameters"] = json!([0]);
+        p["newName"] = json!(name);
+        for result in [
+            c.response("javaLsp/changeSignature", p.clone()),
+            rename(&mut c, J, src, "apply(int", name),
+        ] {
+            let error = result.error.unwrap();
+            assert!(error.message.contains("override"), "{error:?}");
+        }
+    }
+    let body = "class Person { int a(int skip,int value){return value;} int f(boolean use, Integer x){return use ? a(x,2) : 1;} }";
+    c.change(J, 2, json!([{"text":body}]));
+    let mut p = at(J, body, "a(int");
+    p["parameters"] = json!([1]);
+    // Removing the conversion would also remove the possible exception.
+    // Moving it outside the conditional would evaluate it too often.
+    assert!(c.response("javaLsp/changeSignature", p).error.is_some());
+    c.shutdown()
+}
+
+#[test]
 fn signature_preserves_side_effects_and_body_bindings() {
     let mut c = Client::init(transactional());
     let s = "class Person { int read(int x){return 1;} int read(long x){return 2;} int calc(int i,int j){return read(i);} int f(){return calc(read(2),3);} }";
     c.open(J, s);
     c.ready();
     let mut p = at(J, s, "calc(int");
-    for (ps, reason) in [
-        (json!([1, 0]), "side effects"),
-        (json!([{"index":0,"type":"long"},1]), "binding"),
-    ] {
-        p["parameters"] = ps;
-        let error = c
-            .response("javaLsp/changeSignature", p.clone())
-            .error
-            .unwrap();
-        assert!(error.message.contains(reason), "{error:?}");
-    }
+    p["parameters"] = json!([1, 0]);
+    let edit = c.call("javaLsp/changeSignature", p.clone());
+    let out = changed(&edit, J, s);
+    assert_eq!(out.matches("read(2)").count(), 1);
+    assert!(
+        out.contains("int i2 = read(2);") && out.contains("calc(3, i2)"),
+        "{out}"
+    );
+    p["parameters"] = json!([{"index":0,"type":"long"},1]);
+    let error = c
+        .response("javaLsp/changeSignature", p.clone())
+        .error
+        .unwrap();
+    assert!(error.message.contains("binding"), "{error:?}");
     p["parameters"] = json!([0]);
     let edit = c.call("javaLsp/changeSignature", p);
     let out = changed(&edit, J, s);
     assert!(out.contains("int calc(int i)"));
     assert!(out.contains("calc(read(2))"));
+    for (i, body) in [
+        "return read(1) + calc(read(2),3);",
+        "if(read(1)>0) return calc(read(2),3); return 0;",
+        "return read(1)>0 ? calc(read(2),3) : 0;",
+        "while (calc(read(2),3)>0) break; return 0;",
+        "java.util.function.IntSupplier r = () -> calc(read(2),3); return r.getAsInt();",
+        "return calc(/*keep*/ read(2),3);",
+        "java.util.function.IntBinaryOperator r = this::calc; return 0;",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let src = s.replace("return calc(read(2),3);", body);
+        c.change(J, i as i32 + 2, json!([{"text":src}]));
+        let mut p = at(J, &src, "calc(int");
+        p["parameters"] = json!([1, 0]);
+        assert!(
+            c.response("javaLsp/changeSignature", p).error.is_some(),
+            "{body}"
+        );
+    }
     c.shutdown()
 }
 

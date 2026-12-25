@@ -384,6 +384,78 @@ def extract_interface(release, root):
     return [impl, interface]
 
 
+def signatures(release):
+    # Recompile both versions. Trace digits encode receiver and argument order.
+    src = """class Calls {
+    int trace;
+    int offset = 5;
+    volatile int count;
+    Calls receiver(boolean fail) { trace = trace * 10 + 1; return fail ? null : this; }
+    int step(int n) { trace = trace * 10 + n; return n; }
+    int pair(int left, int right) { return left * 10 + right; }
+    int keep(int unused, int value) { return value; }
+    int increment(int amount) { return amount + offset; }
+    int renamed(int x) { return x * 2; }
+    static <T> T pick(T first, T second) {return first;}
+    int run(boolean fail) { return receiver(fail).pair(step(2), step(3)); }
+    int unbox(Integer nullable) { return keep(nullable, step(4)); }
+    int after(int x) {
+        int left2=7;
+        int previous = pair(x++, x);
+        pair(step(5), step(6));
+        previous = pair(previous, ++x);
+        receiver(false).pair(step(7),step(8));
+        return previous + left2;
+    }
+    int drop() { return keep(step(1), step(2)); }
+    int read() { return keep(count, 7); }
+    int change(Calls caller) { return caller.pair(step(1), (caller=null)==null ? 2 : 3); }
+    String generic(String text) { return pick(text.trim(), text.toUpperCase()); }
+    java.util.function.IntUnaryOperator reference() { return this::renamed; }
+    static void verify() {
+        Calls a = new Calls();
+        assert a.run(false)==23 && a.trace==123;
+        a.trace=0;
+        try {a.run(true); throw new AssertionError();}
+        catch(NullPointerException expected){ assert a.trace==123; }
+        a.trace=0;
+        try {a.unbox(null); throw new AssertionError();}
+        catch(NullPointerException expected){ assert a.trace==0; }
+        assert a.unbox(1)==4 && a.trace==4;
+        a.trace=0;
+        assert a.after(2)==241 && a.trace==56178;
+        a.trace=0;
+        assert a.drop()==2 && a.trace==12 && a.read()==7;
+        assert a.change(a)==12 && a.trace==121;
+        assert a.increment(3)==8 && a.reference().applyAsInt(4)==8;
+        assert a.generic(" hi ").equals("hi");
+    }
+}
+"""
+    yield src.replace("Calls", "OriginalCalls")
+    uri = "file:///probe/Calls.java"
+    with Lsp(options={"release": release}, caps=TRANSACTIONAL) as client:
+        client.ready()
+        client.open(uri, src)
+        for version, (method, params, rename) in enumerate([
+            ("pair(int", [1, 0], "combine"),
+            ("keep(int", [1], None),
+            ("increment(int", [{"index": 0, "name": "offset"}], None),
+            ("renamed(int", [{"index": 0, "name": "n"}], "doubleIt"),
+            ("pick(T", [1, 0], None),
+        ], 2):
+            request = dict(at(uri, src, method), parameters=params, newName=rename, version=version-1)
+            edit = client.call("javaLsp/changeSignature", request)
+            [doc] = edit["documentChanges"]
+            assert doc["textDocument"]["version"] == version-1
+            src = apply_edits(src, doc["edits"])
+            client.change(uri, src, version)
+            assert not [d for d in client.diagnostics(uri) if d["severity"] == 1], src
+        assert "offset + this.offset" in src and "this::doubleIt" in src
+        assert "= count;" in src and "int unused" in src
+        yield src
+
+
 def compare(release, javac, java):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
@@ -394,17 +466,17 @@ def compare(release, javac, java):
             path.write_text(source.replace("class Trial {", f"class {name} {{").replace("Trial.WIDTH", f"{name}.WIDTH"), encoding="utf-8")
             files.append(path)
             checks.append(f'{name}.verify(); System.out.println({name}.run());')
-        checks.append(VERIFY + CONTRACT_CHECKS)
+        checks.append(VERIFY + CONTRACT_CHECKS + 'OriginalCalls.verify(); Calls.verify();')
         contract_files = extract_interface(release, root)
         helpers = list(generate(release))
         main = root / "Verify.java"
         main.write_text("class Verify {public static void main(String[] args) throws Exception {\n"
-                        + "\n".join(checks) + "\n}}\n" + "\n".join(helpers))
+                        + "\n".join(checks) + "\n}}\n" + "\n".join([*helpers, *signatures(release)]))
         flags = ["--release", str(release)] if release else []
         sp.run([javac, "-proc:none", "-Xlint:-options", *flags, "-d", root, main, *contract_files, *files], check=True)
         results = sp.check_output([java, "-ea", "-cp", root, "Verify"], text=True).splitlines()
         assert len(results) == len(files) and set(results) == {"15:hi:false:64:101:1:long:-10"}, results
-        print(f"Java {release or 'native'} passed {len(files) - 1} independent transformations, interface extraction and {len(helpers)} generators")
+        print(f"Java {release or 'native'} passed {len(files) - 1} independent transformations, five signature changes, interface extraction and {len(helpers)} generators")
 
 
 if __name__ == "__main__":

@@ -17,11 +17,17 @@ struct Draft {
     checked: BTreeSet<usize>,
     repaired: Option<Value>,
     anchors: BTreeMap<usize, (usize, usize)>,
+    locals: BTreeSet<String>,
 }
 impl Draft {
-    fn mapped(&self, offset: usize) -> Option<usize> {
+    fn mapped(&self, offset: usize, anchor: bool) -> Option<usize> {
         let mut delta = 0isize;
         for (&start, c) in self.changes.range(..=offset) {
+            // Anchors count from the start of inserted text. An old
+            // token at that position follows the insertion.
+            if anchor && offset == start {
+                break;
+            }
             if offset < c.end {
                 if start != offset || c.text.is_empty() {
                     return None;
@@ -57,6 +63,7 @@ pub(in crate::analysis) struct Patch {
     pub watch: BTreeSet<String>,
     pub bean_names: BTreeSet<String>,
     pub lexical: bool,
+    pub(super) family: BTreeSet<Symbol>,
     external_move: bool,
 }
 impl Patch {
@@ -87,6 +94,44 @@ impl Patch {
         doc.changes.insert(r.start, Change { end: r.end, text });
         Ok(())
     }
+    pub(super) fn local(&mut self, f: &File, hint: &str) -> String {
+        let used = &mut self.docs.entry(f.uri.clone()).or_default().locals;
+        if used.is_empty() {
+            used.extend(
+                (0..f.text.tokens.len())
+                    .map(|i| f.text.name(i))
+                    .filter(|n| id(n))
+                    .map(str::to_owned),
+            );
+        }
+        let base = if identifier(hint, Lang::Java) {
+            hint
+        } else {
+            "argument"
+        };
+        fresh(used, base)
+    }
+
+    pub(super) fn prepend(
+        &mut self,
+        f: &File,
+        pos: usize,
+        prefix: String,
+    ) -> Result<(), &'static str> {
+        // A renamed call may itself be the first token of the statement.
+        let doc = self.docs.entry(f.uri.clone()).or_default();
+        if let Some(change) = doc.changes.get_mut(&pos)
+            && change.end > pos
+        {
+            doc.anchors
+                .entry(f.text.index(pos))
+                .or_insert((pos, prefix.len()));
+            change.text.insert_str(0, &prefix);
+            return Ok(());
+        }
+        self.edit(f, pos..pos, prefix)
+    }
+
     // A replacement may move a parameter or an argument to a different
     // position. Record where to check its binding in the new text.
     pub fn anchor(&mut self, f: &File, token: usize, base: usize, relative: usize) {
@@ -170,8 +215,8 @@ impl Patch {
         };
         let next = after.files.get(self.uri(&f.uri))?;
         let offset = match doc.anchors.get(&i) {
-            Some(&(base, rel)) => doc.mapped(base)?.checked_add(rel)?,
-            None => doc.mapped(f.text.tokens.get(i)?.start())?,
+            Some(&(base, rel)) => doc.mapped(base, true)?.checked_add(rel)?,
+            None => doc.mapped(f.text.tokens.get(i)?.start(), false)?,
         };
         let j = next.text.index(offset);
         (next.text.tokens.get(j)?.start() == offset).then_some(j)
@@ -340,6 +385,23 @@ impl Patch {
                 .any(|d| d["severity"] == 1)
             {
                 return Err("The new type has compiler errors");
+            }
+        }
+        // An edit can compile and keep every explicit call bound to its
+        // old declaration while silently changing virtual dispatch.
+        if !self.family.is_empty() {
+            let expected = self
+                .family
+                .iter()
+                .map(|k| self.remap(w, &after, k.clone()))
+                .collect::<Option<BTreeSet<_>>>()
+                .ok_or("Cannot track the override hierarchy")?;
+            let next = Search {
+                w: &after,
+                cancel: search.cancel,
+            };
+            if next.family(expected.first().unwrap().clone())? != expected {
+                return Err("The edit would add or remove an override");
             }
         }
         search.verify_beans(&self, &after)?;
