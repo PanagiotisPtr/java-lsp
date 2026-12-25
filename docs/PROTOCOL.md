@@ -74,9 +74,11 @@ These extensions are experimental. A position request has `textDocument` and `po
 | `javaLsp/prepareChangeSignature` | Position. Returns the resolved declaration's name, owner, parameters, return type and version. |
 | `javaLsp/changeSignature` | Position plus `parameters`, optional `newName` and the declaration `version` from preparation. |
 | `javaLsp/move` | Document plus `newPackage` or `newUri`. Moves one compilation unit within its source root, preserving its filename. |
-| `javaLsp/extract` | Document and `range`. Use `kind` of `variable`, `constant` or `method`, with an optional `name`. |
+| `javaLsp/extract` | Document and `range`. Use `kind` of `variable`, `constant`, `method` or `interface`, with an optional `name`. Interface extraction also accepts a `position`. |
 | `javaLsp/inline` | Position on a supported local variable or private method. |
 | `javaLsp/generate` | Class position. Choose `kind` from `getters`, `setters`, `accessors`, `constructor`, `toString`, `equalsHashCode`, `all`, `implement` and `override`. Optional `fields` or `methods` select members. |
+
+For `kind: "interface"`, position the cursor on a named type to extract its declared public instance methods, on one method for a single overload, or select a range containing the method names. An optional `methods` array selects all declared overloads of each given name. The edit creates a public interface in the same directory and changes the original type in one transaction. File creation and rollback support are required. The server refuses signatures that do not compile in the new scope.
 
 For a signature change, send the desired parameter order. Each integer denotes an existing zero-based parameter index. An object can rename or retype an existing parameter. Omitting an existing index removes that parameter. A new parameter requires a literal default for existing callers, written as source code.
 

@@ -3,6 +3,7 @@
 mod extract;
 mod generate;
 mod inline;
+mod interface;
 mod moving;
 mod patch;
 mod repair;

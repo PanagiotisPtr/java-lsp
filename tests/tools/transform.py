@@ -147,6 +147,92 @@ def generate(release):
             yield changed
 
 
+CONTRACT = """package demo;
+
+import java.io.IOException;
+import java.util.Collections;
+import java.util.List;
+
+public final class Store<T extends CharSequence & Comparable<T>> implements Runnable {
+    // 🔎 Preserve explicit type bounds, defaults and overloads.
+    @Override public void run() {}
+    public synchronized <S extends T> List<S> items(final S item,
+                                                   int... keys) throws IOException {
+        if (keys.length == 0) throw new IOException("missing");
+        return Collections.singletonList(item);
+    }
+    public String label(int i) { return "int"; }
+    public String label(long i) { return "long"; }
+    private void reset() {}
+    public static void flush() {}
+}
+""".replace("\n", "\r\n")
+
+CONTRACT_CHECKS = """
+    demo.QueryApi<String> api = new demo.Store<String>();
+    assert api.label(1).equals("int") && api.label(1L).equals("long");
+    assert api.items("value", 1, 2).get(0).equals("value");
+    assert demo.QueryApi.class.getDeclaredMethods().length == 3;
+    try { api.items("none"); throw new AssertionError(); }
+    catch (java.io.IOException ex) { assert ex.getMessage().equals("missing"); }
+"""
+
+
+def extract_interface(release, root):
+    package = root / "demo"
+    package.mkdir()
+    impl, interface = package / "Store.java", package / "QueryApi.java"
+    uri = impl.resolve().as_uri()
+    caps = {"workspace":{"workspaceEdit":dict(TRANSACTIONAL["workspace"]["workspaceEdit"],
+                                             resourceOperations=["create"])}}
+    with Lsp(root=root, options={"release":release, "watchFiles":False}, caps=caps) as client:
+        client.ready()
+        client.open(uri, CONTRACT)
+        req = dict(at(uri, CONTRACT, "Store<"), kind="interface", version=1, name="QueryApi")
+        def refuse(**diff):
+            result = client.result(client.send("javaLsp/extract", dict(req, **diff), True), errors=True)
+            assert "error" in result and "result" not in result, result
+        for invalid in ("Store", "List", "record", "../Escape", "class"):
+            refuse(name=invalid)
+        for methods in ([], ["reset"], ["flush"], ["label", "label"], ["unknown"]):
+            refuse(methods=methods)
+        refuse(version=2)
+        interface.write_text("// belongs to somebody else")
+        refuse()
+        assert interface.read_text() == "// belongs to somebody else"
+        interface.unlink()
+
+        single = dict(req, position=position(CONTRACT, CONTRACT.index("label(int")))
+        edit = client.call("javaLsp/extract", single)
+        one = apply_edits("", edit["documentChanges"][1]["edits"])
+        assert "String label(int i);" in one and "long i" not in one
+        assert "import " not in one and "items" not in one
+
+        edit = client.call("javaLsp/extract", dict(req, methods=["items","label"]))
+        create, api, existing = edit["documentChanges"]
+        assert create == {"kind":"create", "uri":interface.resolve().as_uri(),
+                          "options":{"overwrite":False,"ignoreIfExists":False}}
+        assert api["textDocument"] == {"uri":create["uri"],"version":None}
+        assert existing["textDocument"] == {"uri":uri,"version":1}
+        assert not interface.exists() and not impl.exists()
+        new = apply_edits("", api["edits"])
+        changed = apply_edits(CONTRACT, existing["edits"])
+        assert "implements Runnable, QueryApi<T>" in changed
+        assert changed.count("@Override") == 4 and "🔎" in changed
+        assert "@Override" not in new and "synchronized" not in new and "Collections" not in new
+        assert "throws IOException;" in new and "int... keys" in new and "<S extends T>" in new
+        assert all("\n" not in s.replace("\r\n","") for s in (new, changed))
+        client.open(create["uri"], new)
+        client.change(uri, changed, 2)
+        for path, text in [(interface,new), (impl,changed)]:
+            errors=[d for d in client.diagnostics(path.resolve().as_uri()) if d["severity"] == 1]
+            assert not errors, errors
+            path.write_bytes(text.encode())
+        location = client.call("textDocument/definition", at(uri, changed, "QueryApi"))
+        assert (location[0] if isinstance(location, list) else location)["uri"] == create["uri"]
+    return [impl, interface]
+
+
 def compare(release, javac, java):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
@@ -157,16 +243,17 @@ def compare(release, javac, java):
             path.write_text(source.replace("class Trial {", f"class {name} {{"), encoding="utf-8")
             files.append(path)
             checks.append(f'System.out.println({name}.run());')
-        checks.append(VERIFY)
+        checks.append(VERIFY + CONTRACT_CHECKS)
+        contract_files = extract_interface(release, root)
         helpers = list(generate(release))
         main = root / "Verify.java"
         main.write_text("class Verify {public static void main(String[] args) throws Exception {\n"
                         + "\n".join(checks) + "\n}}\n" + "\n".join(helpers))
         flags = ["--release", str(release)] if release else []
-        sp.run([javac, "-proc:none", "-Xlint:-options", *flags, "-d", root, main, *files], check=True)
+        sp.run([javac, "-proc:none", "-Xlint:-options", *flags, "-d", root, main, *contract_files, *files], check=True)
         results = sp.check_output([java, "-ea", "-cp", root, "Verify"], text=True).splitlines()
         assert len(results) == len(files) and set(results) == {"15:hi:false:64:101:1:long:-10"}, results
-        print(f"Java {release or 'native'} passed {len(files) - 1} independent transformations and {len(helpers)} generators")
+        print(f"Java {release or 'native'} passed {len(files) - 1} independent transformations, interface extraction and {len(helpers)} generators")
 
 
 if __name__ == "__main__":

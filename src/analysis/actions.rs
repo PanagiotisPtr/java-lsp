@@ -201,8 +201,21 @@ impl World {
         {
             actions.push(json!({"title":"Organize imports","kind":"source.organizeImports","edit":self.edit_for(f,vec![edit])}));
         }
-        if f.text.lang == Lang::Java && !region.is_empty() && requested(p, "refactor.extract") {
-            search.extract_actions(f, p, &mut actions);
+        if f.text.lang == Lang::Java && requested(p, "refactor.extract") {
+            if !region.is_empty() {
+                search.extract_actions(f, p, &mut actions)
+            }
+            if self.resource_create
+                && (!region.is_empty()
+                    || t.at(region.start).is_some_and(|i| {
+                        f.declared_method(i).is_some() || f.classes.iter().any(|c| c.token == i)
+                    }))
+                && let Ok(edit) = search.extract_interface(f, p, region.clone())
+            {
+                actions.push(
+                    json!({"kind":"refactor.extract","title":"Extract interface","edit":edit}),
+                );
+            }
         }
         if f.text.lang == Lang::Java
             && region.is_empty()

@@ -92,7 +92,7 @@ python3 tests/tools/refactors.py --all
 )
 ```
 
-The Spark test executes a small local job. The refactoring suite compiles and runs the same client before and after the edits for every pinned compiler pairing. After preparation, omit `--build` or `--compile` to reuse test data for the corresponding scripts. Rebuild compiler outputs after changing any source fixture or version.
+The Spark test executes a small local job. The refactoring suite extracts a Java interface, changes the signature of its implementation and moves it across packages with live callers in three languages. It compiles and runs the same client before and after the edits for every pinned compiler pairing. After preparation, omit `--build` or `--compile` to reuse test data for the corresponding scripts. Rebuild compiler outputs after changing any source fixture or version.
 
 ## Real projects
 

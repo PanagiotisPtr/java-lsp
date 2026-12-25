@@ -136,6 +136,15 @@ impl Search<'_> {
 
     pub(in crate::analysis) fn extract(&self, f: &File, p: &Value) -> EditResult<Value> {
         let t = &f.text;
+        if p["kind"] == "interface" {
+            let span = if let Some(range) = p.get("range") {
+                t.region(range)?
+            } else {
+                let pos = t.offset(&p["position"]).ok_or("Select a class or method")?;
+                pos..pos
+            };
+            return self.extract_interface(f, p, span);
+        }
         let range = t
             .bytes(&p["range"])
             .ok_or("Select an expression or complete statements")?;

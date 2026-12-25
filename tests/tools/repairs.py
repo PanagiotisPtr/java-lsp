@@ -43,12 +43,19 @@ def variants(server, line, src, root):
                 continue
             docs = action["edit"]["documentChanges"]
             if docs[0].get("kind") == "create":
-                create, change = docs
-                dest = root / "Widget.java"
+                create, change, *rest = docs
+                sibling = "NewApiInterface" if line == 103 else "Widget"
+                dest = root / (sibling + ".java")
                 assert not dest.exists() and create["uri"] == dest.as_uri()
                 assert create["options"] == {"overwrite":False,"ignoreIfExists":False}
                 assert change["textDocument"] == {"uri":dest.as_uri(),"version":None}
-                yield action["title"], src, apply_edits("",change["edits"])
+                if line == 103:
+                    [impl] = rest
+                    assert impl["textDocument"] == {"uri":uri,"version":1}
+                    src = apply_edits(src, impl["edits"])
+                else:
+                    assert not rest
+                yield action["title"], src, (sibling, apply_edits("",change["edits"]))
             else:
                 [change] = docs
                 assert change["textDocument"] == {"uri":uri,"version":1}
@@ -85,7 +92,7 @@ EXCLUDED = {
     93: ["Cast expression to 'java.util.List<java.lang.String>'"],
     94: ["Cast expression to 'java.util.Set<java.lang.String>'"],
     # Separate interactive refactorings, not one-step compiler edits.
-    103: ["Extract method 'label' to new interface", "Extract interface", "Extract superclass"],
+    103: ["Extract interface", "Extract superclass"],
     105: ["Rename reference"],
     107: ["Remove 2nd parameter from method 'f'"],  # b is still read by the body.
     116: ["Rename reference"],
@@ -173,6 +180,8 @@ def behavior(line, name, title):
     if line == 101:
         return f'assert new {name}.Child(new java.io.StringReader("x")).read() == 120;'
     if line == 103:
+        if title.startswith("Extract"):
+            return f'{{ NewApiInterface{name} api = new {name}.NewApi(); assert "ok".equals(api.label()); }}'
         return f'assert "ok".equals(new {name}.NewApi().label());'
     if line == 104:
         return f"{{ var m = new {name}.BadFinal(); m.run(); assert m.id == 2; }}"
@@ -387,9 +396,10 @@ def verify():
                 name = f"Fix{line}_{len(sources)}"
                 if sibling:
                     # Compile both generated top-level alternatives in one batch.
-                    dest = "Widget" + name
-                    created.append((dest, sibling.replace("Widget", dest)))
-                    fixed = fixed.replace("Widget", dest)
+                    old, contents = sibling
+                    dest = old + name
+                    created.append((dest, contents.replace(old, dest)))
+                    fixed = fixed.replace(old, dest)
                 fixed = fixed.replace("HiddenApi", "HiddenApi" + name)
                 sources.append((name, fixed.replace("class Repairs", "class " + name)))
                 check = behavior(line, name, title)

@@ -90,6 +90,18 @@ local function attach(c, buf)
       if arg.args ~= "" then run(arg.args) else vim.ui.input({ prompt = spec[3] .. " " }, run) end
     end, "?")
   end
+  cmd("ExtractInterface", function(arg)
+    local params = vim.lsp.util.make_position_params(0, "utf-16")
+    params.kind = "interface"
+    params.version = vim.lsp.util.buf_versions[buf]
+    if #arg.fargs > 1 then params.methods = vim.list_slice(arg.fargs, 2) end
+    local function run(name)
+      if not name or name == "" then return end
+      params.name = name
+      request(buf, "javaLsp/extract", params)
+    end
+    if #arg.fargs > 0 then run(arg.fargs[1]) else vim.ui.input({ prompt = "Interface name " }, run) end
+  end, "*")
   cmd("ChangeSignature", function(arg)
     local params = vim.lsp.util.make_position_params(0, "utf-16")
     request(buf, "javaLsp/prepareChangeSignature", params, function(err, result)

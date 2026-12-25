@@ -102,7 +102,7 @@ local function move(client, doc, from, to)
   assert(renamed, reason)
 end
 
-local function commit(client, docs, reverse)
+local function commit(client, docs, reverse, finish)
   assert(vim.lsp.get_client_by_id(client), "Language server stopped")
   for _, doc in ipairs(docs) do validate(doc) end
   local done = {}
@@ -121,6 +121,7 @@ local function commit(client, docs, reverse)
         assert(vim.deep_equal(lines(doc.buf), doc.after), "Unexpected edit result")
       end
     end
+    if finish then finish() end
   end)
   if not ok then
     for i = #done, 1, -1 do
@@ -136,18 +137,29 @@ local function commit(client, docs, reverse)
     doc.from, doc.to = doc.to, doc.from
     capture(doc)
   end
-  if not reverse then undo[client] = function() commit(client, docs, true) end end
+  if not reverse and not finish then undo[client] = function() commit(client, docs, true) end end
 end
 
 -- Neovim releases differ in CreateFile behavior, including the handling of
 -- overwrite=false. Only publish an entire new, same-directory Java source.
 local function create(client, ops, origin)
   local path = vim.uri_to_fname(ops[1].uri)
-  local change = ops[2]
-  assert(#ops == 2 and change.textDocument.uri == ops[1].uri and #change.edits == 1
+  local change, companion = ops[2], ops[3]
+  assert((#ops == 2 or #ops == 3 and companion.textDocument.uri == origin.uri)
+    and change.textDocument.uri == ops[1].uri and #change.edits == 1
     and path:match("%.java$") and vim.fs.dirname(path) == vim.fs.dirname(vim.uri_to_fname(origin.uri)),
     "Unsupported file creation")
   local source = change.edits[1].newText
+  local output = { "Create file [a]   Cancel [q]   Undo [:JavaLspUndo]", "", "--- /dev/null",
+    "+++ " .. vim.fn.fnamemodify(path, ":~:.") }
+  for _, line in ipairs(vim.split(source:gsub("\r\n", "\n"):gsub("\n$", ""), "\n", { plain = true })) do
+    table.insert(output, "+" .. line)
+  end
+  local docs, diff = {}
+  if companion then
+    docs, diff = plan({ documentChanges = { companion } })
+    vim.list_extend(output, diff, 2)
+  end
   local function available()
     assert(not uv.fs_lstat(path), "Destination already exists")
     for _, b in ipairs(api.nvim_list_bufs()) do
@@ -155,6 +167,7 @@ local function create(client, ops, origin)
     end
   end
   available()
+  local buf, disk, tick
   local function publish()
     available()
     local fd, tmp = uv.fs_mkstemp(vim.fs.dirname(path) .. "/.java-lsp-XXXXXX")
@@ -166,30 +179,42 @@ local function create(client, ops, origin)
     if bytes == #source and saved then ok, err = uv.fs_link(tmp, path) end
     uv.fs_unlink(tmp)
     assert(ok, err or reason or "Could not write complete source")
-    local disk = stamp(path)
+    disk = stamp(path)
     assert(disk and disk[2] == saved.dev and disk[3] == saved.ino, "Destination changed")
-    local buf = vim.fn.bufadd(path)
-    vim.fn.bufload(buf)
-    vim.bo[buf].buflisted = true
-    if vim.bo[buf].filetype == "" then vim.bo[buf].filetype = "java" end
-    local tick = api.nvim_buf_get_changedtick(buf)
-    undo[client] = function()
-      assert(api.nvim_buf_is_loaded(buf) and api.nvim_buf_get_name(buf) == path
-        and not vim.bo[buf].modified and api.nvim_buf_get_changedtick(buf) == tick
-        and vim.deep_equal(disk, stamp(path)), "Created file changed, cannot undo")
-      assert(uv.fs_unlink(path))
-      -- In 0.10 a pending semantic-token reply can outlive a wiped buffer.
-      if vim.fn.has("nvim-0.11") == 0 then vim.lsp.semantic_tokens.stop(buf, client) end
-      api.nvim_buf_delete(buf, {})
+    ok, err = pcall(function()
+      buf = vim.fn.bufadd(path)
+      vim.fn.bufload(buf)
+      assert(api.nvim_buf_is_loaded(buf), "Could not open the new file")
+      vim.bo[buf].buflisted = true
+      if vim.bo[buf].filetype == "" then vim.bo[buf].filetype = "java" end
+      tick = api.nvim_buf_get_changedtick(buf)
+    end)
+    if not ok then
+      if vim.deep_equal(disk, stamp(path)) then uv.fs_unlink(path) end
+      error(err)
     end
+  end
+  local function unchanged()
+    assert(api.nvim_buf_is_loaded(buf) and api.nvim_buf_get_name(buf) == path
+      and not vim.bo[buf].modified and api.nvim_buf_get_changedtick(buf) == tick
+      and vim.deep_equal(disk, stamp(path)), "Created file changed, cannot undo")
+  end
+  local function revert()
+    unchanged()
+    commit(client, docs, true, function()
+      unchanged()
+      assert(uv.fs_unlink(path))
+    end)
+    -- In 0.10 a pending semantic-token reply can outlive a wiped buffer.
+    if vim.fn.has("nvim-0.11") == 0 then vim.lsp.semantic_tokens.stop(buf, client) end
+    api.nvim_buf_delete(buf, {})
+  end
+  return function()
+    available()
+    commit(client, docs, false, publish)
+    undo[client] = revert
     return buf
-  end
-  local output = { "Create file [a]   Cancel [q]   Undo [:JavaLspUndo]", "", "--- /dev/null",
-    "+++ " .. vim.fn.fnamemodify(path, ":~:.") }
-  for _, line in ipairs(vim.split(source:gsub("\r\n", "\n"):gsub("\n$", ""), "\n", { plain = true })) do
-    table.insert(output, "+" .. line)
-  end
-  return publish, output
+  end, output
 end
 
 function M.undo(client)
@@ -209,8 +234,11 @@ function M.preview(client, edit, origin)
         "Document changed, request a new preview")
     end
   end
-  current()
   local ops = edit.documentChanges
+  if not origin and ops and ops[1] and ops[1].kind == "create" and ops[3] then
+    origin = ops[3].textDocument
+  end
+  current()
   local apply, output
   if ops and ops[1] and ops[1].kind == "create" then
     apply, output = create(client, ops, origin)

@@ -703,3 +703,98 @@ fn escaped_kotlin_identifiers_preserve_jvm_names() {
     }
     c.shutdown();
 }
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn extracted_interface_joins_live_java_kotlin_scala_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| uri(&dir.path().join(name));
+    let imp = path("Display.java");
+    let api = path("Printer.java");
+    let kt = path("Button.kt");
+    let sc = path("Panel.scala");
+    let mut params = transactional();
+    params["capabilities"]["workspace"]["workspaceEdit"]["resourceOperations"] =
+        json!(["create", "rename"]);
+    let mut c = Client::init(params);
+    let src = "package app; public class Display { public String format(int count){return \"x\";} public String format(String value){return value;} }";
+    c.open(&imp, src);
+    c.ready();
+    let mut p = at(&imp, src, "format(int");
+    p["kind"] = json!("interface");
+    p["name"] = json!("Printer");
+    let edit = c.call("javaLsp/extract", p);
+    let new_class = changed(&edit, &imp, src);
+    let interface = changed(&edit, &api, "");
+    assert_eq!(
+        interface,
+        "package app;\n\npublic interface Printer {\n    String format(int count);\n}\n"
+    );
+    assert!(
+        new_class.contains("implements Printer") && new_class.matches("@Override").count() == 1
+    );
+    c.open(&api, &interface);
+    c.change(&imp, 2, json!([{"text":new_class}]));
+    let k = "package app\nclass Button { fun label(p: Printer): String = p.format(4) }";
+    let s = "package app\nclass Panel { def label(p: Display): String = p.format(1) }";
+    c.open(&kt, k);
+    c.open(&sc, s);
+    for (u, code, mark, dest) in [(&kt, k, "format(4", &api), (&sc, s, "format(1", &imp)] {
+        let loc = c.call("textDocument/definition", at(u, code, mark));
+        assert_eq!(loc["uri"], *dest, "{loc}");
+    }
+    let edit = c.call(
+        "textDocument/rename",
+        json!({"textDocument":{"uri":api},"position":pos(&interface,"format("),"newName":"show"}),
+    );
+    assert_eq!(
+        edit["documentChanges"].as_array().unwrap().len(),
+        4,
+        "{edit}"
+    );
+    for (u, code, mark) in [
+        (&kt, k, "show(4"),
+        (&sc, s, "show(1"),
+        (&api, &interface, "show(int"),
+        (&imp, &new_class, "show(int"),
+    ] {
+        assert!(changed(&edit, u, code).contains(mark), "{edit}");
+    }
+    assert!(changed(&edit, &imp, &new_class).contains("format(String value)"));
+    assert!(!dir.path().join("Printer.java").exists());
+    c.shutdown();
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn extract_interface_validates_visibility_and_name_collisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = uri(&dir.path().join("Catalog.java"));
+    let target = uri(&dir.path().join("Reader.java"));
+    let mut params = transactional();
+    params["capabilities"]["workspace"]["workspaceEdit"]["resourceOperations"] = json!(["create"]);
+    let mut c = Client::init(params);
+    let code = "package app; class Catalog {
+        private static class Secret {}
+        public Secret token() {return null;}
+        private void internal() {}
+        public static void util() {}
+        public int lookup(int id) {return id;}
+    }";
+    c.open(&source, code);
+    c.ready();
+    for (i, sel) in ["token()", "internal()", "util()", "lookup(int"]
+        .iter()
+        .enumerate()
+    {
+        let request = json!({"textDocument":{"uri":source},"version":1,"kind":"interface","range":selection(code,sel),"name":"Reader"});
+        let response = c.response("javaLsp/extract", request.clone());
+        assert_eq!(response.error.is_none(), i == 3, "{sel} {response:?}");
+        if i == 3 {
+            c.open(&target, "package app; interface Reader {}");
+            assert!(c.response("javaLsp/extract", request).error.is_some());
+        }
+    }
+    assert!(!dir.path().join("Reader.java").exists());
+    c.shutdown()
+}

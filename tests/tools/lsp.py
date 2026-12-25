@@ -160,12 +160,16 @@ class Buffers:
     def apply(self, workspace_edit):
         next_docs = self.docs.copy()
         for change in workspace_edit["documentChanges"]:
-            if change.get("kind") == "rename":
+            if change.get("kind") == "create":
+                assert change["options"] == {"overwrite":False,"ignoreIfExists":False}
+                assert change["uri"] not in next_docs
+                next_docs[change["uri"]] = ""
+            elif change.get("kind") == "rename":
                 assert change["newUri"] not in next_docs
                 next_docs[change["newUri"]] = next_docs.pop(change["oldUri"])
             else:
                 uri = change["textDocument"]["uri"]
-                assert change["textDocument"]["version"] == self.versions[uri]
+                assert change["textDocument"]["version"] == self.versions.get(uri)
                 next_docs[uri] = apply_edits(next_docs[uri], change["edits"])
         for uri in self.docs.keys() - next_docs.keys():
             self.client.close(uri)

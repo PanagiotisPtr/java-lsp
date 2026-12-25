@@ -64,38 +64,49 @@ EXPECTED = "RaKbScBRx2kc2d3K1BRx2c2d3S2k4s5j67C3J4"
 
 
 def replay():
-    with Lsp(caps=TRANSACTIONAL, options={"release": 8}) as client:
+    caps = {"workspace":{"workspaceEdit":dict(TRANSACTIONAL["workspace"]["workspaceEdit"],
+                                             resourceOperations=["create","rename"])}}
+    with tempfile.TemporaryDirectory() as folder, Lsp(root=folder, caps=caps, options={"release":8}) as client:
+        for directory in ("demo","user","sample/dto"):
+            (Path(folder)/directory).mkdir(parents=True)
+        root = Path(folder).resolve().as_uri() + "/"
+        sources = {root + file.removeprefix(ROOT):s for file,s in INPUTS.items()}
+        api, book, k, s, app = [root + file.removeprefix(ROOT) for file in (API, BOOK, K, S, APP)]
         client.ready()
-        buffers = Buffers(client, INPUTS)
+        buffers = Buffers(client, sources)
         for uri in buffers.docs:
             assert not client.diagnostics(uri), uri
-        buffers.refactor("javaLsp/changeSignature", BOOK, "Book(String", parameters=[1, 0])
-        assert 'super(3, "C")' in buffers.docs[APP] and 'this(0, "B")' in buffers.docs[BOOK]
-        assert 'B(1, "K")' in buffers.docs[K] and 'new B(2, "S")' in buffers.docs[S]
-        for uri, mark, name in [(BOOK,"getName","getDisplayName"), (API,"read(","decode"),
-                                (BOOK,"say(","speakNow"), (K,"B\n","Alias")]:
+        buffers.refactor("javaLsp/changeSignature", book, "Book(String", parameters=[1, 0])
+        assert 'super(3, "C")' in buffers.docs[app] and 'this(0, "B")' in buffers.docs[book]
+        assert 'B(1, "K")' in buffers.docs[k] and 'new B(2, "S")' in buffers.docs[s]
+        for uri, mark, name in [(book,"getName","getDisplayName"), (api,"read(","decode"),
+                                (book,"say(","speakNow"), (k,"B\n","Alias")]:
             buffers.refactor("textDocument/rename", uri, mark, newName=name)
-        for uri in [BOOK, K, S]:
+        buffers.refactor("javaLsp/extract", book, "format(", kind="interface", name="FormatterApi")
+        contract = root + "demo/FormatterApi.java"
+        assert "String format(String name, int num);" in buffers.docs[contract]
+        for uri in [book, k, s]:
             buffers.refactor("javaLsp/changeSignature", uri, "format(",
                              parameters=[1, {"index": 0, "name": "label"},
                                          {"name": "more", "type": "String", "defaultValue": '"!"'}],
                              newName="render")
-        buffers.refactor("textDocument/rename", BOOK, "Book implements", newName="Volume")
-        assert "b.displayName" in buffers.docs[K]
-        assert "import demo.Volume as Alias" in buffers.docs[K]
-        assert "import demo.Volume.speakNow as speak" in buffers.docs[K]
-        assert "b.read(1)" in buffers.docs[S]
-        assert "b.decode(\"x\")" in buffers.docs[S]
-        assert 'k.render(4, "k", "!")' in buffers.docs[APP]
-        for uri in (ROOT+"demo/Volume.java", K, S):
+        assert "String render(int num, String label, String more);" in buffers.docs[contract]
+        buffers.refactor("textDocument/rename", book, "Book implements", newName="Volume")
+        assert "b.displayName" in buffers.docs[k]
+        assert "import demo.Volume as Alias" in buffers.docs[k]
+        assert "import demo.Volume.speakNow as speak" in buffers.docs[k]
+        assert "b.read(1)" in buffers.docs[s]
+        assert "b.decode(\"x\")" in buffers.docs[s]
+        assert 'k.render(4, "k", "!")' in buffers.docs[app]
+        for uri in (root+"demo/Volume.java", k, s):
             buffers.refactor("javaLsp/move", uri, "package", newPackage="sample.dto")
-        assert "import sample.dto.{Volume => B}" in buffers.docs[ROOT+"sample/dto/S.scala"]
-        assert "import sample.dto.K;" in buffers.docs[APP]
+        assert "import sample.dto.{Volume => B}" in buffers.docs[root+"sample/dto/S.scala"]
+        assert "import sample.dto.K;" in buffers.docs[app]
         for uri in buffers.docs:
             diagnostics = client.diagnostics(uri)
             assert not diagnostics, (uri,diagnostics,buffers.docs[uri])
-        print("Twelve mixed-language edits applied to five unsaved documents",flush=True)
-        return buffers.docs
+        print("Thirteen mixed-language edits applied to six unsaved documents",flush=True)
+        return {ROOT + path.removeprefix(root):text for path,text in buffers.docs.items()}
 
 
 def run(sources, versions):

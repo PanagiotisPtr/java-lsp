@@ -25,12 +25,14 @@ Place the cursor on a declaration or use. Review the diff, then press `a` to app
 | --- | --- |
 | `:JavaLspRename getDisplayName` | Rename a symbol, including linked property accesses. Neovim's standard rename also opens a preview. |
 | `:JavaLspMove example.services` | Move the current source file within its source root and update affected references. |
+| `:JavaLspExtractInterface Reader` | Extract the method under the cursor. On a type declaration, extract all declared public instance methods. |
+| `:JavaLspExtractInterface Reader read close` | Extract all declared public instance overloads of the named methods. |
 | `:JavaLspChangeSignature` | Edit the ordered parameter list as JSON. The prompt starts with the existing parameter names and zero-based indices. |
 | `:JavaLspChangeSignature [1,0]` | Swap two arguments where the server can prove this is safe. |
 
 In a parameter list, a number keeps the parameter with that original index. An object such as `{"index":0,"name":"text"}` also renames it. A new parameter requires `name`, `type` and a literal `defaultValue` written as a string of source code.
 
-A move changes the file's path on disk immediately. Text edits remain in unsaved buffers. Review changed buffers and save them in your normal workflow. The move requires a saved file, an unused destination and hard-link support on the same filesystem. A stale preview must be requested again.
+Applying Extract Interface publishes the new file and edits the original buffer. One undo reverts both if neither has changed. A move changes the file's path on disk immediately. Text edits remain in unsaved buffers. Review changed buffers and save them in your normal workflow. The move requires a saved file, an unused destination and hard-link support on the same filesystem. A stale preview must be requested again.
 
 ## Verification
 

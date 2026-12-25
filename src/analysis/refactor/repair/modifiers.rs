@@ -291,6 +291,18 @@ impl<'a> Repairs<'a> {
                 range = row..range.end + t.line_ending().len();
             }
             self.replace("Remove annotation", range, String::new());
+            if let Some(method) = parents(ann).find(|n| n.kind() == "method_declaration")
+                && let Some(name) = method.child_by_field_name("name")
+                && let Ok(patch) = interface::build(self.w, f, name.byte_range(), &Value::Null)
+            {
+                self.fixes.push((
+                    format!(
+                        "Extract method '{}' to new interface",
+                        &t.source[name.byte_range()]
+                    ),
+                    patch,
+                ));
+            }
         } else if let Some((_, ty)) = msg.split_once("does not throw ") {
             let method = declaration(f, i)?;
             let throws = child(method, "throws")?;
