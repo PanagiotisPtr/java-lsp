@@ -129,7 +129,7 @@ pub(super) struct Archive {
     pub path: PathBuf,
     stamp: Option<u64>,
     version: u8,
-    statics: std::sync::OnceLock<Vec<(u32, u32)>>,
+    headers: std::sync::OnceLock<Vec<(u32, u32)>>,
     dir: Directory,
     package_starts: Vec<u32>,
     short_names: [Vec<u32>; 27],
@@ -427,7 +427,7 @@ impl Archive {
             path,
             stamp,
             version,
-            statics: Default::default(),
+            headers: Default::default(),
             dir,
             package_starts,
             short_names,
@@ -517,8 +517,8 @@ impl Archive {
         e.data.read(self, None, &e.name, ".class")
     }
 
-    pub fn static_index(&self, dir: Option<&Path>) -> &[(u32, u32)] {
-        self.statics.get_or_init(|| {
+    pub fn header_index(&self, dir: Option<&Path>) {
+        self.headers.get_or_init(|| {
             let scan = || {
                 let file = self.open();
                 let mut out = vec![];
@@ -534,8 +534,8 @@ impl Archive {
                             .data
                             .read(self, file.as_deref(), &entry.name, ".class")
                     {
-                        classfile::statics(&bytes, |field, name| {
-                            out.push((crate::cache::hash((field, name)) as u32, i as u32))
+                        classfile::index_headers(&bytes, |key| {
+                            out.push((crate::cache::hash(key) as u32, i as u32))
                         });
                     }
                 }
@@ -551,13 +551,14 @@ impl Archive {
                 None
             }
             .unwrap_or_default()
-        })
+        });
     }
 
-    // Hash collisions and shadowed JARs never decide a fix: the resolver
-    // checks the actual class, name, accessibility and overload.
-    pub fn static_owners(&self, key: u32, dir: Option<&Path>) -> impl Iterator<Item = &str> {
-        let index = self.static_index(dir);
+    pub fn headers_ready(&self) -> bool {
+        self.headers.get().is_some()
+    }
+    pub fn owners(&self, key: u32) -> impl Iterator<Item = &str> {
+        let index = self.headers.get().map_or(&[][..], Vec::as_slice);
         let start = index.partition_point(|&(hash, _)| hash < key);
         index[start..]
             .iter()

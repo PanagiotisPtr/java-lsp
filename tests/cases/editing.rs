@@ -270,6 +270,84 @@ fn compatible_results_lead_completion_without_hiding_other_members() {
 }
 
 #[test]
+fn constructors_follow_live_targets_and_preserve_existing_arguments() {
+    let source = r#"interface Work<T> {}
+    abstract class Group<T> implements Work<T> {}
+    class Available<X> extends Group<X> {}
+    class Required implements Work<String> { Required(int n) {} }
+    class Wrong implements Work<Integer> {}
+    class Numeric<T extends Number> implements Work<T> {}
+    class Closed implements Work<String> { private Closed(){} }
+    class Demo {
+        class Nested implements Work<String> {}
+        static Work<String> task = new /*field*/;
+        static { Work<String> value = new /*init*/; }
+        Work<String> other = new Av/*call*/<>( );
+        Work<String> make() { return new /*body*/; }
+        void run() { Work<String> value; value = new /*assign*/; }
+    }"#;
+    let mut c = Client::init(json!({"capabilities":{"textDocument":{"completion":{
+        "completionItem":{"snippetSupport":true}}}}}));
+    c.open(J, source);
+    c.ready();
+    for marker in ["/*field*/", "/*init*/", "/*body*/", "/*assign*/"] {
+        let list = complete(&mut c, J, source, marker);
+        let preferred = list
+            .iter()
+            .take_while(|r| r["sortText"].as_str().unwrap().starts_with('0'))
+            .map(|r| r["insertText"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        let mut wanted = vec!["Available<>()$0", "Required($1)$0"];
+        if !matches!(marker, "/*field*/" | "/*init*/") {
+            wanted.insert(1, "Nested()$0");
+        }
+        assert_eq!(preferred, wanted, "{marker}");
+        assert!(!list.iter().any(|r| r["label"] == "Closed"));
+    }
+    let list = complete(&mut c, J, source, "/*call*/");
+    assert_eq!(list[0]["label"], "Available");
+    assert!(list[0]["insertText"].is_null());
+    let changed = source.replace("Group<X> {}", "Group<Integer> {}");
+    c.change(J, 2, json!([{"text":changed}]));
+    assert_eq!(
+        complete(&mut c, J, &changed, "/*field*/")[0]["label"],
+        "Required"
+    );
+    c.shutdown();
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn targets_survive_incomplete_declarations_returns_and_arguments() {
+    let mut c = Client::init(json!({"capabilities":{"textDocument":{"completion":{
+        "completionItem":{"snippetSupport":true}}}}}));
+    c.ready();
+    c.open(J, "");
+    for (i, body) in [
+        "List<String> field = new ",
+        "List<String> list() { return new A",
+        "void run() { List<String> local = new ",
+        "void run() { take(1, new ",
+        "void run() { take(1, new Arr",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let src = format!(
+            "import java.util.List; class Test {{ void take(int i, List<String> xs){{}} {body}/*here*/ }}"
+        );
+        c.change(J, 2 + i as i32, json!([{"text":src}]));
+        let list = complete(&mut c, J, &src, "/*here*/");
+        assert_eq!(list[0]["insertText"], "ArrayList<>()$0", "{body}");
+        assert_eq!(
+            list[0]["additionalTextEdits"][0]["newText"],
+            "import java.util.ArrayList;\n"
+        );
+    }
+    c.shutdown();
+}
+
+#[test]
 fn completion_replaces_only_the_identifier_at_a_utf16_cursor() {
     for snippets in [false, true] {
         let mut c = Client::init(json!({"capabilities":{"textDocument":{"completion":{

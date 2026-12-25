@@ -637,7 +637,7 @@ impl Server<'_> {
                     .get(uri)
                     .is_some_and(|f| f.text.lang == Lang::Java)
                 {
-                    self.world.library_arc(uri).warm_statics();
+                    self.world.library_arc(uri).warm_headers();
                 }
             }
         }
@@ -773,7 +773,7 @@ impl Server<'_> {
         self.invalid.remove(uri);
         self.versions.insert(uri.into(), ver);
         if method == "textDocument/didOpen" && text.lang == Lang::Java && self.world.ready {
-            self.world.library_arc(uri).warm_statics();
+            self.world.library_arc(uri).warm_headers();
         }
         let file = Arc::new(File::parse(uri, text, Some(ver)));
         Arc::make_mut(&mut self.world).insert(file);

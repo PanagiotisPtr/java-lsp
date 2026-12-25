@@ -30,6 +30,8 @@ local cases = {
   { "new ArrayLi|ving", "ArrayList", "new ArrayList<>()", nil, "ArrayList" },
   { "new ArrayLi|ving<>(2)", "ArrayList", "new ArrayList<>(2)", nil, "ArrayList" },
   { "new ArrayLi|", "ArrayList", "new ArrayList<>()", nil, "ArrayList" },
+  { "new |", "ArrayList", "new ArrayList<>()", nil, "ArrayList", "java.util.List<String>" },
+  { "new H|<>(2)", "HashMap", "new HashMap<>(2)", nil, "HashMap", "java.util.Map<String, Long>" },
   { "s.sub|marine(1)", "substring", "s.submarine(1)", "<C-e>" },
 }
 
@@ -39,7 +41,7 @@ local function test(i)
     return finish()
   end
   local initial, label, expected, input, import = unpack(cases[i], 1, 5)
-  local left = "class Demo { Object f(String s) { /* 😀 */ return "
+  local left = "class Demo { " .. (cases[i][6] or "Object") .. " f(String s) { /* 😀 */ return "
   local right = "; } }"
   local start = initial:find("|", 1, true) - 1
   api.nvim_buf_set_lines(buf, 0, -1, false, { left .. initial:gsub("|", "") .. right })
@@ -57,6 +59,7 @@ local function test(i)
     if vim.fn.pumvisible() == 0 then return later(select_item) end
     for index, item in ipairs(vim.fn.complete_info({ "items" }).items) do
       if item.abbr == label then
+        if cases[i][6] then assert(index == 1, label .. " ranked " .. index) end
         api.nvim_select_popupmenu_item(index - 1, true, input ~= "<C-e>", {})
         if input then
           later(function() api.nvim_input(input); later(verify) end)

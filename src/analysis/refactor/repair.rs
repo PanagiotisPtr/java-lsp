@@ -558,7 +558,7 @@ impl<'a> Repairs<'a> {
         let ty = if let Some((_, ty)) = &sam {
             ty.clone()
         } else {
-            Resolver::new(self.w, self.f).expected_java(node)?
+            self.w.expected_java(self.f, node)?
         };
         // An unresolved mapper often leaves Object as the sole inferred
         // argument of the returned collection. Its assignment still carries

@@ -690,7 +690,10 @@ impl File {
     }
 
     pub fn arguments(&self, open: usize, decl: bool) -> Option<Vec<Range<usize>>> {
-        let close = self.pair(open)?;
+        self.arguments_to(open, self.pair(open)?, decl)
+    }
+
+    pub fn arguments_to(&self, open: usize, close: usize, decl: bool) -> Option<Vec<Range<usize>>> {
         let mut i = open + 1;
         let mut start = i;
         let mut result = vec![];

@@ -1,7 +1,8 @@
 """Verify release and classpath precedence on real javac outputs."""
 import json
 import os
-from lsp import Lsp, at
+import time
+from lsp import Lsp, at, apply_edits
 from urllib.parse import urlparse, unquote
 from pathlib import Path
 import subprocess as sp
@@ -122,3 +123,46 @@ class Client extends Outer {
             assert [p["label"] for p in active["parameters"]]==resolved["arguments"]
         print("Five binary constructor references and source signatures matched")
 
+    # A constructor may live two levels down in a different package.
+    # Compile what an editor would insert with no package prefix or imports.
+    parts = {
+        "Task": "package api; public interface Task<T> {}",
+        "Base": "package impl; abstract class Base<T> implements api.Task<T> {}",
+        "Generic": "package impl; public class Generic<T extends Comparable<T>> extends Base<T> {}",
+        "Text": "package impl; public class Text extends Base<String> { public Text(int n){} }",
+        "Other": "package impl; public class Other extends Base<Integer> {}",
+        "Numeric": "package impl; public class Numeric<T extends Number> extends Base<T> {}",
+        "Hidden": "package impl; public class Hidden extends Base<String> { private Hidden(){} }",
+        "Local": "package impl; class Local extends Base<String> {}",
+    }
+    sources = []
+    for name, body in parts.items():
+        path = root / (name + ".java")
+        path.write_text(body)
+        sources.append(path)
+    cmd = ["javac", "-proc:none", "--release", "17"]
+    sp.run([*cmd, "-d", root/"tasks", *sources], check=True)
+    lib = root / "tasks.jar"
+    sp.run(["jar", "cf", lib, "-C", root/"tasks", "."], check=True)
+    source = "package demo;\nclass Main { api.Task<String> value = new /*here*/; }"
+    caps = {"textDocument": {"completion": {"completionItem": {"snippetSupport": True}}}}
+    for run in range(2):
+        with Lsp(options={"release": 17, "classpath": [str(lib)], "offline": True},
+                 caps=caps, cache=root/"cache") as lsp:
+            lsp.ready()
+            lsp.open(uri, source)
+            deadline = time.monotonic() + 15
+            while True:
+                result = lsp.call("textDocument/completion", at(uri, source, "/*here*/"))
+                group = [r for r in result["items"] if r["sortText"].startswith("0")]
+                if group or time.monotonic() > deadline:
+                    break
+            assert [r["detail"] for r in group] == ["impl.Generic", "impl.Text"], group
+            assert not {"Hidden", "Local"}.intersection(r["label"] for r in result["items"])
+            for row in group:
+                edits = row["additionalTextEdits"]
+                ctor = row["insertText"].replace("$1", "3").replace("$0", "")
+                applied = apply_edits(source, edits).replace("/*here*/", ctor)
+                probe.write_text(applied)
+                sp.run([*cmd, "-Xlint:rawtypes", "-Werror", "-cp", lib, "-d", root/"classes", probe], check=True)
+    print("Cold and cached generic constructor suggestions compiled with their imports")

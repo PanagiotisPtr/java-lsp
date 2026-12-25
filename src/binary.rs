@@ -145,13 +145,22 @@ fn universal(owner: &str, names: &[&str]) -> Arc<BinaryClass> {
 }
 
 pub type ScalaContext = Arc<Vec<(u8, Method)>>;
+// Both searches use one background pass over the class headers. Keys
+// only retrieve candidates. Callers verify the visible declaration.
+#[derive(Hash)]
+enum Header<'a> {
+    Static(bool, &'a str),
+    Extends(&'a str),
+}
+const HEADERS: &str = "headers-v1";
+
 pub struct Libraries {
     pub sources: BTreeMap<PathBuf, PathBuf>,
     pub artifacts: BTreeMap<PathBuf, String>,
     pub unavailable: Vec<PathBuf>,
     pub versions: crate::languages::Versions,
     archives: Vec<Arc<Archive>>,
-    static_warm: std::sync::Once,
+    headers_warm: std::sync::Once,
     builtins: std::sync::OnceLock<HashMap<String, Arc<BinaryClass>>>,
     packages: BTreeMap<String, Vec<usize>>,
     classes: Mutex<LruCache<String, Arc<BinaryClass>>>,
@@ -172,7 +181,7 @@ impl Default for Libraries {
             unavailable: vec![],
             versions: Default::default(),
             archives: vec![],
-            static_warm: std::sync::Once::new(),
+            headers_warm: std::sync::Once::new(),
             builtins: Default::default(),
             packages: BTreeMap::new(),
             classes: Mutex::new(lru(768)),
@@ -274,15 +283,15 @@ impl Libraries {
 
     // Start only when Java is open in this target. Don't hold obsolete
     // workspaces alive or delay indexing, completion or diagnostics.
-    pub fn warm_statics(self: &Arc<Self>) {
+    pub fn warm_headers(self: &Arc<Self>) {
         use rayon::prelude::*;
-        self.static_warm.call_once(|| {
+        self.headers_warm.call_once(|| {
             let archives = self.archives.iter().map(Arc::downgrade).collect::<Vec<_>>();
             rayon::spawn(move || {
-                let dir = crate::cache::subdir("statics-v1");
+                let dir = crate::cache::subdir(HEADERS);
                 archives.into_par_iter().for_each(|weak| {
                     if let Some(a) = weak.upgrade() {
-                        a.static_index(dir.as_deref());
+                        a.header_index(dir.as_deref());
                     }
                 });
             });
@@ -295,13 +304,24 @@ impl Libraries {
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Vec<&str> {
         use rayon::prelude::*;
-        let key = crate::cache::hash((field, name)) as u32;
-        let dir = crate::cache::subdir("statics-v1");
+        let key = crate::cache::hash(Header::Static(field, name)) as u32;
+        let dir = crate::cache::subdir(HEADERS);
         self.archives
             .par_iter()
             .filter(|_| !cancel.load(std::sync::atomic::Ordering::Relaxed))
-            .flat_map_iter(|a| a.static_owners(key, dir.as_deref()))
+            .flat_map_iter(|a| {
+                a.header_index(dir.as_deref());
+                a.owners(key)
+            })
             .collect()
+    }
+    // A keystroke must never start a full archive scan or wait for one.
+    pub fn headers_ready(&self) -> bool {
+        self.archives.iter().all(|a| a.headers_ready())
+    }
+    pub fn subtypes(&self, parent: &str) -> impl Iterator<Item = &str> {
+        let key = crate::cache::hash(Header::Extends(&parent.replace('.', "/"))) as u32;
+        self.archives.iter().flat_map(move |a| a.owners(key))
     }
     pub fn matching(&self, prefix: &str) -> impl Iterator<Item = &str> {
         self.archives.iter().flat_map(move |a| a.matching(prefix))

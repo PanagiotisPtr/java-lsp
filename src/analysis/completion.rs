@@ -1,4 +1,5 @@
 //! Rank visible declarations before reading class files or allocating LSP items.
+mod construct;
 use super::*;
 use std::collections::HashSet;
 
@@ -38,11 +39,24 @@ pub(super) fn quality(label: &str, prefix: &str) -> Option<u8> {
 
 impl File {
     fn enclosing_sites(&self, at: usize) -> impl Iterator<Item = (&str, bool)> {
+        let t = &self.text;
+        let initializer = || {
+            let bytes = t.tokens.get(at.saturating_sub(1))?.bytes();
+            let node = t
+                .tree
+                .get()?
+                .root_node()
+                .named_descendant_for_byte_range(bytes.start, bytes.end)?;
+            java::expected::parents(node)
+                .find(|p| p.kind() == "static_initializer")
+                .map(|p| t.index(p.start_byte()))
+        };
         let mut boundary = self
             .methods
             .iter()
-            .filter(|m| m.static_() && m.body.contains(&at))
+            .filter(|m| m.static_() && (m.body.contains(&at) || m.field() && m.span.contains(&at)))
             .map(|m| m.span.start)
+            .chain((t.lang == Lang::Java).then(initializer).flatten())
             .max();
         self.classes
             .iter()
@@ -683,77 +697,6 @@ impl World {
         }
     }
 
-    fn constructor(
-        &self,
-        f: &File,
-        at: usize,
-        name: &str,
-        flags: Flags,
-        mut item: Value,
-    ) -> Option<Value> {
-        if flags.intersects(Flags::ANNOTATION | Flags::ENUM | Flags::FACADE) {
-            return None;
-        }
-        let anonymous = flags.intersects(Flags::INTERFACE | Flags::ABSTRACT);
-        let source = self.source(f, name).map(|s| s.1);
-        let parent = match source {
-            Some(src) if src.text.lang == Lang::Java => name
-                .rsplit_once('.')
-                .filter(|(parent, _)| *parent != src.pkg),
-            None => name.rsplit_once('$'),
-            _ => None,
-        };
-        if let Some((owner, _)) = parent
-            && !flags.intersects(Flags::INTERFACE | Flags::STATIC | Flags::RECORD | Flags::ENUM)
-            && !f
-                .enclosing_sites(at)
-                .any(|(caller, static_)| !static_ && self.supertype(f, caller, owner).is_some())
-        {
-            return None;
-        }
-        let binary;
-        let (generic, methods) = if let Some(src) = source {
-            let class = src.classes.iter().find(|c| c.name == name)?;
-            (!class.types.is_empty(), src.methods.as_slice())
-        } else {
-            binary = self.libraries(f).declared(name)?;
-            (!binary.types.is_empty(), binary.members.as_slice())
-        };
-        let mut available = false;
-        let mut no_args = false;
-        let mut implicit = source.is_some() || flags.contains(Flags::INTERFACE);
-        for m in methods
-            .iter()
-            .filter(|m| m.owner == name && m.flags.contains(Flags::CTOR))
-        {
-            implicit = false;
-            if self.accessible(f, at, source, m) || anonymous && m.flags.contains(Flags::PROTECTED)
-            {
-                available = true;
-                no_args |= m.signature().0.is_empty();
-            }
-        }
-        if !implicit && !available {
-            return None;
-        }
-        if self.snippets {
-            let class = item["insertText"]
-                .as_str()
-                .or_else(|| item["label"].as_str())?
-                .replace('$', "\\$");
-            let diamond = if generic && (!anonymous || self.libraries(f).release >= 9) {
-                "<>"
-            } else {
-                ""
-            };
-            let args = if implicit || no_args { "" } else { "$1" };
-            let end = if anonymous { " { $0 }" } else { "$0" };
-            item["insertText"] = json!(format!("{class}{diamond}({args}){end}"));
-            item["insertTextFormat"] = json!(2);
-        }
-        Some(item)
-    }
-
     pub(super) fn completion(&self, f: &File, offset: usize) -> Value {
         let t = &f.text;
         let head = &t.source[..offset];
@@ -872,18 +815,12 @@ impl World {
             if !annotation && !new && !(t.lang == Lang::Java && prev == "instanceof") {
                 self.unqualified(f, at, prefix, &mut items)
             }
-            for (name, flags, rank) in self.matching_types(f, at, prefix, false, annotation) {
-                let item = f.completion_type(at, name, flags);
-                if new && !matches!(next, "[" | "<" | "(") {
-                    if let Some(item) = self.constructor(f, at, name, flags, item) {
-                        let preferred = items
-                            .expected
-                            .as_ref()
-                            .is_some_and(|e| self.supertype(f, name, types::base(&e.ty)).is_some());
-                        items.rows.push(((!preferred, rank + 4), item));
-                    }
-                } else {
-                    items.push(rank + 4, item);
+            if new && next != "[" {
+                ready &= items.expected.is_none() || self.libraries(f).headers_ready();
+                self.constructors(f, at, prefix, !matches!(next, "<" | "("), &mut items);
+            } else {
+                for (name, flags, rank) in self.matching_types(f, at, prefix, false, annotation) {
+                    items.push(rank + 4, f.completion_type(at, name, flags));
                 }
             }
         }

@@ -50,7 +50,7 @@ impl File {
         (!text.is_empty()).then(|| text.chars().take(8192).collect())
     }
 
-    fn call_site(&self, offset: usize) -> Option<(usize, usize)> {
+    pub(super) fn call_site(&self, offset: usize) -> Option<(usize, usize)> {
         let t = &self.text;
         let mut i = t.index(offset);
         let mut active = 0;

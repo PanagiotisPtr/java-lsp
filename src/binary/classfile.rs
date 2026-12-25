@@ -591,7 +591,7 @@ fn headers(b: &mut Bytes<'_>, mut visit: impl FnMut(bool, usize, usize)) -> Opti
     }
     Some(())
 }
-pub(super) fn statics(bytes: &[u8], mut add: impl FnMut(bool, &str)) -> Option<()> {
+pub(super) fn index_headers(bytes: &[u8], mut add: impl FnMut(Header<'_>)) -> Option<()> {
     let mut b = Bytes(bytes);
     if b.u32()? != 0xcafebabe {
         return None;
@@ -602,9 +602,14 @@ pub(super) fn statics(bytes: &[u8], mut add: impl FnMut(bool, &str)) -> Option<(
     if class.intersects(Flags::SYNTHETIC | Flags::PRIVATE) {
         return None;
     }
-    b.take(4)?;
-    let interfaces = b.u16()?;
-    b.take(interfaces * 2)?;
+    b.take(2)?;
+    let parent = b.u16()?;
+    if let Some(name) = cp.reference(parent).filter(|s| *s != "java/lang/Object") {
+        add(Header::Extends(name));
+    }
+    for _ in 0..b.u16()? {
+        add(Header::Extends(cp.reference(b.u16()?)?));
+    }
     headers(&mut b, |field, bits, index| {
         let flags = Flags::from_bits_truncate(bits as u64);
         if flags.contains(Flags::STATIC)
@@ -612,7 +617,7 @@ pub(super) fn statics(bytes: &[u8], mut add: impl FnMut(bool, &str)) -> Option<(
             && let Some(name) = cp.text(index)
             && !name.starts_with('<')
         {
-            add(field, name);
+            add(Header::Static(field, name));
         }
     })
 }

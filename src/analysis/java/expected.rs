@@ -11,10 +11,43 @@ pub(in crate::analysis) fn arguments(list: Node<'_>) -> Vec<Node<'_>> {
         .collect()
 }
 
-impl<'a> Resolver<'a> {
-    pub(in crate::analysis) fn expected_java(&self, n: Node<'_>) -> Option<String> {
-        let view = self.java.as_deref()?;
-        let t = &self.f.text;
+impl Resolver<'_> {
+    fn parameter_goal(&self, open: usize, index: usize, start: usize) -> Option<String> {
+        // Infer the applicable overload from the *other* arguments. The
+        // partial identifier under the cursor is deliberately unconstrained.
+        let (call, explicit) = self.call_token(open)?;
+        let mut spans = if let Some(all) = self.f.arguments(open, false) {
+            all
+        } else {
+            self.f.arguments_to(open, start, false)?
+        };
+        if spans.len() == index {
+            spans.push(0..0);
+        }
+        *spans.get_mut(index)? = 0..0;
+        let mut args = self.args(spans);
+        args[index] = Default::default();
+        let best = self.select(
+            self.signatures(call),
+            &args,
+            self.receiver(call).as_ref(),
+            &explicit,
+            call,
+        )?;
+        if best.issue.is_some() {
+            return None;
+        }
+        if best.member.m.flags.contains(Flags::VARARGS) && index + 1 >= best.params.len() {
+            let tail = best.params.last()?;
+            return Some(tail.strip_suffix("[]").unwrap_or(tail).to_owned());
+        }
+        best.params.get(index).cloned()
+    }
+}
+
+impl World {
+    pub(in crate::analysis) fn expected_java(&self, f: &File, n: Node<'_>) -> Option<String> {
+        let t = &f.text;
         let mut current = n;
         while let Some(p) = current.parent() {
             if p.kind() != "switch_expression"
@@ -45,7 +78,9 @@ impl<'a> Resolver<'a> {
                     } else {
                         "left"
                     };
-                    let ty = view.selection(p.child_by_field_name(other)?.byte_range())?;
+                    let ty = self
+                        .java(f)?
+                        .selection(p.child_by_field_name(other)?.byte_range())?;
                     if matches!(
                         ty.as_str(),
                         "int"
@@ -78,34 +113,29 @@ impl<'a> Resolver<'a> {
                     let ty = decl.parent()?.child_by_field_name("type")?;
                     return Some(t.source[ty.byte_range()].strip_suffix("[]")?.trim().into());
                 }
-                "lambda_expression" => {
-                    return view
-                        .functional_signature(self.f, p.byte_range())
-                        .map(|s| s.1);
-                }
+                "lambda_expression" | "return_statement" => return self.return_goal(f, p),
                 "argument_list" => {
                     let args = arguments(p);
                     let index = args.iter().position(|a| *a == current)?;
-                    return self.parameter_goal(p, index);
-                }
-                "return_statement" => {
-                    let owner = parents(p)
-                        .find(|a| matches!(a.kind(), "method_declaration" | "lambda_expression"))?;
-                    if owner.kind() == "lambda_expression" {
-                        return view
-                            .functional_signature(self.f, owner.byte_range())
-                            .map(|s| s.1);
-                    }
-                    owner.child_by_field_name("type")?
+                    return Resolver::new(self, f).parameter_goal(
+                        t.index(p.start_byte()),
+                        index,
+                        t.index(current.start_byte()),
+                    );
                 }
                 "variable_declarator" => p.parent()?.child_by_field_name("type")?,
+                "local_variable_declaration" | "field_declaration" if current.is_error() => {
+                    p.child_by_field_name("type")?
+                }
                 "assignment_expression" => {
                     let other = if p.child_by_field_name("left") == Some(current) {
                         "right"
                     } else {
                         "left"
                     };
-                    return view.selection(p.child_by_field_name(other)?.byte_range());
+                    return self
+                        .java(f)?
+                        .selection(p.child_by_field_name(other)?.byte_range());
                 }
                 "expression_statement" if p.parent().is_some_and(|s| s.kind() == "switch_rule") => {
                     current = parents(p).find(|s| s.kind() == "switch_expression")?;
@@ -125,34 +155,64 @@ impl<'a> Resolver<'a> {
         None
     }
 
-    fn parameter_goal(&self, list: Node<'_>, index: usize) -> Option<String> {
-        // Infer the applicable overload from the *other* arguments. The
-        // partial identifier under the cursor is deliberately unconstrained.
-        let open = self.f.text.index(list.start_byte());
-        let (call, explicit) = self.call_token(open)?;
-        let mut spans = self.f.arguments(open, false)?;
-        *spans.get_mut(index)? = 0..0;
-        let mut args = self.args(spans);
-        args[index] = Default::default();
-        let best = self.select(
-            self.signatures(call),
-            &args,
-            self.receiver(call).as_ref(),
-            &explicit,
-            call,
-        )?;
-        if best.issue.is_some() {
-            return None;
+    // Until the ';' or ')' is typed, the parser can reduce an entire
+    // declaration to ERROR. Only use the immediate expression boundary,
+    // leaving a nested call or a later statement free of an unrelated goal.
+    fn incomplete_goal(&self, f: &File, at: usize) -> Option<String> {
+        let t = &f.text;
+        let begin = match t.word(at.checked_sub(1)?) {
+            "new" => at - 1,
+            "." => at.checked_sub(2)?,
+            _ => at,
+        };
+        let op = begin.checked_sub(1)?;
+        let root = t.tree.get()?.root_node();
+        let node = |i: usize| {
+            let span = t.tokens.get(i)?.bytes();
+            root.named_descendant_for_byte_range(span.start, span.end)
+        };
+        match t.word(op) {
+            "return" => self.return_goal(f, node(op)?),
+            "=" => {
+                let name = op.checked_sub(1)?;
+                if let Some(i) = name.checked_sub(1)
+                    && let Some(ty) = parents(node(i)?)
+                        .take_while(|p| p.end_byte() <= t.tokens[name].start())
+                        .filter(|p| {
+                            p.kind().ends_with("_type") || p.kind().ends_with("type_identifier")
+                        })
+                        .last()
+                {
+                    return Some(t.source[ty.byte_range()].into());
+                }
+                Some(Resolver::new(self, f).end(name)?.ty)
+            }
+            "(" | "," => {
+                let (open, active) = f.call_site(t.tokens[op].end())?;
+                if matches!(t.word(open.wrapping_sub(1)), "if" | "while") {
+                    return Some("boolean".into());
+                }
+                Resolver::new(self, f).parameter_goal(open, active, begin)
+            }
+            _ => None,
         }
-        if best.member.m.flags.contains(Flags::VARARGS) && index + 1 >= best.params.len() {
-            let tail = best.params.last()?;
-            return Some(tail.strip_suffix("[]").unwrap_or(tail).to_owned());
-        }
-        best.params.get(index).cloned()
     }
-}
 
-impl World {
+    fn return_goal(&self, f: &File, node: Node<'_>) -> Option<String> {
+        let owner = parents(node).find(|p| {
+            matches!(p.kind(), "method_declaration" | "lambda_expression")
+                || p.is_error() && p.child_by_field_name("parameters").is_some()
+        })?;
+        if owner.kind() == "lambda_expression" {
+            return self
+                .java(f)?
+                .functional_signature(f, owner.byte_range())
+                .map(|s| s.1);
+        }
+        let ty = &f.text.source[owner.child_by_field_name("type")?.byte_range()];
+        (ty != "void").then(|| ty.into())
+    }
+
     /// Find the expression being completed, including an incomplete member
     /// access where the parser only retained the receiver before the dot.
     pub(in crate::analysis) fn completion_goal(&self, f: &File, start: usize) -> Option<String> {
@@ -161,11 +221,14 @@ impl World {
             return None;
         }
         let at = t.index(start);
+        let new = t.word(at.checked_sub(1)?) == "new";
         let token = if t.tokens.get(at).is_some_and(|tok| tok.start() == start)
             && t.word(at).starts_with(ident)
         {
             at
-        } else if t.word(at.checked_sub(1)?) == "." {
+        } else if new {
+            at - 1
+        } else if t.word(at - 1) == "." {
             at.checked_sub(2)?
         } else {
             return None;
@@ -176,6 +239,9 @@ impl World {
             .get()?
             .root_node()
             .named_descendant_for_byte_range(span.start, span.end)?;
+        if new && let Some(generic) = node.parent().filter(|n| n.kind() == "generic_type") {
+            node = generic;
+        }
         if let Some(p) = node.parent()
             && matches!(
                 p.kind(),
@@ -194,19 +260,19 @@ impl World {
         }
         // An unfinished constructor lacks its argument list. The Java
         // grammar recovers the type name inside an error node after new.
-        if t.word(at.wrapping_sub(1)) == "new"
-            && let Some(parent) = node.parent().filter(Node::is_error)
-        {
+        if new && let Some(parent) = node.parent().filter(Node::is_error) {
             node = parent;
         }
-        let r = Resolver::new(self, f);
         let expected = if node.kind() == "method_reference" {
-            r.java
-                .as_ref()?
-                .functional_signature(f, node.byte_range())?
-                .1
+            self.java(f)?.functional_signature(f, node.byte_range())?.1
         } else {
-            r.expected_java(node)?
+            self.expected_java(f, node)
+                .filter(|ty| ty != "void")
+                .or_else(|| {
+                    parents(node)
+                        .any(|p| p.is_error())
+                        .then(|| self.incomplete_goal(f, at))?
+                })?
         };
         let ty = self.ty_at(f, at, &expected);
         (!matches!(ty.as_str(), "void" | "var" | "" | "?" | "java.lang.Object")).then_some(ty)
