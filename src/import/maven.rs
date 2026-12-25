@@ -372,6 +372,18 @@ fn artifact_key(dep: &Value) -> String {
     .join(":")
 }
 
+// Walk from the longest possible group prefix. A project may use both
+// org.example:util and example:util at the same version.
+fn resolved_id<'a>(ids: &'a HashMap<PathBuf, String>, archive: &Path) -> Option<&'a String> {
+    let mut parts = archive.parent()?.components();
+    while parts.next().is_some() {
+        if let Some(id) = ids.get(parts.as_path()) {
+            return Some(id);
+        }
+    }
+    None
+}
+
 fn classpaths(
     root: &Path,
     tmp: &Path,
@@ -420,9 +432,27 @@ fn classpaths(
             let file = tmp.join(format!("target{index}/classpath"));
             if file.is_file() {
                 let data = fs::read_to_string(file)?;
-                sets[index]
-                    .classpath
-                    .extend(std::env::split_paths(data.trim()).filter(|p| p.is_absolute()));
+                // Match the exact group/artifact/version suffix, independent
+                // of cache location or the dependency plugin's output order.
+                let ids = request
+                    .deps
+                    .iter()
+                    .map(|d| {
+                        let dir = PathBuf::from(field(d, "groupId").replace('.', "/"))
+                            .join(field(d, "artifactId"))
+                            .join(field(d, "version"));
+                        (dir, coord(d))
+                    })
+                    .collect::<HashMap<_, _>>();
+                let set = &mut sets[index];
+                for path in std::env::split_paths(data.trim()).filter(|p| p.is_absolute()) {
+                    if let Some(id) = resolved_id(&ids, &path)
+                        && download::needs_mapping(&path, id)
+                    {
+                        set.artifacts.insert(path.clone(), id.clone());
+                    }
+                    set.classpath.push(path);
+                }
                 continue;
             }
             let missing = missing_artifacts(&log, index);
@@ -513,6 +543,24 @@ pub(super) fn maven(root: &Path, tmp: &Path, offline: bool) -> Result<Model> {
     }
     classpaths(root, tmp, offline, &mut sets, fetch)?;
     Ok(sets)
+}
+
+#[test]
+fn maven_coordinate_retains_every_group_segment() {
+    let ids = HashMap::from([
+        (
+            PathBuf::from("example/util/1"),
+            "example:util:1".to_string(),
+        ),
+        (
+            PathBuf::from("org/example/util/1"),
+            "org.example:util:1".to_string(),
+        ),
+    ]);
+    for (id, value) in &ids {
+        let jar = Path::new("/var/custom-cache").join(id).join("util-1.jar");
+        assert_eq!(resolved_id(&ids, &jar), Some(value));
+    }
 }
 
 #[test]

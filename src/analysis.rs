@@ -372,7 +372,7 @@ impl World {
            "source":source.map(|(uri,f,i)|json!({"uri":uri,"range":f.text.range(i)})),
            "dependencyModule":source.and_then(|(uri,_,_)|self.module(uri))
                .or_else(||name.filter(|_|archive.is_some()).and_then(|s|libs.module(s))).map(|m|&m.name),
-           "archive":archive, "coordinates":archive.and_then(crate::import::download::coordinates),
+           "archive":archive, "coordinates":archive.and_then(|p|libs.artifacts.get(p).cloned().or_else(||crate::import::download::coordinates(p))),
            "incomplete":folder.is_some_and(|s|s.incomplete(uri)) || libs.home.is_none(),
         })
     }

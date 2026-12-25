@@ -147,6 +147,7 @@ fn universal(owner: &str, names: &[&str]) -> Arc<BinaryClass> {
 pub type ScalaContext = Arc<Vec<(u8, Method)>>;
 pub struct Libraries {
     pub sources: BTreeMap<PathBuf, PathBuf>,
+    pub artifacts: BTreeMap<PathBuf, String>,
     pub versions: crate::languages::Versions,
     archives: Vec<Arc<Archive>>,
     static_warm: std::sync::Once,
@@ -166,6 +167,7 @@ impl Default for Libraries {
     fn default() -> Self {
         Self {
             sources: Default::default(),
+            artifacts: Default::default(),
             versions: Default::default(),
             archives: vec![],
             static_warm: std::sync::Once::new(),

@@ -35,11 +35,34 @@ impl Artifact {
                 version: version.into(),
             })
     }
+    pub fn parse(id: &str) -> Option<Self> {
+        let (group, rest) = id.split_once(':')?;
+        let (name, version) = rest.split_once(':')?;
+        Self::new(group, name, version)
+    }
+    pub fn managed(libs: &Libraries, path: &Path) -> Option<Self> {
+        libs.artifacts
+            .get(path)
+            .and_then(|id| Self::parse(id))
+            .or_else(|| Self::repository(path))
+    }
     pub fn id(&self) -> String {
         format!("{}:{}:{}", self.group, self.name, self.version)
     }
     pub fn stem(&self) -> String {
         format!("{}-{}", self.name, self.version)
+    }
+    pub fn classifier(&self, archive: &Path) -> &'static str {
+        if archive
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|stem| stem.strip_suffix("-tests"))
+            .is_some_and(|s| s == self.stem())
+        {
+            "test-sources"
+        } else {
+            "sources"
+        }
     }
     pub fn relative(&self) -> PathBuf {
         PathBuf::from(self.group.replace('.', "/"))
@@ -64,7 +87,8 @@ impl Artifact {
                 version_dir.file_name()?.to_str()?,
             )?
         };
-        (path.file_stem()?.to_str()? == id.stem()).then_some(id)
+        let stem = path.file_stem()?.to_str()?;
+        (stem == id.stem() || id.classifier(path) == "test-sources").then_some(id)
     }
 
     fn metadata(path: &Path) -> Option<Self> {
@@ -143,12 +167,12 @@ fn hashed(dir: &Path, file: &str) -> Option<PathBuf> {
 
 /// Search adjacent sources, build-tool caches and previous verified downloads.
 /// This path also runs offline and never invokes an executable.
-pub fn local(archive: &Path) -> Vec<PathBuf> {
+pub fn local(libs: &Libraries, archive: &Path) -> Vec<PathBuf> {
     let Some(stem) = archive.file_stem().and_then(|s| s.to_str()) else {
         return vec![];
     };
     let mut found = vec![];
-    let id = Artifact::identify(archive);
+    let id = Artifact::managed(libs, archive).or_else(|| Artifact::identify(archive));
     let mut add = |p: PathBuf| {
         if p.is_file() && !p.is_symlink() && !found.contains(&p) {
             // A copied JAR might have the same filename as a different
@@ -174,7 +198,7 @@ pub fn local(archive: &Path) -> Vec<PathBuf> {
         add(p)
     }
     if let Some(ref id) = id {
-        let name = format!("{}-sources.jar", id.stem());
+        let name = format!("{}-{}.jar", id.stem(), id.classifier(archive));
         add(archive.with_file_name(&name));
         if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
             let env_dir = |var, default: &str| {

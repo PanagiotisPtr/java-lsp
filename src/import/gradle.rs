@@ -49,6 +49,18 @@ gradle.projectsEvaluated {
                         }.collect { it.displayName }.unique()
                         if (!missing) missing = [config.name]
                     }
+                    // File-based Maven repositories can live outside the
+                    // Gradle cache. Keep module IDs distinct from loose files.
+                    def artifacts = [:]
+                    if (cp.any { it.name.endsWith('.jar') && !it.path.contains('/files-2.1/') }) {
+                        def config = module.configurations.getByName(s.compileClasspathConfigurationName)
+                        def resolved = config.incoming.artifactView { lenient(true) }.artifacts
+                        resolved.artifacts.each { entry ->
+                            def id = entry.id.componentIdentifier
+                            if (id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier && cp.contains(entry.file))
+                                artifacts[entry.file.absolutePath] = id.displayName
+                        }
+                    }
                     def scala = cp.find { it.name.startsWith("scala3-library_") } ?: cp.find { it.name.startsWith("scala-library-") }
                     def kotlin = cp.find { it.name ==~ /kotlin-stdlib-[0-9].*[.]jar/ }?.name?.minus('kotlin-stdlib-')?.minus('.jar')
                     def kotlinFlags = []
@@ -64,7 +76,7 @@ gradle.projectsEvaluated {
                     def paths = { files -> files.collect { it.absolutePath } }
                     model.add([dir:module.projectDir.absolutePath, buildRoot:root.projectDir.absolutePath, scope:s.name,
                         roots:paths((s.allSource.srcDirs - s.resources.srcDirs) + s.java.srcDirs), generated:paths(generated), outputs:paths(classes),
-                        classpath:paths(cp), unresolved:missing, jdk:home, release:release ?: (target?.isInteger()?target.toInteger():null),
+                        classpath:paths(cp), artifacts:artifacts, unresolved:missing, jdk:home, release:release ?: (target?.isInteger()?target.toInteger():null),
                         preview:args.contains('--enable-preview'),
                         scala:scala?.name?.tokenize('-')?.last()?.minus('.jar'),
                         kotlin:kotlin, kotlinModule:kotlinModule, kotlinFlags:kotlinFlags])
@@ -108,5 +120,8 @@ pub(super) fn gradle(root: &Path, tmp: &Path, offline: bool) -> Result<Model> {
     }
     included.sort_by(|a, b| (&a.dir, &a.scope).cmp(&(&b.dir, &b.scope)));
     model.extend(included);
+    for set in &mut model {
+        set.artifacts.retain(|p, id| download::needs_mapping(p, id));
+    }
     Ok(model)
 }

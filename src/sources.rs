@@ -125,7 +125,7 @@ pub fn lookup(
         if libs.embedded_sources(owner) {
             paths.push(archive.to_owned())
         }
-        paths.extend(crate::import::download::local(archive));
+        paths.extend(crate::import::download::local(libs, archive));
         paths
     } else {
         vec![platform(archive, libs.release)?]

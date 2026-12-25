@@ -10,13 +10,17 @@ pub fn coordinates(path: &Path) -> Option<String> {
     Some(Artifact::identify(path)?.id())
 }
 
+pub(super) fn needs_mapping(archive: &Path, id: &str) -> bool {
+    Artifact::parse(id).is_some_and(|id| Artifact::repository(archive).as_ref() != Some(&id))
+}
+
 const GRADLE: &str = r#"
 gradle.projectsEvaluated {
     gradle.rootProject.tasks.register('javaLspSources') {
         doLast {
             def dir = new File(System.getProperty("javaLsp.module")).canonicalFile
             def module = gradle.rootProject.allprojects.find { it.projectDir.canonicalFile == dir }
-            def artifact = System.getProperty("javaLsp.artifact") + ":sources@jar"
+            def artifact = System.getProperty("javaLsp.artifact") + "@jar"
             def dep = module.dependencies.create(artifact)
             module.configurations.detachedConfiguration(dep).resolve()
         }
@@ -25,17 +29,30 @@ gradle.projectsEvaluated {
 "#;
 
 pub fn fetch(target: Option<&Target>, archive: &Path) -> Result<()> {
-    let (Some(target), Some(id)) = (target, Artifact::repository(archive)) else {
+    let Some(target) = target else {
         return central::fetch(archive);
     };
     if !target.set.classpath.iter().any(|p| p == archive) {
         return Err("Outside selected classpath".into());
     }
-    let id = id.id();
     let root = &target.root;
+    let Some(id) = Artifact::managed(&target.libraries, archive) else {
+        if target.build == Build::Sbt {
+            return crate::bsp::sources(root, &target.set.id);
+        }
+        return if target.build == Build::Gradle {
+            central::fetch(archive)
+        } else {
+            Err("Unknown Maven coordinate".into())
+        };
+    };
+    let classifier = id.classifier(archive);
+    let id = id.id();
     match target.build {
         Build::Maven => run(Build::Maven
             .tool(root, false)
+            .arg("-f")
+            .arg(target.set.dir.join("pom.xml"))
             .args([
                 "-B",
                 "-ntp",
@@ -44,7 +61,7 @@ pub fn fetch(target: Option<&Target>, archive: &Path) -> Result<()> {
                 "org.apache.maven.plugins:maven-dependency-plugin:3.7.0:get",
                 "-Dtransitive=false",
             ])
-            .arg(format!("-Dartifact={id}:jar:sources")))?,
+            .arg(format!("-Dartifact={id}:jar:{classifier}")))?,
         Build::Gradle => {
             let dir = tempfile::tempdir()?;
             let script = dir.path().join("sources.gradle");
@@ -57,12 +74,12 @@ pub fn fetch(target: Option<&Target>, archive: &Path) -> Result<()> {
                 .args(["-q", "--no-configuration-cache", "--init-script"])
                 .arg(script)
                 .arg(format!("-DjavaLsp.module={}", target.set.dir.display()))
-                .arg(format!("-DjavaLsp.artifact={id}"))
+                .arg(format!("-DjavaLsp.artifact={id}:{classifier}"))
                 .arg(":javaLspSources"))?
         }
         Build::Sbt => crate::bsp::sources(root, &target.set.id)?,
     }
-    if local(archive).is_empty() {
+    if local(&target.libraries, archive).is_empty() {
         return Err("No matching source archive".into());
     }
     Ok(())

@@ -135,7 +135,6 @@ struct Stored {
 impl Plan {
     fn fingerprint(&self, model: Option<&Model>) -> [u8; 32] {
         let mut hash = blake3::Hasher::new();
-        hash.update(b"javac-options-v1");
         // Settings can select repositories, profiles and toolchains. Keep
         // only a digest of file identity and environment, never their contents.
         let (vars, settings): (&[_], &[_]) = match self.kind {
@@ -242,7 +241,7 @@ impl Plan {
     fn location(&self) -> Option<(PathBuf, u64)> {
         let key = cache::hash((&self.root, self.kind));
         Some((
-            cache::subdir("models-v5")?.join(format!("{key:016x}.idx")),
+            cache::subdir("models-v6")?.join(format!("{key:016x}.idx")),
             key,
         ))
     }

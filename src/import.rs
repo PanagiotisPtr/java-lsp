@@ -16,7 +16,7 @@ use sbt::sbt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -65,6 +65,8 @@ pub struct SourceSet {
     pub generated: Vec<PathBuf>,
     pub outputs: Vec<PathBuf>,
     pub classpath: Vec<PathBuf>,
+    // Managed archives whose location does not identify their coordinate.
+    pub artifacts: BTreeMap<PathBuf, String>,
     pub unresolved: Vec<String>,
     pub deps: Vec<String>,
     pub jdk: Option<PathBuf>,
@@ -123,6 +125,17 @@ fn targets(root: &Path, kind: Build, mut sets: Model) -> Result<Vec<Target>> {
                 *p = root.join(local)
             }
         }
+        set.artifacts = std::mem::take(&mut set.artifacts)
+            .into_iter()
+            .map(|(p, id)| {
+                (
+                    p.strip_prefix(&real)
+                        .map(|local| root.join(local))
+                        .unwrap_or(p),
+                    id,
+                )
+            })
+            .collect();
         if set.id.is_empty() {
             set.id = format!("{}#{}", set.dir.display(), set.scope)
         }
@@ -183,9 +196,14 @@ fn targets(root: &Path, kind: Build, mut sets: Model) -> Result<Vec<Target>> {
                 }
             }
         }
+        let artifacts = std::mem::take(&mut set.artifacts);
         let libraries = indexes
-            .entry((cp.clone(), release))
-            .or_insert_with(|| Arc::new(Libraries::index_for(cp, release, set.jdk.clone())))
+            .entry((cp.clone(), release, artifacts))
+            .or_insert_with_key(|(_, _, artifacts)| {
+                let mut libs = Libraries::index_for(cp, release, set.jdk.clone());
+                libs.artifacts.clone_from(artifacts);
+                Arc::new(libs)
+            })
             .clone();
         let roots = set
             .roots
