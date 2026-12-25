@@ -51,7 +51,7 @@ fn trees(log: &Path) -> Result<HashMap<String, Value>> {
     let mut tree = String::new();
     let mut results = HashMap::new();
     for line in lines.lines() {
-        let line = line.strip_prefix("[INFO] ").unwrap_or(line);
+        let line = line.split_once("[INFO] ").map_or(line, |(_, s)| s);
         if line == "{" {
             tree.clear()
         }
@@ -75,6 +75,7 @@ fn module_dir(p: Node<'_, '_>, root: &Path) -> Option<PathBuf> {
     for (field, suffix) in [
         ("sourceDirectory", "src/main/java"),
         ("testSourceDirectory", "src/test/java"),
+        ("scriptSourceDirectory", "src/main/scripts"),
         ("directory", "target"),
     ] {
         let Some(path) = text(build, field).map(Path::new) else {
@@ -88,6 +89,76 @@ fn module_dir(p: Node<'_, '_>, root: &Path) -> Option<PathBuf> {
         }
     }
     Some(root.into())
+}
+
+// Effective POM executions already include inherited plugin configuration.
+// Test compilation may override main language flags inside default-testCompile.
+fn compiler(p: Node<'_, '_>, plugin: Option<Node<'_, '_>>, set: &mut SourceSet, test: bool) {
+    let conf = plugin.and_then(|m| child(m, "configuration"));
+    let goal = if test { "testCompile" } else { "compile" };
+    let execution = plugin
+        .and_then(|m| child(m, "executions"))
+        .into_iter()
+        .flat_map(|e| e.children())
+        .filter(|e| e.has_tag_name("execution"))
+        .filter(|&e| {
+            child(e, "goals").is_some_and(|g| g.children().any(|n| n.text() == Some(goal)))
+        })
+        .max_by_key(|&e| text(e, "id").is_some_and(|id| id.starts_with("default-")))
+        .and_then(|e| child(e, "configuration"));
+    let setting = |name: &str| {
+        execution
+            .and_then(|c| text(c, name))
+            .or_else(|| conf.and_then(|c| text(c, name)))
+            .or_else(|| text(child(p, "properties")?, &format!("maven.compiler.{name}")))
+    };
+    let level = |key| setting(key).and_then(project::version);
+    let args = execution
+        .and_then(|c| child(c, "compilerArgs"))
+        .or_else(|| conf.and_then(|c| child(c, "compilerArgs")))
+        .into_iter()
+        .flat_map(|a| a.children())
+        .filter(Node::is_element)
+        .filter_map(|a| a.text().map(str::trim))
+        .collect::<Vec<_>>();
+    let release = args.iter().enumerate().find_map(|(i, arg)| {
+        let v = if *arg == "--release" {
+            *args.get(i + 1)?
+        } else {
+            arg.strip_prefix("--release=")?
+        };
+        project::version(v)
+    });
+    let flags = if test {
+        &[
+            "testRelease",
+            "release",
+            "testTarget",
+            "target",
+            "testSource",
+            "source",
+        ][..]
+    } else {
+        &["release", "target", "source"][..]
+    };
+    set.release = release.or_else(|| flags.iter().find_map(|k| level(k)));
+    set.preview = setting("enablePreview") == Some("true") || args.contains(&"--enable-preview");
+    let generated = if test {
+        "generatedTestSourcesDirectory"
+    } else {
+        "generatedSourcesDirectory"
+    };
+    if let Some(path) = setting(generated) {
+        set.generated.push(set.dir.join(path))
+    }
+    if let Some(path) = setting("executable")
+        .map(Path::new)
+        .filter(|p| p.is_absolute())
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+    {
+        set.jdk = Some(path.into());
+    }
 }
 
 fn source_set(p: Node<'_, '_>, dir: &Path, test: bool) -> Option<SourceSet> {
@@ -118,22 +189,17 @@ fn source_set(p: Node<'_, '_>, dir: &Path, test: bool) -> Option<SourceSet> {
     set.generated
         .push(out.join(key("generated-sources", "generated-test-sources")));
     if let Some(props) = child(p, "properties") {
-        set.release = [
-            "maven.compiler.testRelease",
-            "maven.compiler.release",
-            "maven.compiler.target",
-            "maven.compiler.source",
-        ]
-        .into_iter()
-        .skip(usize::from(!test))
-        .find_map(|k| project::version(text(props, k)?));
         set.kotlin = text(props, "kotlin.version").map(str::to_owned);
         set.scala = text(props, "scala.version").map(str::to_owned);
     }
-    for plugin in child(build, "plugins")
+    let plugins = child(build, "plugins")
         .into_iter()
-        .flat_map(|ps| ps.children().filter(Node::is_element))
-    {
+        .flat_map(|ps| ps.children().filter(Node::is_element));
+    let javac = plugins
+        .clone()
+        .find(|&n| text(n, "artifactId") == Some("maven-compiler-plugin"));
+    compiler(p, javac, &mut set, test);
+    for plugin in plugins {
         let id = text(plugin, "artifactId")?;
         if id == "kotlin-maven-plugin" {
             let config = child(plugin, "configuration");
@@ -192,34 +258,6 @@ fn source_set(p: Node<'_, '_>, dir: &Path, test: bool) -> Option<SourceSet> {
         {
             set.scala = Some(level.to_owned())
         }
-        if id == "maven-compiler-plugin"
-            && let Some(conf) = child(plugin, "configuration")
-        {
-            if let Some(v) = ["testRelease", "release", "target", "source"]
-                .into_iter()
-                .skip(usize::from(!test))
-                .find_map(|k| project::version(text(conf, k)?))
-            {
-                set.release = Some(v)
-            }
-            set.preview = text(conf, "enablePreview") == Some("true")
-                || conf
-                    .descendants()
-                    .any(|n| n.text() == Some("--enable-preview"));
-            if let Some(path) = text(
-                conf,
-                key("generatedSourcesDirectory", "generatedTestSourcesDirectory"),
-            ) {
-                set.generated.push(dir.join(path))
-            }
-            if let Some(path) = text(conf, "executable")
-                .map(Path::new)
-                .and_then(Path::parent)
-                .and_then(Path::parent)
-            {
-                set.jdk = Some(path.into())
-            }
-        }
         for execution in plugin.descendants().filter(|n| n.has_tag_name("execution")) {
             let relevant = execution
                 .descendants()
@@ -236,8 +274,14 @@ fn source_set(p: Node<'_, '_>, dir: &Path, test: bool) -> Option<SourceSet> {
                     .descendants()
                     .filter(|n| n.has_tag_name("source") || n.has_tag_name("sourceDir"))
                 {
-                    if let Some(s) = source.text().filter(|s| s.contains('/')) {
-                        set.roots.push(dir.join(s.trim()))
+                    if let Some(s) = source.text().map(str::trim)
+                        && !s.is_empty()
+                        && (s.contains('/') || id == "build-helper-maven-plugin")
+                    {
+                        let path = dir.join(s);
+                        if !set.roots.contains(&path) {
+                            set.roots.push(path)
+                        }
                     }
                 }
             }
@@ -261,18 +305,15 @@ fn dependencies(
         if scope.is_empty() || set.scope == "main" && matches!(scope, "runtime" | "test") {
             continue;
         }
+        if field(node, "type") == "pom" || scope == "system" {
+            continue;
+        }
         let id = coord(node);
         let classifier = field(node, "classifier");
         if reactor.contains_key(&id) {
             let test = classifier == "tests" || field(node, "type") == "test-jar";
             set.deps
                 .push(format!("{id}#{}", if test { "test" } else { "main" }));
-            if test {
-                set.deps.push(format!("{id}#main"))
-            }
-            continue;
-        }
-        if field(node, "type") == "pom" || scope == "system" {
             continue;
         }
         xml.push_str("<dependency>");
@@ -302,7 +343,13 @@ pub(super) fn maven(root: &Path, tmp: &Path, offline: bool) -> Result<Model> {
     run(command(root, offline)
         .arg(HELP)
         .arg(format!("-Doutput={}", effective.display()))
-        .args([TREE, "-DoutputType=json"])
+        // A project may set -q in .mvn/maven.config. Keep the structured
+        // tree visible in our private log without enabling other verbose output.
+        .args([
+            TREE,
+            "-DoutputType=json",
+            "-Dorg.slf4j.simpleLogger.log.org.apache.maven.plugins.dependency=info",
+        ])
         .stdout(fs::File::create(&log)?))?;
     let trees = trees(&log)?;
     let text_xml = fs::read_to_string(&effective)?;

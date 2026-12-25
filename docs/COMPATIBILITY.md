@@ -11,8 +11,8 @@ This is a local verification snapshot for version 0.1.0. The evidence covers spe
 | Linux x86_64 | musl build and Linux execution under QEMU user emulation | Native hardware unverified |
 | macOS x86_64 | Cross-build, Mach-O and signature checks | Execution unverified |
 | Neovim | 0.10.4, 0.11.5, 0.12.0 and 0.13.0. Shared unsaved buffers, trust, progress, previews, undo and Spark navigation | Single-file moves use hard links within a filesystem |
-| Gradle | 9.7.1. Isolated Groovy and Kotlin DSL fixtures, toolchains, multiple modules, test classpaths and generated roots | Arbitrary plugin and composite build behavior needs wider testing |
-| Maven | 3.9.9. Effective POMs, transitive and test dependencies, reactor sources and source downloads | Plugin-specific generated roots and dynamic build profiles may need a refresh or override |
+| Gradle | 9.7.1. Groovy and Kotlin DSL fixtures, toolchains, composite builds, transitive source dependencies, test fixtures, generated roots and partial classpaths | Arbitrary plugin and composite build behavior needs wider testing |
+| Maven | 3.9.9. Effective POMs, quiet and profile-based reactors, compiler executions, extra sources, runtime and test dependencies, test JARs and source downloads | Plugin-specific generated roots and dynamic build profiles may need a refresh or override |
 | sbt | 1.10.7 with and without a BSP descriptor. Scala classpaths and project dependencies | Offline startup depends on preinstalled build tools and cached dependencies |
 
 A single-file editor session uses the available platform APIs and open files. Supply a workspace root for disk indexing and automatic build discovery. Incomplete imports can leave dependency errors hidden. Check `javaLsp/projectModel` and retry after fixing the build. The server does not run arbitrary annotation processors while editing. Existing generated roots can be indexed.

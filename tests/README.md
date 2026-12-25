@@ -32,6 +32,8 @@ With the fixtures prepared, run the full suite without setting project paths.
 ```sh
 cargo test --locked --release -- --include-ignored
 python3 tests/tools/discovery.py
+python3 tests/tools/maven_builds.py
+python3 tests/tools/maven_builds.py --offline
 python3 tests/tools/kotlin_builds.py
 python3 tests/tools/kotlin_builds.py --offline
 nvim --headless -i NONE -u NONE -l tests/tools/neovim.lua
@@ -41,6 +43,8 @@ python3 tests/tools/navigation.py
 `discovery.py` checks three sibling projects with same-named Java classes, different local JAR APIs and separate version pins. An Eclipse workspace checks a custom test source directory before it exists on disk, a missing test library and a local source attachment. The script also uses the installed Gradle offline. It imports a clean three-build composite with separate releases, test fixtures and a custom source root. It tests navigation and a live producer edit, restarts from cache, breaks the included build and then recovers with a changed Java release. A separate case checks production diagnostics and test navigation when test artifacts are missing, automatic recovery using a local Maven repository and isolation from a broken nested build.
 
 To repeat the completion stress test on another project, set `SPARK_PROJECT` to the absolute path of an unmanaged workspace with Spark SQL dependencies in `lib` or `.classpath`. Otherwise it uses the pinned Spark 4 classpath. Neovim runs without a user configuration. Its test includes Spark when those dependencies are present.
+
+`maven_builds.py` compares a clean quiet reactor with real Maven compilation. It checks a profile switch, custom and extra source roots, independent test releases, a runtime JAR and a dependency on a sibling’s test JAR. Run it online once to populate the local Maven plugin cache before the offline pass.
 
 The wrapper cache regression uses directory names from Gradle 9.7.1 and both Maven Wrapper 3.3.4 layouts for Maven 3.9.9. To exercise a real offline installation, populate the distribution and plugin caches online first, then restart a trusted workspace offline with a fresh server cache and no build tools on `PATH`. Check `javaLsp/projectModel` for resolved targets.
 
