@@ -29,6 +29,14 @@ public final class Run {
         assert bounds.index("a.") && !bounds.index("");
         assert !bounds.other("a.", "") && !bounds.substring("s", "");
         if (args.length > 0) {
+            Calls originalCalls = new Calls();
+            assert originalCalls.absent() == null && originalCalls.field == null;
+            assert !originalCalls.contains(List.of(1L));
+            assert originalCalls.dot("abc.def").isEmpty();
+            try {
+                originalCalls.unsafe(null);
+                throw new AssertionError("Optional.of(null) should throw");
+            } catch (NullPointerException expected) {}
             Guards original = new Guards();
             original.field = "present";
             try {
@@ -40,6 +48,52 @@ public final class Run {
             }
             return;
         }
+        Calls calls = new Calls();
+        assert calls.absent().isEmpty() && calls.missingInt().isEmpty();
+        assert calls.missingLong().isEmpty() && calls.missingDouble().isEmpty();
+        assert calls.choose(true).orElseThrow().equals("x") && calls.choose(false).isEmpty();
+        assert calls.field.isEmpty() && calls.value().isEmpty();
+        calls.field = Optional.of("x");
+        calls.change();
+        assert calls.field.isEmpty();
+        calls.pass();
+        assert calls.nonNull("value").orElseThrow().equals("value");
+        assert calls.empty().isEmpty() && calls.failure().isEmpty() && calls.nullAlias().isEmpty();
+        assert calls.number(42).orElseThrow() == 42 && calls.unsafe(null).isEmpty();
+        assert calls.unsafe("abc").orElseThrow().equals("abc") && calls.branch(null).isEmpty();
+        assert calls.concat(new int[]{1,2}).equals("items=[1, 2]");
+        assert calls.concat2(new String[][]{{"a"},{"b"}}).equals("[[a], [b]] items");
+        assert calls.explicit(new long[]{3}).equals("[3]");
+        assert calls.convert(new Integer[]{1,null}).equals("[1, null]");
+        assert calls.append(new int[]{3,1}).equals("[3, 1]");
+        assert calls.join("x",new int[]{4}).equals("x[4]");
+        assert calls.hash(new byte[]{1,2}) == Arrays.hashCode(new byte[]{1,2});
+        assert calls.charsRaw(new char[]{'a','b'}).equals("[a, b]");
+        assert calls.chars(new char[]{'a','b'}).equals("ab");
+        assert calls.contains(List.of(1L)) && !calls.contains(List.of(2L));
+        assert calls.dot("abc.def").equals("abcdef") && calls.split("abc.def").equals("abc/def");
+        assert calls.nested("A.B.C").equals("a/b/c");
+        assert calls.wrongSearch(new String[]{"2","4"}) == 1;
+        assert calls.searchRange(new Long[]{1L,2L,3L}) == 1;
+        String[] names = new String[2];
+        calls.wrongFill(names);
+        assert Arrays.equals(names, new String[]{"1","1"});
+        Long[] numbers = new Long[3];
+        calls.range(numbers);
+        assert Arrays.equals(numbers, new Long[]{1L,1L,1L});
+        calls.ignored("bad");
+        assert !calls.checked(List.of("a"), 1) && calls.checked(List.of("a"), "a");
+        var log = new java.io.ByteArrayOutputStream();
+        var console = System.out;
+        try (var capture = new java.io.PrintStream(log)) {
+            System.setOut(capture);
+            calls.log(new int[]{1,2});
+            calls.print(new char[]{'a','b'});
+            calls.assign("  hello  ");
+        } finally {
+            System.setOut(console);
+        }
+        assert log.toString().lines().toList().equals(List.of("[1, 2]", "ab", "hello"));
         Checks c = new Checks();
         assert c.nullable("abc") == 3 && c.safe(null) == 0;
         assert c.shortCircuit(null) == false && c.chained(false) == 9;

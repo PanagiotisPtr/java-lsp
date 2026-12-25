@@ -133,7 +133,7 @@ def fixes(server, path, source, diagnostics):
     code = apply_edits(source, edits)
     server.change(path.as_uri(), code, 2)
     remaining = server.diagnostics(path.as_uri())
-    expected = {"Bounds": (3, 3), "Checks": (8, 4), "Flow": (15, 4), "Guards": (16, 3), "Leaks": (8, 1)}
+    expected = {"Bounds": (3, 3), "Checks": (8, 4), "Flow": (15, 4), "Guards": (16, 3), "Leaks": (8, 2), "Calls": (40, 50)}
     assert (len(edits), len(remaining)) == expected[path.stem], (path, edits, remaining)
     assert all(d["severity"] != 1 for d in remaining), remaining
     return code, len(edits)

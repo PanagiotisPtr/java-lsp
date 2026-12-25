@@ -2,10 +2,12 @@
 //! declarations so an assignment through a shadowed name cannot clear a warning.
 mod access;
 mod bounds;
+mod collections;
 mod contracts;
 mod control;
 mod paths;
 mod resources;
+mod standard;
 use super::*;
 use std::ops::Range;
 use tree_sitter::Node;
@@ -15,6 +17,7 @@ pub(super) struct Finding {
     pub note: Value,
     pub fix: Option<Fix>,
     pub size_type: Option<String>,
+    pub null_guard: bool,
 }
 
 #[derive(Default, Debug, PartialEq, Eq, Clone, Copy)]
@@ -57,6 +60,7 @@ struct State {
     element: Null,
     null: Null,
     cause: Option<usize>,
+    tested_type: Option<usize>,
     present: Option<bool>,
     owned: Option<usize>,
     owns_if: Option<(usize, bool)>,
@@ -122,6 +126,7 @@ impl State {
                 Null::Unknown
             },
             cause: self.cause.or(b.cause),
+            tested_type: self.tested_type.filter(|t| Some(*t) == b.tested_type),
             present: self.present.filter(|p| Some(*p) == b.present),
             owns_if: self.owns_if.filter(|p| Some(*p) == b.owns_if),
             borrowed: self.borrowed && b.borrowed,
@@ -289,6 +294,21 @@ impl World {
                 .entry(&m.owner)
                 .or_default()
                 .insert(&m.name, m.token);
+            if (simple(types::base(&m.result)).starts_with("Optional")
+                || t.word(m.token + 1) == "=" && m.span.clone().any(|i| t.word(i) == "::"))
+                && let Some(byte) = t.tokens.get(m.token).map(|tok| tok.bytes())
+                && let Some(decl) = tree
+                    .root_node()
+                    .named_descendant_for_byte_range(byte.start, byte.end)
+                    .and_then(|n| n.parent())
+                && let Some(value) = decl.child_by_field_name("value")
+            {
+                if value.kind() == "method_reference" {
+                    check.collection_reference(value);
+                } else {
+                    check.optional_null(value, f, &m.result, m.token);
+                }
+            }
             if m.flags.contains(Flags::VOLATILE) {
                 check.volatile.insert(m.token);
             }
@@ -356,6 +376,9 @@ impl World {
     }
 }
 
+fn boxed_class(ty: &str) -> bool {
+    ty.starts_with("java.lang.") && calls::value(Lang::Java, ty) != ty
+}
 fn primitive(ty: &str) -> bool {
     types::boxed(ty) != ty && ty != "void"
 }
@@ -434,9 +457,16 @@ impl<'a> Inspect<'a> {
     }
     fn ty(&self, n: Node<'_>) -> String {
         let t = &self.r.f.text;
-        self.r
-            .expr(self.at(n)..t.index(n.end_byte()))
-            .unwrap_or_default()
+        let end = t.index(n.end_byte());
+        if let Some(operator) = n.child_by_field_name("operator")
+            && n.kind() == "binary_expression"
+            && let Some(view) = self.r.w.java(self.r.f)
+            && let Some((ty, _)) =
+                view.expression_type(self.r.f, end.saturating_sub(1), operator.start_byte())
+        {
+            return ty;
+        }
+        self.r.expr(self.at(n)..end).unwrap_or_default()
     }
     fn op(&self, left: Node<'_>) -> &'a str {
         let t = &self.r.f.text;
@@ -485,6 +515,7 @@ impl<'a> Inspect<'a> {
             note,
             fix,
             size_type: None,
+            null_guard: false,
         });
     }
     fn null_warning(&mut self, where_: Node<'_>, value: Node<'_>, state: State, msg: &str) {
@@ -500,9 +531,11 @@ impl<'a> Inspect<'a> {
                 .flatten();
             let index = self.found.len();
             self.warn(where_.byte_range(), "DataFlowIssue", msg, fix);
-            if let Some(token) = state.cause
-                && let Some(finding) = self.found.get_mut(index)
-            {
+            let Some(finding) = self.found.get_mut(index) else {
+                return;
+            };
+            finding.null_guard = true;
+            if let Some(token) = state.cause {
                 let f = self.r.f;
                 let (src, at) = self.r.at(token).and_then(|e| e.decl).unwrap_or((f, token));
                 let why = if src.text.word(at) == "null" {
@@ -533,6 +566,10 @@ impl<'a> Inspect<'a> {
         }
         let y = self.eval(b, env);
         self.check_order(env, n, a, op, b);
+        if op == "+" && self.ty(n) == "java.lang.String" {
+            self.array_display(a, a, a, false);
+            self.array_display(b, b, b, false);
+        }
         let eq = op == "==";
         if eq || op == "!=" {
             let val = if b.kind() == "null_literal" {
@@ -543,6 +580,14 @@ impl<'a> Inspect<'a> {
                 None
             };
             if let Some((node, v)) = val {
+                if standard::optional(&self.ty(node)) {
+                    self.warn(
+                        n.byte_range(),
+                        "OptionalAssignedToNull",
+                        "Optional is compared to null",
+                        None,
+                    );
+                }
                 if v.null == Null::Unknown {
                     // The explicit check is evidence that the unguarded
                     // path and any aliases may carry a null value.
@@ -663,6 +708,14 @@ impl<'a> Inspect<'a> {
         if let Some(value) = first(n) {
             let state = self.eval(value, env);
             if n.kind() == "return_statement" {
+                if state.null.risk()
+                    && let Some(m) = self.r.f.enclosing(self.at(n))
+                {
+                    self.optional_null(value, self.r.f, &m.result, m.token);
+                }
+                if state.null == Null::Yes && value.kind() == "identifier" {
+                    self.constant(value, "null");
+                }
                 if self.primitive {
                     self.unbox(value, state, env);
                 } else if self.returns == Null::No {
@@ -755,6 +808,12 @@ impl<'a> Inspect<'a> {
                 }
             }
             for (i, (arg, value)) in values.iter().enumerate() {
+                if value.null.risk()
+                    && let Some(ty) = m.args.get(i)
+                {
+                    let owner = resolved.as_ref().and_then(|r| r.source).unwrap_or(self.r.f);
+                    self.optional_null(*arg, owner, ty, m.token);
+                }
                 let required = match m.params.get(i).and_then(|p| p.nullable) {
                     Some(explicit) => !explicit,
                     None if m.params.get(i).is_some_and(|p| p.checked) => true,
@@ -823,16 +882,13 @@ impl<'a> Inspect<'a> {
                     );
                 }
             }
+            if resolved.is_none() && values.is_empty() && matches!(word, "toString" | "hashCode") {
+                self.array_display(obj, name, n, word == "hashCode");
+            }
             if matches!(word, "get" | "getAsInt" | "getAsLong" | "getAsDouble")
                 && values.is_empty()
                 && receiver.present != Some(true)
-                && matches!(
-                    types::base(&self.ty(obj)),
-                    "java.util.Optional"
-                        | "java.util.OptionalInt"
-                        | "java.util.OptionalDouble"
-                        | "java.util.OptionalLong"
-                )
+                && standard::optional(&self.ty(obj))
             {
                 let fix = (self.r.w.libraries(self.r.f).release >= 10)
                     .then(|| self.fix(name.byte_range(), "Use orElseThrow()", "orElseThrow"))
@@ -846,6 +902,7 @@ impl<'a> Inspect<'a> {
             }
         }
         if let Some(item) = &resolved {
+            self.library_call(n, name, item, &values);
             self.apply_writes(n, item, &values, env);
             result = self.remember_access(n, name, item, result, env);
             self.postcondition(item, name, &values, env, &mut result);
@@ -968,6 +1025,7 @@ impl<'a> Inspect<'a> {
                 self.eval(field("body")?, env);
             }
             "method_reference" => {
+                self.collection_reference(n);
                 self.required(first(n)?, env);
                 return Some(Null::No.into());
             }
@@ -982,6 +1040,7 @@ impl<'a> Inspect<'a> {
                     && let Some(decl) = n.parent()
                     && let Some(ty) = decl.child_by_field_name("type")
                 {
+                    self.optional_null(value, self.r.f, self.src(ty), self.at(ty));
                     if primitive(self.src(ty)) {
                         self.unbox(value, v, env);
                         v = State::default();
@@ -1016,6 +1075,9 @@ impl<'a> Inspect<'a> {
                 }
                 let target = self.binding(lhs);
                 let right = self.eval(rhs, env);
+                if right.null.risk() {
+                    self.optional_null(rhs, self.r.f, &self.ty(lhs), self.at(lhs));
+                }
                 let v = if self.op(lhs) == "=" {
                     right
                 } else {

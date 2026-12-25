@@ -449,15 +449,10 @@ impl Search<'_> {
         let Some((title, span, change)) = finding.fix else {
             return Ok(());
         };
-        let edit = if note["code"] == "AutoCloseableResource" {
-            let mut patch = refactor::Patch::default();
-            patch.edit(f, span.clone(), change)?;
-            let Ok(edit) = patch.finish(self) else {
-                return Ok(());
-            };
-            edit
-        } else {
-            self.w.edit_for(f, vec![t.edit(span.clone(), &change)])
+        let mut patch = refactor::Patch::default();
+        patch.edit(f, span.clone(), change)?;
+        let Ok(edit) = patch.finish(self) else {
+            return Ok(());
         };
         actions.push(json!({"title":title,"kind":"quickfix","diagnostics":[note],"isPreferred":true,"edit":edit}));
         let Some(n) = t.tree.get().and_then(|tree| {
@@ -497,7 +492,7 @@ impl Search<'_> {
                 ),
             );
         }
-        if note["code"] != "DataFlowIssue" {
+        if !finding.null_guard {
             return Ok(());
         }
         let Ok(stmt) = refactor::before(f, n) else {

@@ -636,10 +636,14 @@ use binding::{Call, describe};
 
 impl View {
     pub fn ty(&self, f: &File, i: usize) -> Option<(String, bool)> {
+        self.expression_type(f, i, f.text.tokens.get(i)?.end().checked_sub(1)?)
+    }
+
+    /// The last character of a binary expression also belongs to its
+    /// right operand. Use the operator when the full type is needed.
+    pub fn expression_type(&self, f: &File, i: usize, at: usize) -> Option<(String, bool)> {
         let end = self.byte(f.text.tokens.get(i)?.end().checked_sub(1)?) + 1;
-        let expr = self
-            .db
-            .innermost_expr_at_offset(self.id, end.checked_sub(1)?)?;
+        let expr = self.db.innermost_expr_at_offset(self.id, self.byte(at))?;
         if expr.span.range.end != end {
             return None;
         }

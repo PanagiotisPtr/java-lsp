@@ -1,8 +1,15 @@
 {
   "sha256": "72a1351014594f6376b3c15bc4aac811ec62615d4f0bed6a945a9d8635996614",
   "findings": {
+    "org/springframework/aot/hint/support/SpringFactoriesLoaderRuntimeHints.java": [
+      [98, 9, 23, "IgnoreResultOfCall", "WARNING"]
+    ],
     "org/springframework/aot/nativex/BasicJsonWriter.java": [
       [235, 3, 6, "AutoCloseableResource", "WARNING"]
+    ],
+    "org/springframework/aot/nativex/FileNativeConfigurationWriter.java": [
+      [78, 27, 6, "IgnoreResultOfCall", "WARNING"],
+      [80, 7, 13, "IgnoreResultOfCall", "WARNING"]
     ],
     "org/springframework/aot/nativex/feature/ThrowawayClassLoader.java": [
       [64, 48, 19, "AutoCloseableResource", "WARNING"],
@@ -36,11 +43,17 @@
     "org/springframework/cglib/beans/FixedKeySet.java": [
       [36, 17, 8, "NullableProblems", "WARNING"]
     ],
+    "org/springframework/cglib/core/AbstractClassGenerator.java": [
+      [97, 73, 8, "SuspiciousMethodCalls", "WARNING"]
+    ],
     "org/springframework/cglib/core/ClassEmitter.java": [
       [135, 23, 12, "DataFlowIssue", "WARNING"]
     ],
     "org/springframework/cglib/core/ClassesKey.java": [
       [41, 32, 14, "ConstantValue", "WARNING"]
+    ],
+    "org/springframework/cglib/core/DebuggingClassWriter.java": [
+      [84, 72, 6, "IgnoreResultOfCall", "WARNING"]
     ],
     "org/springframework/cglib/core/EmitUtils.java": [
       [276, 24, 10, "ConstantValue", "WARNING"],
@@ -56,6 +69,7 @@
     ],
     "org/springframework/cglib/proxy/Enhancer.java": [
       [754, 6, 24, "SizeReplaceableByIsEmpty", "WARNING"],
+      [874, 3, 18, "IgnoreResultOfCall", "WARNING"],
       [1227, 39, 12, "DataFlowIssue", "WARNING"]
     ],
     "org/springframework/cglib/proxy/Mixin.java": [
@@ -72,6 +86,12 @@
     ],
     "org/springframework/core/annotation/AnnotatedMethod.java": [
       [270, 2, 8, "NullableProblems", "WARNING"]
+    ],
+    "org/springframework/core/annotation/MergedAnnotationCollectors.java": [
+      [97, 63, 28, "SuspiciousToArrayCall", "WARNING"]
+    ],
+    "org/springframework/core/annotation/TypeMappedAnnotation.java": [
+      [598, 31, 14, "IgnoreResultOfCall", "WARNING"]
     ],
     "org/springframework/core/codec/Netty5BufferDecoder.java": [
       [63, 42, 18, "AutoCloseableResource", "WARNING"]
@@ -110,9 +130,15 @@
     ],
     "org/springframework/util/MimeTypeUtils.java": [
       [258, 7, 22, "SizeReplaceableByIsEmpty", "WARNING"]
+    ],
+    "org/springframework/util/UnmodifiableMultiValueMap.java": [
+      [106, 46, 3, "SuspiciousMethodCalls", "WARNING"]
     ]
   },
   "missing": {
+    "org/springframework/cglib/proxy/Enhancer.java": [
+      [874, 3, 18, "IgnoreResultOfCall", "WARNING"]
+    ],
     "org/springframework/aot/nativex/BasicJsonWriter.java": [
       [235, 3, 6, "AutoCloseableResource", "WARNING"]
     ],

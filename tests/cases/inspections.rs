@@ -24,6 +24,22 @@ fn inspect(options: Value, src: &str) -> Vec<Value> {
         .collect()
 }
 
+// Check unused results separately. An expression may have both a flow
+// warning and a discarded return value at the same source position.
+fn check_discarded(mut items: Vec<Value>, lines: &[u64]) -> Vec<Value> {
+    let mut discarded = vec![];
+    items.retain(|d| {
+        if d["code"] == "IgnoreResultOfCall" {
+            discarded.push(d["range"]["start"]["line"].as_u64().unwrap());
+            false
+        } else {
+            true
+        }
+    });
+    assert_eq!(discarded, lines);
+    items
+}
+
 #[test]
 fn branch_assignment_shadowing_and_suppression() {
     let source = r#"
@@ -94,7 +110,7 @@ class Person {
     }
 }
 "#;
-    let d = inspect(json!({}), src);
+    let d = check_discarded(inspect(json!({}), src), &[15, 20, 28]);
     assert_eq!(
         d.iter()
             .map(|d| d["range"]["start"]["line"].as_u64().unwrap())
@@ -354,7 +370,7 @@ class Person {
         return shared;
     }
 }"#;
-    let warnings = inspect(json!({}), source);
+    let warnings = check_discarded(inspect(json!({}), source), &[9, 20, 25, 27, 35]);
     assert_eq!(warning_lines(&warnings), [20, 27], "{warnings:?}");
 }
 
@@ -453,7 +469,7 @@ fn correlated_loop_carried_flags() {
         return -1;
     }
 }"##;
-    let warnings = inspect(json!({}), source);
+    let warnings = check_discarded(inspect(json!({}), source), &[20]);
     assert_eq!(warning_lines(&warnings), [20, 30], "{warnings:?}");
     assert_eq!(warnings[0]["code"], "DataFlowIssue");
     assert_eq!(warnings[1]["code"], "ConstantValue");
@@ -550,7 +566,10 @@ class Person extends Base {
         if (this.shared!=null) this.shared.trim();
     }
 }"#;
-    let warnings = inspect(json!({}), source);
+    let warnings = check_discarded(
+        inspect(json!({}), source),
+        &[11, 12, 15, 26, 28, 32, 36, 38, 39, 40, 41],
+    );
     assert_eq!(
         warning_lines(&warnings),
         [12, 15, 28, 32, 36, 38, 39, 40, 41],
@@ -600,7 +619,7 @@ class Person {
         }
     }
 }"#;
-    let warnings = inspect(json!({}), source);
+    let warnings = check_discarded(inspect(json!({}), source), &[10, 17]);
     assert_eq!(warning_lines(&warnings), [25, 26, 29], "{warnings:?}");
     assert!(
         warnings
@@ -657,7 +676,7 @@ class Person {
         }finally{output.close();}
     }
 }"#;
-    let warnings = inspect(json!({}), source);
+    let warnings = check_discarded(inspect(json!({}), source), &[8, 15, 29]);
     assert_eq!(warning_lines(&warnings), [14, 21, 37], "{warnings:?}");
     assert!(
         warnings
@@ -852,7 +871,7 @@ fn explicit_null_tests_capture_aliases_and_separate_results() {
         finally { if(release) second.hashCode(); }
     }
 }"#;
-    let warnings = inspect(json!({}), source);
+    let warnings = check_discarded(inspect(json!({}), source), &[4, 9, 13, 27, 40, 43]);
     assert_eq!(warning_lines(&warnings), [4, 9, 19], "{warnings:?}");
     assert_eq!(warnings[2]["code"], "ConstantValue");
 }
@@ -880,7 +899,7 @@ fn bound_edits_preserve_control_flow_and_types() {
     c.ready();
     let d = c.call("textDocument/diagnostic", json!({"textDocument":{"uri":J}}));
     let items = d["items"].as_array().unwrap();
-    assert_eq!(warning_lines(items), [3, 4, 5, 7, 8, 9], "{d}");
+    assert_eq!(warning_lines(items), [3, 3, 4, 4, 5, 7, 8, 9], "{d}");
     for warning in items {
         let actions = c.call(
             "textDocument/codeAction",
@@ -918,7 +937,7 @@ fn traversal_proves_the_head_only_during_iteration() {
         }
     }
 }"#;
-    let warnings = inspect(json!({}), source);
+    let warnings = check_discarded(inspect(json!({}), source), &[5, 8, 14]);
     assert_eq!(warning_lines(&warnings), [8, 14], "{warnings:?}");
 }
 
@@ -946,4 +965,64 @@ class Person {
     assert_eq!(warning_lines(&warnings), [6, 7], "{warnings:?}");
     assert_eq!(warnings[0]["code"], "DataFlowIssue");
     assert_eq!(warnings[1]["code"], "ConstantValue");
+}
+
+#[test]
+#[ignore = "uses the installed JDK"]
+fn library_inspections_recheck_assignments_and_static_imports() {
+    let source = r#"import java.util.*;
+import static java.util.Optional.ofNullable;
+class Person {
+    void immutable(final String name) { name.trim(); }
+    Runnable captured(String label) { label.trim(); return () -> System.out.println(label); }
+    Optional<String> option(){return ofNullable(null);}
+    void test(String[] names){Arrays.fill(names, /*keep*/ 5);}
+    String summary(int[] values){ return "items: " + values + "!"; }
+    void mixed(List<String> labels, Object key) {
+        if (key instanceof String) {
+            labels.contains(key);
+            key = 123;
+            labels.contains(key);
+        }
+    }
+    @SuppressWarnings("IgnoreResultOfCall")
+    void suppressed(String ignored) { ignored.strip(); }
+}"#;
+    let mut c = Client::init(json!({"capabilities":{"textDocument":{"diagnostic":{}}}}));
+    c.open(J, source);
+    c.ready();
+    let ds = c.call("textDocument/diagnostic", json!({"textDocument":{"uri":J}}));
+    let items = ds["items"].as_array().unwrap();
+    let lines = |code: &str| {
+        items
+            .iter()
+            .filter(|d| d["code"] == code)
+            .map(|d| d["range"]["start"]["line"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(lines("IgnoreResultOfCall"), [3, 4, 10, 12], "{ds}");
+    assert_eq!(lines("SuspiciousMethodCalls"), [12], "{ds}");
+    for (mark, expected) in [
+        ("trim();", None),
+        ("trim(); return", None),
+        ("null);", Some("return java.util.Optional.empty();")),
+        ("5);", Some("/*keep*/ java.lang.String.valueOf(5)")),
+        ("values +", Some("java.util.Arrays.toString(values)")),
+    ] {
+        let d = c.call(
+            "textDocument/codeAction",
+            json!({
+            "textDocument":{"uri":J},"range":{"start":pos(source,mark),"end":pos(source,mark)},
+            "context":{"only":["quickfix"],"diagnostics":[]}}),
+        );
+        let edits = d.as_array().unwrap();
+        assert_eq!(edits.len(), usize::from(expected.is_some()), "{mark}: {d}");
+        if let Some(expected) = expected {
+            assert!(
+                apply(source, &edits[0]["edit"]["changes"][J]).contains(expected),
+                "{d}"
+            );
+        }
+    }
+    c.shutdown();
 }

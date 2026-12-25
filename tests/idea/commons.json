@@ -45,7 +45,9 @@
     ],
     "org/apache/commons/lang3/reflect/TypeUtils.java": [
       [883, 27, 3, "DataFlowIssue", "WARNING"],
-      [1167, 58, 6, "DataFlowIssue", "WARNING"]
+      [883, 74, 7, "SuspiciousMethodCalls", "WARNING"],
+      [1167, 58, 6, "DataFlowIssue", "WARNING"],
+      [1425, 37, 7, "SuspiciousMethodCalls", "WARNING"]
     ],
     "org/apache/commons/lang3/text/ExtendedMessageFormat.java": [
       [440, 51, 19, "SizeReplaceableByIsEmpty", "WARNING"]

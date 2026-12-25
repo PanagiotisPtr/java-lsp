@@ -283,6 +283,12 @@ impl<'a> Inspect<'a> {
             "instanceof_expression" if truth => {
                 if let Some(x) = field("left") {
                     nullable(x, true);
+                    if let Some(test) = field("right")
+                        && let Some(key) = self.binding(x)
+                        && let Some(state) = env.vars.get_mut(&key)
+                    {
+                        state.tested_type = Some(self.at(test));
+                    }
                 }
                 if let Some(name) = field("name") {
                     let k = self.at(name);
