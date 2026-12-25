@@ -280,6 +280,39 @@ fn signature_preserves_side_effects_and_body_bindings() {
 }
 
 #[test]
+fn changing_fixed_parameters_preserves_varargs_and_refuses_unsafe_tail_changes() {
+    let mut c = Client::init(transactional());
+    let src = "class Person {int count(int drop,int... items){return items.length;} int f(){return count(1, 2, /* tail */ 3) + count(4);}}";
+    c.open(J, src);
+    c.ready();
+    let mut p = at(J, src, "count(int");
+    for params in [
+        json!([1, 0]),
+        json!([0]),
+        json!([0, {"index":1,"type":"long[]"}]),
+    ] {
+        p["parameters"] = params;
+        let e = c
+            .response("javaLsp/changeSignature", p.clone())
+            .error
+            .unwrap();
+        assert!(e.message.contains("varargs"), "{e:?}");
+    }
+    p["parameters"] = json!([1]);
+    let out = changed(&c.call("javaLsp/changeSignature", p), J, src);
+    assert!(out.contains("count(2, /* tail */ 3) + count()"), "{out}");
+    c.change(J, 2, json!([{"text":out}]));
+    let mut p = at(J, &out, "count(int");
+    p["parameters"] = json!([{"name":"fixed","type":"int","defaultValue":"9"},0]);
+    let after = changed(&c.call("javaLsp/changeSignature", p), J, &out);
+    assert!(
+        after.contains("count(9, 2, /* tail */ 3) + count(9)"),
+        "{after}"
+    );
+    c.shutdown();
+}
+
+#[test]
 fn changed_signatures_adapt_only_the_selected_reference_and_prevent_overload_capture() {
     let mut c = Client::init(transactional());
     let src = "class Person { static int sum(int x,int y){return x*10+y;} static int sum(String x,int y){return y;} }";

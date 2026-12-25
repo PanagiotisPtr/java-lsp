@@ -51,17 +51,30 @@ impl Plan {
         let (src, decl) = member.decl().ok_or(UNSAFE)?;
         let m = callable(src, decl).ok_or(UNSAFE)?;
         let ctor = m.flags.contains(Flags::CTOR);
-        let unbound = !ctor && !member.m.static_() && goal.params.len() == m.params.len() + 1;
+        let obj = node.named_child(0).ok_or(UNSAFE)?;
+        let varargs = m.flags.contains(Flags::VARARGS);
+        // Arity alone cannot distinguish Type::method from obj::method
+        // for a variable-arity method.
+        let unbound = !ctor
+            && !member.m.static_()
+            && if varargs {
+                obj.kind() == "generic_type"
+                    || r.end(t.index(obj.end_byte()).checked_sub(1).ok_or(UNSAFE)?)
+                        .ok_or(UNSAFE)?
+                        .static_
+            } else {
+                goal.params.len() == m.params.len() + 1
+            };
         let skip = usize::from(unbound);
-        if m.flags.contains(Flags::VARARGS)
-            || m.params.len() + skip != goal.params.len()
+        let fixed = fixed_len(m);
+        if goal.params.len() < fixed + skip
+            || !varargs && goal.params.len() != fixed + skip
             || ctor != (t.word(at) == "new")
             || member.m.signature().0.len() != m.params.len()
         {
             return Err(UNSAFE);
         }
 
-        let obj = node.named_child(0).ok_or(UNSAFE)?;
         let qualifier = &t.source[obj.byte_range()];
         let mut inputs = vec![];
         let receiver = if unbound {
@@ -96,7 +109,7 @@ impl Plan {
         // an argument no longer used by the adapted call.
         let mut conversions = String::new();
         let mut values = vec![];
-        for (i, formal) in member.m.signature().0.iter().enumerate() {
+        for (i, formal) in member.m.signature().0.iter().take(fixed).enumerate() {
             let name = patch.local(f, parameter(src, m, i));
             inputs.push(name.clone());
             let actual = &goal.params[i + skip];
@@ -109,6 +122,11 @@ impl Plan {
             } else {
                 values.push(name);
             }
+        }
+        // Forward the remaining SAM inputs in order. With a single
+        // array input this preserves fixed-arity array passing too.
+        while inputs.len() < goal.params.len() {
+            inputs.push(patch.local(f, parameter(src, m, fixed)));
         }
         let mut lambda = format!("({}) -> ", inputs.join(", "));
         if !conversions.is_empty() {
@@ -159,16 +177,16 @@ impl Plan {
             lambda.push_str(self.rename.as_deref().unwrap_or(t.word(at)));
         }
         lambda.push('(');
-        for (i, p) in self.parameters.iter().enumerate() {
-            if i > 0 {
-                lambda.push_str(", ");
-            }
-            lambda.push_str(if let Some(old) = p.index {
-                values.get(old).ok_or(UNSAFE)?
+        let mut args = vec![];
+        for p in self.fixed(m) {
+            args.push(if let Some(old) = p.index {
+                values.get(old).ok_or(UNSAFE)?.as_str()
             } else {
                 default_argument(p.default_value.as_deref().ok_or(UNSAFE)?, Lang::Java)?
             });
         }
+        args.extend(inputs[fixed + skip..].iter().map(String::as_str));
+        lambda.push_str(&args.join(", "));
         lambda.push(')');
         if !conversions.is_empty() {
             lambda.push_str("; }");

@@ -63,6 +63,11 @@ fn callable(f: &File, i: usize) -> Option<&Method> {
                     }))
     })
 }
+fn fixed_len(m: &Method) -> usize {
+    m.params
+        .len()
+        .saturating_sub(usize::from(m.flags.contains(Flags::VARARGS)))
+}
 fn parameter<'a>(f: &'a File, m: &Method, index: usize) -> &'a str {
     f.text.word(m.params[index].token)
 }
@@ -74,13 +79,22 @@ fn list(
     let close = f.pair(open).ok_or("Unclosed argument list")?;
     let t = &f.text;
     let bytes = t.tokens[open].end()..t.tokens[close].start();
-    if t.comments.iter().any(|c| bytes.contains(&c.start())) {
-        return Err("Moving these arguments could detach a comment");
-    }
     Ok((
         bytes,
         f.arguments(open, decl).ok_or("Incomplete argument list")?,
     ))
+}
+
+fn replace_list(
+    patch: &mut Patch,
+    f: &File,
+    bytes: Range<usize>,
+    text: String,
+) -> Result<(), &'static str> {
+    if f.text.comments.iter().any(|c| bytes.contains(&c.start())) {
+        return Err("Moving these arguments could detach a comment");
+    }
+    patch.edit(f, bytes, text)
 }
 pub(super) fn pure(f: &File, r: &Range<usize>) -> bool {
     let t = &f.text;
@@ -165,7 +179,7 @@ fn evaluate(
     let (src, token) = member.decl().ok_or(fail)?;
     let original = callable(src, token).ok_or(fail)?;
     let parameters = member.m.signature().0;
-    if original.params.len() != args.len() || args.len() != parameters.len() {
+    if fixed_len(original) != args.len() || original.params.len() != parameters.len() {
         return Err(fail);
     }
     let start = stmt.start_byte();
@@ -295,6 +309,10 @@ impl Plan {
                 .enumerate()
                 .all(|(i, p)| p.index == Some(i) && p.ty.is_none())
     }
+    fn fixed(&self, m: &Method) -> &[Parameter] {
+        let n = self.parameters.len() - usize::from(m.flags.contains(Flags::VARARGS));
+        &self.parameters[..n]
+    }
     fn name<'a>(&'a self, f: &'a File, m: &Method, p: &'a Parameter) -> &'a str {
         p.name
             .as_deref()
@@ -309,7 +327,16 @@ impl Plan {
         patch: &mut Patch,
     ) -> Result<(), &'static str> {
         let t = &f.text;
-        if m.flags.intersects(Flags::VARARGS | Flags::FIELD)
+        if m.flags.contains(Flags::VARARGS)
+            && (t.lang != Lang::Java
+                || !self
+                    .parameters
+                    .last()
+                    .is_some_and(|p| p.index == Some(fixed_len(m)) && p.ty.is_none()))
+        {
+            return Err("Keep the original Java varargs parameter last and preserve its type");
+        }
+        if m.flags.contains(Flags::FIELD)
             || m.receiver.is_some()
             || m.params
                 .iter()
@@ -486,7 +513,7 @@ impl Plan {
                 patch.edit(f, t.tokens[hit.token].bytes(), name)?;
             }
         }
-        patch.edit(f, bytes, text)
+        replace_list(patch, f, bytes, text)
     }
 
     fn call(&self, r: &Resolver, at: usize, patch: &mut Patch) -> Result<(), &'static str> {
@@ -509,7 +536,30 @@ impl Plan {
             .open(at)
             .0
             .ok_or("A callable reference cannot be safely rewritten as a call")?;
-        let (bytes, ranges) = list(f, open, false)?;
+        let (mut bytes, mut ranges) = list(f, open, false)?;
+        // An omitted tail, one array, and several trailing expressions
+        // all represent the same varargs parameter. Leave that part intact.
+        let specs = self.fixed(m);
+        let mut tail = false;
+        if m.flags.contains(Flags::VARARGS) {
+            let n = fixed_len(m);
+            if ranges.len() < n
+                || (t.lang != Lang::Java && ranges.iter().any(|arg| t.word(arg.start + 1) == "="))
+            {
+                return Err("Cannot verify this varargs call");
+            }
+            if let Some(first) = ranges.get(n) {
+                tail = true;
+                bytes.end = t.tokens[first.start - 1].end();
+                if specs.is_empty() {
+                    bytes.end += t.source[bytes.end..]
+                        .chars()
+                        .take_while(|c| matches!(c, ' ' | '\t'))
+                        .count();
+                }
+                ranges.truncate(n);
+            }
+        }
         let mut args = BTreeMap::new();
         let mut named = false;
         for (i, mut range) in ranges.into_iter().enumerate() {
@@ -549,7 +599,7 @@ impl Plan {
             .transpose()?;
         let mut text = String::new();
         let mut gap = false;
-        for spec in &self.parameters {
+        for spec in specs {
             let value = if let Some(i) = spec.index {
                 let Some((_, range)) = args.get(&i) else {
                     if !m.params[i].optional {
@@ -578,7 +628,13 @@ impl Plan {
             }
             text.push_str(value)
         }
-        patch.edit(f, bytes, text)
+        if tail && !text.is_empty() {
+            text.push(',');
+            if !t.source[bytes.end..].starts_with(char::is_whitespace) {
+                text.push(' ');
+            }
+        }
+        replace_list(patch, f, bytes, text)
     }
 }
 

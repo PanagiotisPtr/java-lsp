@@ -121,6 +121,8 @@ For a signature change, send the desired parameter order. Each integer denotes a
 
 For a direct Java method call in a block, changing parameter order or removing an argument may introduce typed local variables. These preserve the original receiver, argument evaluation order and conversions, including unboxing that can throw. The edit can also qualify fields hidden by a new parameter. The server verifies existing bindings and checks that the same methods override each other in the revised workspace.
 
+For Java varargs, keep the same trailing parameter last and preserve its type. You can rename it and edit the fixed parameters. For example, `[1, 0, 2]` swaps the first two parameters of `pack(int a, int b, int... rest)`. The edit preserves any trailing arguments, including array and spread expressions in Kotlin and Scala callers.
+
 An explicit signature change can adapt a Java method or constructor reference to a lambda. For example, swapping two parameters changes `this::join` to `(left, right) -> this.join(right, left)`. The edit keeps the original functional interface and evaluates a bound receiver once when the reference is created. A direct assignment, initializer, cast or return must supply a known target type. The server declines cases such as an overloaded enclosing call or a conditional receiver it cannot safely capture. Parameter names alone do not require a lambda. Automatic compiler fixes never perform this conversion.
 
 The server can refuse ambiguous or unsafe edits. This includes moving computations out of a conditional, changing execution order in a larger expression and dropping a parameter still used in the method. On a refusal, leave files untouched. If another edit or build refresh intervenes, repeat preparation before retrying.

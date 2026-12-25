@@ -428,6 +428,17 @@ def signatures(release):
     java.util.function.BiFunction<Integer, Integer, Integer> boxed() { return this::keep; }
     static java.util.function.BiFunction<Integer, Integer, Calls> create() { return Calls::new; }
     static java.util.function.BiFunction<String, String, String> choose() { return Calls::<String>pick; }
+    int digits(int a, int b, int... rest) {
+        int value = a*10 + b;
+        for (int digit: rest) value = value*10 + digit;
+        return value;
+    }
+    int sequence() { return digits(step(1), step(2), /* untouched */ step(3), step(4)); }
+    interface Expanded { int get(Calls target, int a, int b, int c, int d); }
+    interface ArrayInput { int get(int a, int b, int[] array); }
+    static Expanded expanded() { return Calls::digits; }
+    ArrayInput array() { return this::digits; }
+    java.util.function.IntBinaryOperator empty() { return this::digits; }
     static int twice(int n) { return n * 2; }
     static java.util.function.IntUnaryOperator extra() { return Calls::twice; }
     static void verify() {
@@ -460,6 +471,12 @@ def signatures(release):
         assert create().apply(5,6).trace==56;
         assert choose().apply("first","second").equals("first");
         assert extra().applyAsInt(5)==10;
+        a.trace=0;
+        assert a.sequence()==1234 && a.trace==1234;
+        assert a.digits(7,8)==78 && a.empty().applyAsInt(7,8)==78;
+        assert a.digits(1,2,new int[]{3,4})==1234;
+        assert a.array().get(1,2,new int[]{3,4})==1234;
+        assert expanded().get(a,1,2,3,4)==1234;
     }
 }
 """
@@ -475,6 +492,7 @@ def signatures(release):
             ("renamed(int", [{"index": 0, "name": "n"}], "doubleIt"),
             ("pick(T", [1, 0], None),
             ("Calls(int", [1, 0], None),
+            ("digits(int", [1, 0, {"index":2, "name":"extras"}], None),
             ("twice(int", [0, {"name":"bias", "type":"int","defaultValue":"0"}], None),
         ], 2):
             request = dict(at(uri, src, method), parameters=params, newName=rename, version=version-1)
@@ -487,6 +505,7 @@ def signatures(release):
         assert "offset + this.offset" in src and "this::doubleIt" in src
         assert "= count;" in src and "int unused" in src
         assert "Objects.requireNonNull(receiver(fail))" in src
+        assert "int... extras" in src and "/* untouched */ step(3), step(4)" in src
         assert "super.combine(" in src and "Calls.<String>pick(" in src and "Calls::new" not in src
         yield src
 
@@ -511,7 +530,7 @@ def compare(release, javac, java):
         sp.run([javac, "-proc:none", "-Xlint:-options", *flags, "-d", root, main, *contract_files, *files], check=True)
         results = sp.check_output([java, "-ea", "-cp", root, "Verify"], text=True).splitlines()
         assert len(results) == len(files) and set(results) == {"15:hi:false:64:101:1:long:-10"}, results
-        print(f"Java {release or 'native'} passed {len(files) - 1} independent transformations, seven signature changes, interface extraction and {len(helpers)} generators")
+        print(f"Java {release or 'native'} passed {len(files) - 1} independent transformations, eight signature changes, interface extraction and {len(helpers)} generators")
 
 
 if __name__ == "__main__":
