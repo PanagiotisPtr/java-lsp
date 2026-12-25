@@ -74,6 +74,7 @@ python3 tests/tools/doc_links.py --commons
 python3 tests/tools/javadoc.py --home "$JDK25" 11 17 21 23 25
 python3 tests/tools/idea.py
 python3 tests/tools/editor.py
+python3 tests/tools/templates.py 8 11 17 21
 python3 tests/tools/lombok.py --all
 python3 tests/tools/spring.py
 ```
@@ -91,6 +92,8 @@ python3 tests/tools/spring.py
 For a specific native JDK, pass `--home /absolute/jdk` to `releases.py` and `bindings.py` without `--releases`. The former compares Java-visible platform methods. The latter compares types, descriptors, overloads, declarations and diagnostics at specific positions. Use the actual JDK, including its platform files. The `--release` sweep on JDK 25 and the per-JDK runs answer different questions.
 
 `editor.py` compares the first group of Java suggestions with Smart Completion in the pinned IDEA build. Entries marked `/*~...*/` in `Completion.java` use the SMART request. The script applies each promoted result to the expression, expands argument placeholders and compiles complete classes with `javac --release 21`. This includes method and constructor references, primitive and boxed receivers, checked exceptions and ambiguous calls. It separately checks the compiler errors for six IDE alternatives. Basic completion observations use `/*?...*/` and continue to compare all prefix-matching labels. Class body markers `/*%...*/` also inspect alternate method lookup strings and the rendered signature. The test compiles all suggested declarations and calls the generated methods, including overrides that forward to a superclass or interface default.
+
+`templates.py` compares template availability in `Templates.java` against the Java postfix provider and live template manager in the same IDE build. It applies the primary edit, additional edits and tab stops, compiles all 52 shortcuts and runs evaluation, loop and resource checks. The insert-mode test checks acceptance and cancellation with real snippet fields on Neovim 0.10–0.13.
 
 `editor.py` also runs `tests/tools/repairs.py`. It isolates errors from `tests/idea/editor/Repairs.java`, requests fixes over stdio, applies the versioned edits in memory and checks the resulting files with JDK 21. `repairs.tsv` contains the IDE's registered actions, including options that leave an isolated example invalid. The test records the exceptions and checks each alternative in the static import chooser. Type creation tests also apply the generated sibling file in an isolated directory. The script compiles fixes across five Java releases and checks evaluation order, single evaluation of switch selectors, sealed subclasses, type conversions and branch behavior. Rust integration tests exercise rejected changes to methods and constructors with unsaved callers.
 

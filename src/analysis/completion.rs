@@ -3,6 +3,7 @@ mod construct;
 mod declarations;
 mod docs;
 mod reference;
+mod templates;
 use super::*;
 use std::collections::HashSet;
 
@@ -822,12 +823,25 @@ impl World {
                 }
             }
         }
+        if snippets && t.lang == Lang::Java && templates::available(prefix, before.ends_with('.')) {
+            if prefix.len() < 2 {
+                // Refresh on the second character to avoid crowding the
+                // first member list with live and postfix expansions.
+                ready = false;
+            } else {
+                self.templates(f, before.len(), end, prefix, &mut items);
+            }
+        }
         let mut result = items.finish(ready, snippets);
         if let Some(rows) = result["items"].as_array_mut() {
             // An implicit insertion replaces only the typed prefix in many
             // clients. Replace the whole identifier but leave existing calls.
             let range = (end > offset).then(|| t.span(before.len()..end));
             for row in rows {
+                // A block replaces an existing statement terminator too.
+                let block = row["kind"] == 15
+                    && t.source[end..].starts_with(';')
+                    && row["insertText"].as_str().is_some_and(|s| s.ends_with('}'));
                 // Older omnifunc filters against the expanded text, which
                 // can start with an annotation or a different method name.
                 if self.legacy_snippets
@@ -835,22 +849,27 @@ impl World {
                     && row["insertTextFormat"] == 2
                     && row["insertText"]
                         .as_str()
-                        .is_some_and(|s| !s.starts_with(prefix))
+                        .is_some_and(|s| s.contains('\n') || !s.starts_with(prefix))
                 {
                     row["data"]["javaLspSnippet"] = row["insertText"].take();
                     row["insertText"] = row["label"].clone();
                 }
-                if let Some(range) = &range {
+                if block {
+                    row["textEdit"] =
+                        t.edit(before.len()..end + 1, row["insertText"].as_str().unwrap());
+                } else if let Some(range) = &range {
                     let text = row["insertText"].as_str().or_else(|| row["label"].as_str());
                     row["textEdit"] = json!({"range":range,"newText":text});
                 }
                 if self.completion_edits
                     && end - offset <= 512
-                    && (range.is_some()
+                    && (block
+                        || range.is_some()
                         || row["additionalTextEdits"].is_array()
                         || row["insertTextFormat"] == 2)
                 {
-                    row["data"]["javaLspSuffix"] = json!(&t.source[offset..end]);
+                    row["data"]["javaLspSuffix"] =
+                        json!(&t.source[offset..end + usize::from(block)]);
                 }
                 if row["documentation"].is_null()
                     && matches!(row["kind"].as_u64(), Some(2 | 4 | 5 | 7 | 8 | 10 | 13))

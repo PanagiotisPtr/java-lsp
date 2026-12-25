@@ -1299,3 +1299,39 @@ fn compiler_fixes_select_overloads_and_keep_static_entry_points() {
     assert_eq!(fixes[0]["title"], "Make 'Use.count()' static");
     c.shutdown()
 }
+
+#[test]
+fn live_and_postfix_templates_respect_the_cursor_and_client() {
+    for snippets in [false, true] {
+        let mut c = Client::init(json!({"capabilities":{"textDocument":{"completion":{
+            "completionItem":{"snippetSupport":snippets}}}}}));
+        let s = "class Demo {\r\n\tpsvTail\r\n\tvoid run(boolean ok) {\r\n\t\t/* 🌱 */ ok.ifTail;\r\n\t}\r\n}";
+        c.open(J, s);
+        c.ready();
+        let at_class = complete(&mut c, J, s, "Tail\r");
+        let at_body = complete(&mut c, J, s, "Tail;");
+        let main = at_class.iter().find(|row| row["label"] == "psvm");
+        let branch = at_body
+            .iter()
+            .find(|row| row["label"] == "if" && row["kind"] == 15);
+        assert_eq!(main.is_some(), snippets, "{at_class:?}");
+        assert_eq!(branch.is_some(), snippets, "{at_body:?}");
+        if let Some(row) = branch {
+            assert_eq!(row["insertTextFormat"], 2);
+            let mut edits = row["additionalTextEdits"].as_array().unwrap().clone();
+            edits.push(row["textEdit"].clone());
+            assert_eq!(
+                apply(s, &json!(edits)),
+                s.replace("ok.ifTail;", "if (ok) {\r\n\t\t\t$0\r\n\t\t}")
+            );
+        }
+        let other = "class Demo { public static void main(String[] args) {} psv }";
+        c.change(J, 2, json!([{"text":other}]));
+        assert!(
+            !complete(&mut c, J, other, " }")
+                .iter()
+                .any(|r| r["label"] == "psvm")
+        );
+        c.shutdown()
+    }
+}

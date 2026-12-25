@@ -491,6 +491,13 @@ impl Server<'_> {
     }
 
     fn request(&mut self, r: Request) -> Result<()> {
+        // Neovim can defer snippet expansion until resolve returns. Items
+        // without documentation work, including stale items after didChange,
+        // should never wait behind diagnostics for that same edit.
+        if r.method == "completionItem/resolve" && self.world.completion_source(&r.params).is_none()
+        {
+            return self.send(Response::new_ok(r.id, r.params));
+        }
         if r.method == "workspace/executeCommand" {
             let args = &r.params["arguments"];
             match r.params["command"].as_str() {

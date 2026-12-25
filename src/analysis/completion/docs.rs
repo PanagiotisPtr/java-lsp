@@ -5,9 +5,7 @@ use super::*;
 impl World {
     pub(in crate::analysis) fn resolve_completion(&self, item: &Value) -> Value {
         let mut result = item.clone();
-        if item["documentation"].is_null()
-            && let Some(doc) = self.completion_doc(item)
-        {
+        if let Some(doc) = self.completion_doc(item) {
             let kind = if self.completion_markdown {
                 "markdown"
             } else {
@@ -19,13 +17,21 @@ impl World {
         result
     }
 
-    fn completion_doc(&self, item: &Value) -> Option<String> {
+    pub(crate) fn completion_source(&self, item: &Value) -> Option<(&File, usize)> {
+        if !item["documentation"].is_null() {
+            return None;
+        }
         let data = &item["data"]["javaLsp"];
         let f = self.files.get(data[0].as_str()?)?;
         if data[1] != f.ver? {
             return None;
         }
         let offset = usize::try_from(data[2].as_u64()?).ok()?;
+        Some((f, offset))
+    }
+
+    fn completion_doc(&self, item: &Value) -> Option<String> {
+        let (f, offset) = self.completion_source(item)?;
         let t = &f.text;
         let before = t.source.get(..offset)?.trim_end_matches(ident);
         let at = t.index(before.len());

@@ -13,6 +13,7 @@ use super::*;
 use crate::syntax::property_names;
 pub(super) use extract::{before, indent};
 pub(super) use patch::Patch;
+pub(super) use repair::default_value;
 use resolve::Entity;
 
 use crate::text::identifier;
@@ -20,7 +21,7 @@ use crate::text::identifier;
 impl World {
     // Keep unambiguous types short in the destination file. The
     // declaration and the caller can have different imports.
-    fn java_spelling(&self, dest: &File, ty: &str) -> String {
+    pub(super) fn java_spelling(&self, dest: &File, ty: &str) -> String {
         types::map_names(ty, |word, result| {
             let short = simple(word);
             result.push_str(if self.class_name(dest, short).as_deref() == Some(word) {

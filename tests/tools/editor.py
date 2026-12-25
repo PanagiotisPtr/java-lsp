@@ -14,7 +14,8 @@ from idea import BASE, BUILD, setup
 from lsp import Lsp, at, apply_edits, position
 
 EDITOR = BASE / "editor"
-EXPECTED = sorted((EDITOR / "expected.tsv").read_text().splitlines() + (EDITOR / "repairs.tsv").read_text().splitlines())
+EXPECTED = sorted(line for name in ("expected.tsv", "repairs.tsv", "templates.tsv")
+                  for line in (EDITOR/name).read_text().splitlines())
 
 
 def run_ide(idea, work):
@@ -22,7 +23,7 @@ def run_ide(idea, work):
     assert data["buildNumber"] == BUILD and data["productCode"] == "IC"
     jdk = Path(os.environ["JAVA_HOME"]).resolve()
     root = setup(work, jdk)
-    for name in ("Completion.java", "Repairs.java"):
+    for name in ("Completion.java", "Repairs.java", "Templates.java"):
         shutil.copy(EDITOR / name, root / "src/sample")
     output = work / "classes"
     output.mkdir()
@@ -402,7 +403,9 @@ def compare():
             if kind == "completion":
                 prefix, end = marks[key]
                 items = server.call("textDocument/completion", at(uri, code, end))["items"]
-                actual = sorted({item["label"] for item in items if item["label"].startswith(prefix)})
+                # Live and postfix templates have their own applicability oracle.
+                actual = sorted({item["label"] for item in items
+                                 if item["kind"] != 15 and item["label"].startswith(prefix)})
                 want = result.split(",") if result else []
                 if key in types:
                     details = {i["detail"] for i in items if i["kind"] in (7, 8, 13) and i["label"].startswith(prefix)}

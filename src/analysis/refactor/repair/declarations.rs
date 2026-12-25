@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn default_value(ty: &str) -> &'static str {
+pub(in crate::analysis) fn default_value(ty: &str) -> &'static str {
     match ty {
         "boolean" => "false",
         "char" => r"'\0'",

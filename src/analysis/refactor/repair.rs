@@ -3,6 +3,7 @@
 mod branches;
 mod conversion;
 mod declarations;
+pub(in crate::analysis) use declarations::default_value;
 mod invocation;
 mod modifiers;
 mod new_type;

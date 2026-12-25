@@ -10,6 +10,10 @@ struct Slot<'a> {
 }
 
 impl File {
+    pub(super) fn template_declaration(&self, at: usize) -> bool {
+        self.declaration_slot(at)
+            .is_some_and(|s| !s.annotated && s.result.is_none() && s.access.is_empty())
+    }
     fn declaration_slot(&self, at: usize) -> Option<Slot<'_>> {
         let t = &self.text;
         let class = self.owner(at)?;
@@ -26,6 +30,19 @@ impl File {
         let mut start = at;
         let mut result = None;
         let mut parent = node.parent()?;
+        // A partial declaration on its own line can be mistaken for
+        // the return type of the following method, e.g. psv before void.
+        if parent.kind() == "method_declaration"
+            && parent.has_error()
+            && parent.start_byte() == token.start
+            && let Some(next) = t.tokens.get(at + 1)
+            && t.row(next.start()) > t.row(token.end)
+            && parent
+                .child_by_field_name("parameters")
+                .is_some_and(|p| p.start_byte() > next.start())
+        {
+            parent = parent.parent()?;
+        }
         // Before '(' arrives the parser sees 'public void ru' as a field.
         if parent.kind() == "variable_declarator"
             && parent.child_by_field_name("name") == Some(node)

@@ -3,6 +3,9 @@ package probe;
 import com.intellij.codeInsight.completion.*;
 import com.intellij.codeInsight.daemon.impl.*;
 import com.intellij.codeInsight.lookup.*;
+import com.intellij.codeInsight.template.TemplateActionContext;
+import com.intellij.codeInsight.template.impl.TemplateManagerImpl;
+import com.intellij.codeInsight.template.postfix.templates.JavaPostfixTemplateProvider;
 import com.intellij.openapi.util.*;
 import com.intellij.openapi.Disposable;
 import com.intellij.patterns.ElementPattern;
@@ -38,6 +41,7 @@ public final class EditorProbe implements ApplicationStarter {
             var sample = root.resolve("src/sample");
             PsiJavaFile file = javaFile(project, sample.resolve("Completion.java"));
             PsiJavaFile checks = javaFile(project, sample.resolve("Checks.java"));
+            PsiJavaFile examples = javaFile(project, sample.resolve("Templates.java"));
             Editor[] editor = new Editor[1];
             app.invokeAndWait(() -> {
                 Document document = PsiDocumentManager.getInstance(project).getDocument(file);
@@ -45,6 +49,7 @@ public final class EditorProbe implements ApplicationStarter {
             });
             ProgressManager.getInstance().runProcess(() -> dumb.runReadActionInSmartMode(() -> {
                 completion(lines, project, file, editor[0]);
+                templates(lines, examples);
                 conflicts(lines, file);
                 inspections(lines, project, checks);
             }), new EmptyProgressIndicator());
@@ -142,6 +147,31 @@ public final class EditorProbe implements ApplicationStarter {
                 String labels = smart && results.isEmpty() ? "-" : String.join(",", results);
                 out.add((smart ? "smart\t" : "completion\t") + key + "\t" + labels);
             }
+        }
+    }
+
+    private static void templates(List<String> lines, PsiJavaFile file) {
+        var provider = new JavaPostfixTemplateProvider();
+        var document = PsiDocumentManager.getInstance(file.getProject()).getDocument(file);
+        var marks = java.util.regex.Pattern.compile("/\\*([+@])(\\w+)\\*/").matcher(file.getText());
+        while (marks.find()) {
+            int offset = marks.start();
+            String key = marks.group(2);
+            var results = new TreeSet<String>();
+            if (marks.group(1).equals("+")) {
+                var place = Objects.requireNonNull(file.findElementAt(offset - 1));
+                for (var template : provider.getTemplates()) {
+                    if (template.isApplicable(place, document, offset)) {
+                        results.add(template.getKey());
+                    }
+                }
+            } else {
+                var context = TemplateActionContext.expanding(file, offset);
+                for (var template : TemplateManagerImpl.listApplicableTemplateWithInsertingDummyIdentifier(context)) {
+                    results.add(template.getKey());
+                }
+            }
+            lines.add("template\t" + key + "\t" + String.join(",", results));
         }
     }
 

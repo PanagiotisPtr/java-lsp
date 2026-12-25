@@ -44,9 +44,20 @@ local cases = {
     nil, nil, nil, "class Demo { private int size;" },
   { "public setTit|", "setTitle", "public void setTitle(String title) {\n        this.title = title;\n    }",
     nil, nil, nil, "class Demo { private String title;" },
+  { "psv|", "psvm", "public static void main(String[] args) {\n        /* run */\n    }",
+    "/* run */", nil, nil, "class Demo {" },
+  { "sou|", "sout", 'System.out.println(s);', "s", nil, nil, "class Demo { void run(String s) {", true },
+  { "s.trim().sou|", "sout", 'System.out.println(s.trim());', nil, nil, nil, "class Demo { void run(String s) {", true },
+  { "ok.if|", "if", "if (ok) {\n        return;\n    }", "return;", nil, nil, "class Demo { void run(boolean ok) {", true },
+  { "s.nn|;", "nn", "if (s != null) {\n        return;\n    }", "return;", nil, nil, "class Demo { void run(String s) {", true },
+  { "s.trim().va|", "var", "var result = s.trim();", "result", nil, nil, "class Demo { void run(String s) {", true },
+  { "values.fo|", "for", "for (var value : values) {\n        \n    }", "value", nil, nil, "class Demo { void run(int[] values) {", true },
+  { "s.trim().sou|", "sout", "s.trim().sou", "<C-e>", nil, nil, "class Demo { void run(String s) {", true },
+  { "s.isEmpty().no|", "not", "!s.isEmpty()" },
 }
 
 local function test(i)
+  if vim.snippet.active() then vim.snippet.stop() end
   if i > #cases then
     print(("Accepted or cancelled %d built-in Java completions"):format(#cases))
     return finish()
@@ -56,10 +67,11 @@ local function test(i)
   local right = "; } }"
   local start = initial:find("|", 1, true) - 1
   if cases[i][7] then left, right = cases[i][7] .. "\n    ", "\n}" end
+  if cases[i][8] then right = "\n} }" end
   local code = left .. initial:gsub("|", "") .. right
   api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(code, "\n", { plain = true }))
   api.nvim_win_set_cursor(0, { cases[i][7] and 2 or 1, #left:match("[^\n]*$") + start })
-  vim.cmd("startinsert")
+  vim.cmd(cases[i][7] and initial:sub(-1) == "|" and "startinsert!" or "startinsert")
   local function verify()
     local result = table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
     local code = (import and ("import java.util." .. import .. ";\n\n") or "") .. left .. expected .. right
@@ -74,11 +86,20 @@ local function test(i)
       if item.abbr == label then
         if cases[i][6] then assert(index == 1, label .. " ranked " .. index) end
         api.nvim_select_popupmenu_item(index - 1, true, input ~= "<C-e>", {})
-        if input then
-          later(function() api.nvim_input(input); later(verify) end)
-        else
+        -- On 0.11+ CompleteDone can first request documentation. Wait for
+        -- the actual reply instead of guessing when expansion has finished.
+        local function accepted()
+          for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
+            for _, r in pairs(client.requests) do
+              if r.type == "pending" and r.method == "completionItem/resolve" then
+                return later(accepted)
+              end
+            end
+          end
+          if input then api.nvim_input(input) end
           later(verify)
         end
+        later(accepted)
         return
       end
     end
