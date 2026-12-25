@@ -64,6 +64,7 @@ pub struct SourceSet {
     pub generated: Vec<PathBuf>,
     pub outputs: Vec<PathBuf>,
     pub classpath: Vec<PathBuf>,
+    pub unresolved: Vec<String>,
     pub deps: Vec<String>,
     pub jdk: Option<PathBuf>,
     pub release: Option<u8>,
@@ -139,7 +140,7 @@ fn targets(root: &Path, kind: Build, mut sets: Model) -> Result<Vec<Target>> {
             .release
             .or_else(|| home.as_ref().and_then(|h| project::jdk_version(h)))
             .unwrap_or(21);
-        let mut incomplete = home.is_none();
+        let mut incomplete = home.is_none() || !set.unresolved.is_empty();
         let mut cp = home
             .as_ref()
             .map_or_else(Vec::new, |p| project::platform(p, release));
@@ -154,7 +155,10 @@ fn targets(root: &Path, kind: Build, mut sets: Model) -> Result<Vec<Target>> {
                 if path.is_file() {
                     cp.push(path.clone())
                 } else {
-                    incomplete = true
+                    incomplete = true;
+                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                        set.unresolved.push(name.into());
+                    }
                 }
             }
         }

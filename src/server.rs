@@ -328,7 +328,7 @@ impl Server<'_> {
         let options = self.options.clone();
         let force = std::mem::take(&mut self.force);
         thread::spawn(move || {
-            let (mut snapshot, work) = Snapshot::scan(&roots, &options, force);
+            let (mut snapshot, work) = Snapshot::scan(&roots, &options, force, id == 1);
             if work.is_empty() {
                 let _ = tx.send(Event::Local(id, snapshot, false));
             } else if tx.send(Event::Local(id, snapshot.clone(), true)).is_ok() {
@@ -389,10 +389,6 @@ impl Server<'_> {
                 _ => world.insert(file.clone()),
             }
         }
-        world.incomplete = view
-            .folders
-            .iter()
-            .any(|f| f.incomplete || f.stale || f.targets.iter().any(|t| t.incomplete));
         world.catalog = Arc::default();
         world.ancestry = Arc::default();
         world.folders = Arc::new(view.folders);
@@ -402,6 +398,16 @@ impl Server<'_> {
         if let Some(count) = imported {
             if view.failed != 0 {
                 self.log(2,"Build import failed. Local analysis is still available. Cached dependencies may be stale. Use javaLsp.reload to retry.")?
+            }
+            let partial = self
+                .world
+                .folders
+                .iter()
+                .flat_map(|f| &f.targets)
+                .filter(|t| !t.set.unresolved.is_empty())
+                .count();
+            if partial != 0 {
+                self.log(2, format!("{partial} build targets have unresolved dependencies. See javaLsp/projectModel and retry with javaLsp.reload."))?;
             }
             if let Some(received) = view.model_received {
                 let elapsed = received.elapsed().as_micros();
@@ -838,7 +844,7 @@ impl Server<'_> {
                 self.delayed.push(waiting);
                 return Some(());
             }
-            if root.trust != Some(true) || folder.stale {
+            if root.trust != Some(true) || folder.stale(uri) {
                 return None;
             }
             folder.target(uri).cloned()

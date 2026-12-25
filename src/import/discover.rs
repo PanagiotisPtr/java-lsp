@@ -172,7 +172,7 @@ impl Plan {
     fn location(&self) -> Option<(PathBuf, u64)> {
         let key = cache::hash((&self.root, self.kind));
         Some((
-            cache::subdir("models-v3")?.join(format!("{key:016x}.idx")),
+            cache::subdir("models-v4")?.join(format!("{key:016x}.idx")),
             key,
         ))
     }

@@ -78,7 +78,7 @@ Most projects need no configuration file. See [client options and requests](docs
 
 ## Troubleshooting
 
-- **Missing dependency.** Check the workspace root, trust decision, build logs and offline state. Request `javaLsp/projectModel` with the file URI and qualified class name to see which target and archive the server selected. Retry with `javaLsp.reload`.
+- **Missing dependency.** Check the workspace root, trust decision, build logs and offline state. Request `javaLsp/projectModel` with the file URI and qualified class name to see which target and archive the server selected. See `unresolved` for missing Gradle dependencies or local JARs. Retry with `javaLsp.reload`.
 - **Wrong Java API.** Check the target release and JDK home in the model. To inspect just the local filesystem, run `java-lsp --inspect ROOT [JAR_OR_DIRECTORY ...] [--release N] [--jdk PATH] [--class QUALIFIED_NAME]`. This command never evaluates the build.
 - **Old results.** Check that every open buffer uses the same server. If necessary, stop the server and move its rebuildable cache aside. It lives under `$XDG_CACHE_HOME/java-lsp` or `~/.cache/java-lsp`. It includes local source text, archive indexes, build models and extracted sources. Unsaved buffers stay in memory.
 

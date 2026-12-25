@@ -59,7 +59,6 @@ pub struct World {
     pub classes: Declarations,
     pub ready: bool,
     pub(crate) spring: imbl::OrdMap<String, Arc<spring::Info>>,
-    pub incomplete: bool,
     pub document_changes: bool,
     pub resource_rename: bool,
     pub resource_create: bool,
@@ -356,7 +355,8 @@ impl World {
         });
         json!({
            "scalaVersion":scala, "kotlinVersion":kotlin,"kotlinModule":self.kotlin_module(uri),
-           "stale":self.folder(uri).is_some_and(|s|s.stale),
+           "stale":folder.is_some_and(|s|s.stale(uri)),
+           "unresolved":target.map(|t|&t.set.unresolved),
            "target":target.map(|t|&t.set.id),"build":target.map(|t|t.build),
            "scope":target.map(|t|&t.set.scope),"release":libs.release, "preview": self.preview_enabled(uri),
            "jdk":libs.home,
@@ -369,7 +369,7 @@ impl World {
            "dependencyModule":source.and_then(|(uri,_,_)|self.module(uri))
                .or_else(||name.filter(|_|archive.is_some()).and_then(|s|libs.module(s))).map(|m|&m.name),
            "archive":archive, "coordinates":archive.and_then(crate::import::download::coordinates),
-           "incomplete":self.incomplete||target.is_some_and(|t|t.incomplete),
+           "incomplete":folder.is_some_and(|s|s.incomplete(uri)) || libs.home.is_none(),
         })
     }
     fn source(&self, f: &File, owner: &str) -> Option<(&str, &File, usize)> {
@@ -446,10 +446,7 @@ impl World {
             let folder = self.folder(&f.uri);
             let broken = !self.ready
                 || self.libraries(f).home.is_none()
-                || self.target(&f.uri).is_some_and(|t| t.incomplete)
-                || folder.is_some_and(|x| {
-                    x.stale || x.incomplete || !x.builds.is_empty() && x.targets.is_empty()
-                });
+                || folder.is_some_and(|x| x.incomplete(&f.uri));
             let mut out = view.diagnostics(f, broken);
             if self.libraries(f).release >= 12 && !self.preview_enabled(&f.uri) {
                 view.preview_diagnostics(self, f, &mut out);
@@ -466,9 +463,8 @@ impl World {
             if f.interpolation(i)
                 && !matches!(t.word(i), "s" | "f" | "raw")
                 && self.ready
-                && !self.incomplete
                 && self.contains(f, "scala.StringContext")
-                && !self.target(&f.uri).is_some_and(|t| t.incomplete)
+                && !self.folder(&f.uri).is_some_and(|x| x.incomplete(&f.uri))
                 && r.at(i).is_none()
             {
                 out.push(json!({"range":t.range(i),"message":format!("No matching string interpolator named {} in scope", t.word(i)),

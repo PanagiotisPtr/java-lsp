@@ -1,5 +1,7 @@
 """Import clean projects over stdio. Keep the workspace, model and user tooling separate."""
+import subprocess
 import tempfile
+import zipfile
 from pathlib import Path
 
 from lsp import Lsp, at
@@ -112,7 +114,76 @@ tasks.withType(JavaCompile).configureEach { options.release=11 }
     print("Gradle composite passed on clean import, live edit, cached restart, failed sync and recovery")
 
 
+def library(jar, name):
+    """Compile one dependency outside of the workspace."""
+    with tempfile.TemporaryDirectory() as work:
+        source = write(Path(work) / f"{name}.java", f"package dep; public class {name} {{}}")
+        subprocess.run(["javac", "-proc:none", "--release", "11", "-d", work, source], check=True)
+        jar.parent.mkdir(parents=True, exist_ok=True)
+        entry = f"dep/{name}.class"
+        with zipfile.ZipFile(jar, "w") as archive:
+            archive.write(Path(work) / entry, entry)
+
+
+def partial(root, cache):
+    write(root / "settings.gradle", "rootProject.name='partial'")
+    write(root / "build.gradle", """plugins { id 'java' }
+repositories { maven { url = uri('../repo') } }
+dependencies {
+    implementation files('libs/ok.jar')
+    testImplementation files('libs/late.jar')
+    testImplementation 'demo:tool:1.0'
+}
+""")
+    library(root / "libs/ok.jar", "Ready")
+    app = write(root / "src/main/java/app/Use.java", "package app; class Use { dep.Ready ready; }")
+    test = write(root / "src/test/java/app/Check.java",
+                 "package app; class Check { Use use; dep.Ready ready; dep.Tool tool; dep.Late late; }")
+
+    def start(trusted=True):
+        return Lsp(root=root, cache=cache, options={"trusted": trusted, "offline": True, "watchFiles": False})
+
+    def check(client, complete):
+        for path in app, test:
+            status = model(client, path, "dep.Ready")
+            assert status["origin"] == "build" and status["archive"].endswith("ok.jar"), status
+            assert not status["stale"] and status["incomplete"] == (path == test and not complete), status
+            missing = set(status["unresolved"])
+            assert missing == ({"demo:tool:1.0", "late.jar"} if status["incomplete"] else set()), status
+            assert not [d for d in client.diagnostics(path.as_uri()) if d["severity"] == 1]
+        locate(client, test, "Use", app)
+        client.open(app.as_uri(), app.read_text().replace("Ready", "BadType"))
+        assert any("BadType" in d["message"] for d in client.diagnostics(app.as_uri()))
+        assert not model(client, app, "dep.Tool")["origin"]
+
+    with start() as client:
+        imported(client, "Imported 2 ")
+        check(client, False)
+    with start(False) as client:
+        assert "2 cached" in client.ready()["message"]
+        check(client, False)
+    # A missing repository artifact can appear without a build file changing.
+    dest = root.parent / "repo/demo/tool/1.0"
+    write(dest / "tool-1.0.pom", "<project><modelVersion>4.0.0</modelVersion><groupId>demo</groupId>"
+          "<artifactId>tool</artifactId><version>1.0</version></project>")
+    library(dest / "tool-1.0.jar", "Tool")
+    library(root / "libs/late.jar", "Late")
+    with start() as client:
+        imported(client, "Imported 2 ")
+        check(client, True)
+        assert model(client, test, "dep.Tool")["origin"] == "build"
+    # A separate broken build must not turn off diagnostics in this one.
+    write(root / "other/settings.gradle", "throw new GradleException('independent broken build')")
+    other = write(root / "other/src/main/java/Other.java", "class Other {}")
+    with start() as client:
+        imported(client, "Build import failed")
+        assert model(client, other)["stale"]
+        check(client, True)
+    print("Gradle partial resolution passed with local JARs, offline recovery and independent build failure")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp).resolve()
         composite(base / "app", base / "cache")
+        partial(base / "partial", base / "cache")

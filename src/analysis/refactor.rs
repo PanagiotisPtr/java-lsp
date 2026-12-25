@@ -267,9 +267,10 @@ fn replacement(
 impl<'a> Search<'a> {
     pub(super) fn ready(&self, f: &File) -> Result<(), &'static str> {
         if !self.w.ready
-            || self.w.folder(&f.uri).is_some_and(|folder| {
-                folder.stale || folder.incomplete || folder.targets.iter().any(|t| t.incomplete)
-            })
+            || self
+                .w
+                .folder(&f.uri)
+                .is_some_and(|folder| folder.incomplete_for_edit(&f.uri))
         {
             return Err("Incomplete workspace index. Refresh the build before refactoring");
         }

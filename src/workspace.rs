@@ -8,7 +8,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -71,16 +71,43 @@ pub struct Folder {
     pub libs: Arc<Libraries>,
     pub targets: Vec<Target>,
     pub builds: Vec<PathBuf>,
-    pub stale: bool,
+    stale: BTreeSet<PathBuf>,
     pub incomplete: bool,
 }
 impl Folder {
-    fn includes(&self, plan: &Plan) -> bool {
-        plan.kind == import::Build::Gradle
-            && self
-                .targets
-                .iter()
-                .any(|t| t.root != plan.root && t.set.build_root.as_ref() == Some(&plan.root))
+    fn included_by(&self, plan: &Plan) -> Option<&PathBuf> {
+        self.targets
+            .iter()
+            .find(|t| t.root != plan.root && t.set.build_root.as_ref() == Some(&plan.root))
+            .map(|t| &t.root)
+    }
+    pub fn stale(&self, uri: &str) -> bool {
+        if self.stale.is_empty() {
+            return false;
+        }
+        if let Some(t) = self.target(uri) {
+            return self.stale.contains(&t.root);
+        }
+        let Some(path) = Url::parse(uri).ok().and_then(|u| u.to_file_path().ok()) else {
+            return false;
+        };
+        self.builds
+            .iter()
+            .rev()
+            .find(|r| path.starts_with(r))
+            .is_some_and(|root| self.stale.contains(root))
+    }
+    pub fn incomplete(&self, uri: &str) -> bool {
+        self.incomplete || self.stale(uri) || self.target(uri).is_some_and(|t| t.incomplete)
+    }
+    pub fn incomplete_for_edit(&self, uri: &str) -> bool {
+        // An edit can change callers in another source set of the build.
+        self.incomplete(uri)
+            || self.target(uri).map_or(!self.stale.is_empty(), |t| {
+                self.targets
+                    .iter()
+                    .any(|other| other.root == t.root && other.incomplete)
+            })
     }
     pub fn target(&self, uri: &str) -> Option<&Target> {
         self.targets
@@ -128,7 +155,7 @@ fn platform(root: Option<&Root>, project: &Project, options: &Value) -> Arc<Libr
 }
 
 impl Snapshot {
-    pub fn scan(roots: &[Root], options: &Value, force: bool) -> (Self, Vec<Plan>) {
+    pub fn scan(roots: &[Root], options: &Value, force: bool, initial: bool) -> (Self, Vec<Plan>) {
         let mut view = Self::default();
         let mut work = vec![];
         for root in roots {
@@ -146,21 +173,26 @@ impl Snapshot {
                 libs,
                 builds: plans.iter().map(|p| p.root.clone()).collect(),
                 targets: vec![],
-                stale: false,
+                stale: BTreeSet::new(),
                 incomplete: project.incomplete,
             };
             for plan in plans {
-                let included = folder.includes(&plan);
-                let mut refresh = !included || folder.stale;
-                if !included && let Some((targets, stale)) = plan.cached() {
-                    refresh = stale;
-                    view.cached += targets.len();
-                    folder.targets.extend(targets);
+                let mut refresh = true;
+                let mut retry = false;
+                if let Some(owner) = folder.included_by(&plan) {
+                    refresh = folder.stale.contains(owner);
+                } else {
+                    if let Some((targets, stale)) = plan.cached() {
+                        refresh = stale;
+                        retry = initial && targets.iter().any(|t| !t.set.unresolved.is_empty());
+                        view.cached += targets.len();
+                        folder.targets.extend(targets);
+                    }
+                    if refresh {
+                        folder.stale.insert(plan.root.clone());
+                    }
                 }
-                if refresh {
-                    folder.stale = true
-                }
-                if (refresh || force) && root.trust == Some(true) {
+                if (refresh || retry || force) && root.trust == Some(true) {
                     work.push(plan)
                 }
             }
@@ -186,15 +218,18 @@ impl Snapshot {
         let mut count = 0;
         for folder in &mut self.folders {
             let mut updated = false;
-            let mut failed = false;
             for plan in plans.iter().filter(|p| folder.builds.contains(&p.root)) {
-                if folder.includes(plan) {
+                if folder.included_by(plan).is_some() {
                     continue;
                 }
                 match plan.import(offline) {
                     Ok((targets, received)) => {
                         self.model_received = Some(received);
                         count += targets.len();
+                        folder.stale.remove(&plan.root);
+                        for root in targets.iter().filter_map(|t| t.set.build_root.as_ref()) {
+                            folder.stale.remove(root);
+                        }
                         folder.targets.retain(|t| {
                             t.root != plan.root
                                 && !targets
@@ -205,7 +240,7 @@ impl Snapshot {
                         updated = true;
                     }
                     Err(_) => {
-                        failed = true;
+                        folder.stale.insert(plan.root.clone());
                         self.failed += 1;
                     }
                 }
@@ -214,9 +249,7 @@ impl Snapshot {
                 let extra = Project::generated(&folder.root.path, &folder.targets);
                 folder.incomplete |= extra.incomplete;
                 self.files.extend(extra.files);
-                folder.stale = false;
             }
-            folder.stale |= failed;
         }
         count
     }

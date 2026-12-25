@@ -27,7 +27,24 @@ gradle.projectsEvaluated {
                     def classes = s.output.classesDirs.files.toList()
                     def jar = module.tasks.findByName(s.jarTaskName)
                     if (jar instanceof org.gradle.jvm.tasks.Jar) classes.add(jar.archiveFile.get().asFile)
-                    def cp = (compile?.classpath ?: s.compileClasspath).files
+                    def cp
+                    def missing = []
+                    try {
+                        cp = (compile == null ? s.compileClasspath : compile.classpath).files
+                    } catch (org.gradle.api.artifacts.ResolveException ignored) {
+                        // One unavailable dependency should not hide working
+                        // dependencies or discard every other source set.
+                        def config = module.configurations.getByName(s.compileClasspathConfigurationName)
+                        cp = config.incoming.artifactView { lenient(true) }.files.files
+                        if (s.name == 'test') cp = module.sourceSets.main.output.files + cp
+                        missing = config.incoming.resolutionResult.allDependencies.findAll {
+                            it instanceof org.gradle.api.artifacts.result.UnresolvedDependencyResult
+                        }.collect { it.attempted }.findAll {
+                            it instanceof org.gradle.api.artifacts.component.ModuleComponentSelector &&
+                                it.displayName ==~ /[A-Za-z0-9._+-]+:[A-Za-z0-9._+-]+:[A-Za-z0-9._+-]+/
+                        }.collect { it.displayName }.unique()
+                        if (!missing) missing = [config.name]
+                    }
                     def scala = cp.find { it.name.startsWith("scala3-library_") } ?: cp.find { it.name.startsWith("scala-library-") }
                     def kotlin = cp.find { it.name ==~ /kotlin-stdlib-[0-9].*[.]jar/ }?.name?.minus('kotlin-stdlib-')?.minus('.jar')
                     def kotlinFlags = []
@@ -43,7 +60,7 @@ gradle.projectsEvaluated {
                     def paths = { files -> files.collect { it.absolutePath } }
                     model.add([dir:module.projectDir.absolutePath, buildRoot:root.projectDir.absolutePath, scope:s.name,
                         roots:paths(s.allSource.srcDirs), generated:paths(generated), outputs:paths(classes),
-                        classpath:paths(cp), jdk:home, release:release ?: (target?.isInteger()?target.toInteger():null),
+                        classpath:paths(cp), unresolved:missing, jdk:home, release:release ?: (target?.isInteger()?target.toInteger():null),
                         preview:compile?.options?.compilerArgs?.contains('--enable-preview') ?: false,
                         scala:scala?.name?.tokenize('-')?.last()?.minus('.jar'),
                         kotlin:kotlin, kotlinModule:kotlinModule, kotlinFlags:kotlinFlags])
