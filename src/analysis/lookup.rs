@@ -9,6 +9,7 @@ use std::collections::{HashSet, VecDeque};
 pub(super) struct Names {
     _file: std::sync::Weak<File>,
     pub(super) referenced: Option<Arc<BTreeSet<String>>>,
+    pub(super) packages: Option<Arc<module_imports::Packages>>,
     not_aliases: HashSet<String>,
     pub(super) expanded: std::collections::HashMap<String, (usize, String)>,
     results: std::collections::HashMap<String, Option<String>>,
@@ -745,6 +746,7 @@ impl World {
             expanded: Default::default(),
             results: Default::default(),
             referenced: None,
+            packages: None,
         })))
     }
 
@@ -1118,7 +1120,9 @@ impl World {
         if f.text.lang == Lang::Scala {
             return defaults.next_back();
         }
-        let first = defaults.next()?;
+        let Some(first) = defaults.next() else {
+            return self.module_class(f, name);
+        };
         defaults.all(|other| other == first).then_some(first)
     }
 

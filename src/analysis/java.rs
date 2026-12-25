@@ -7,7 +7,7 @@ use ristretto_compiler::{
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Mutex, Weak},
 };
 
@@ -19,8 +19,13 @@ impl Default for Engine {
 }
 
 impl Libraries {
-    fn workspace(&self) -> Option<Workspace> {
+    fn workspace(&self, roots: Vec<PathBuf>) -> Option<Workspace> {
         let v = self.release.clamp(8, 25).to_string();
+        let named = !roots.is_empty();
+        let (module_path, class_path) = self
+            .class_path()
+            .map(Path::to_owned)
+            .partition(|p| named && (!p.is_dir() || p.join("module-info.class").is_file()));
         let options = CompilerOptions {
             java_home: self.home.clone(),
             source_version: v.parse().ok()?,
@@ -28,10 +33,12 @@ impl Libraries {
             no_system: self.home.is_none(),
             use_default_class_path: false,
             release: (self.jdk > self.release).then(|| v.parse().ok()).flatten(),
-            class_path: self.class_path().map(Path::to_owned).collect(),
+            class_path,
+            module_path,
+            module_source_path: roots,
             ..Default::default()
         };
-        let mut weak = self.compiler.lock().ok()?;
+        let mut weak = self.compiler[usize::from(named)].lock().ok()?;
         let cp = if let Some(index) = weak.upgrade() {
             index
         } else {
@@ -334,6 +341,7 @@ impl World {
         if cache && let Some(names) = self.with_names(file, |n| n.referenced.clone()).flatten() {
             return names;
         }
+        let modules = self.imported_packages(file);
         let mut names = HashSet::new();
         // Stable visitation order keeps the partial graph reproducible.
         let mut classes = BTreeSet::new();
@@ -358,6 +366,14 @@ impl World {
                 classes.insert(qualified(&file.pkg, word));
                 if t.lang == Lang::Scala {
                     for (_, pkg) in &file.scala.packages {
+                        let key = qualified(pkg, word);
+                        if self.classes.contains_key(&key) {
+                            classes.insert(key);
+                        }
+                    }
+                }
+                if let Some(packages) = &modules {
+                    for pkg in packages.keys() {
                         let key = qualified(pkg, word);
                         if self.classes.contains_key(&key) {
                             classes.insert(key);
@@ -456,6 +472,9 @@ impl World {
                 bytes = next;
                 pending.push_back(src);
             };
+            if file.uri == f.uri {
+                self.module_inputs(f, &mut add)
+            }
             for name in self.referenced(file, f, &mut add).iter() {
                 if let Some(sources) = self.sources(f, name) {
                     for src in sources.files() {
@@ -493,6 +512,13 @@ impl World {
             .pop(&f.uri)
             .filter(|s| s.libs.as_ptr() == Arc::as_ptr(libs));
         drop(cache);
+        let (wanted, partial) = self.requirements(f);
+        let roots = if libs.release >= 9 {
+            self.module_roots(&wanted)
+        } else {
+            vec![]
+        };
+        let old = old.filter(|s| s.ws.options().module_source_path == roots);
         let header = f.header_hash();
         let same_catalog = old.as_ref().is_some_and(|s| {
             s.catalog.as_ptr() == Arc::as_ptr(&self.catalog) && s.header == header
@@ -500,13 +526,12 @@ impl World {
         let (mut ws, mut inputs, mut projected, mut extra) = match old {
             Some(s) => (s.ws, s.inputs, s.view.projected.clone(), s.extra),
             None => (
-                libs.workspace()?,
+                libs.workspace(roots)?,
                 HashMap::new(),
                 HashMap::new(),
                 Vec::new(),
             ),
         };
-        let (wanted, partial) = self.requirements(f);
         let reproject = !same_catalog
             || wanted.len() != inputs.len()
             || inputs.iter().any(|(uri, old)| {

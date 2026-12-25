@@ -73,6 +73,7 @@ The opt-in navigation test requires a JDK 17 or newer, Gradle and Maven Central.
 python3 tests/tools/releases.py --home "$JDK25" --releases 8-25
 python3 tests/tools/bindings.py --home "$JDK25" --releases 8-25 --full
 python3 tests/tools/archives.py
+JAVA_HOME="$JDK25" python3 tests/tools/modules.py
 python3 tests/tools/transform.py 8 11 17 21
 python3 tests/tools/functions.py 8 11 17 21
 python3 tests/tools/imports.py 8 11 17 21
@@ -90,6 +91,8 @@ python3 tests/tools/spring.py
 `doc_links.py` uses JDK 21 `DocTrees` to compare declaration positions for source links and binary owners, names and erased signatures for library links. Use `--commons` with the pinned Commons Lang checkout. When the Javadoc omits an overloaded method's parameters, the server must offer the compiler's choice and withhold automatic rename. `archives.py` also compiles three overloads with the same type variable name and checks signature help and navigation in live source and from a JAR.
 
 `javadoc.py` follows parameter tags back to declarations and checks hover, references and signature help after live renames and reordering. It also starts a rename and a signature change from a second file, moves and drops linked descriptions and retains the label on a renamed link. Both revisions must compile and pass `javadoc -Xdoclint:all -Werror`. From Java 23 it repeats the checks with Markdown comments.
+
+`modules.py` needs JDK 25 with `lib/src.zip`. It uses isolated offline projects and checks module and class navigation, the selected method overload, transitive readability, qualified exports and unsaved descriptor changes. It compiles and executes the same program with source modules and with modular JARs. The compact-file case compiles and runs before and after organizing imports and renaming members. Negative cases include ambiguous imports and release 21 guards.
 
 `patterns.py` takes target releases and checks each pattern-variable fix alone and together. Run it with JDK 25 for releases 16 through 25. With the production sources and classpath below, `python3 tests/tools/patterns.py --projects` on JDK 21 also compiles Commons Lang for Java 21 and Spring Core for Java 17. Where pattern matching changes branch instructions, the test compares the ordered symbolic operands reported by `javap`.
 

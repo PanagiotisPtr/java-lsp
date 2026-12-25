@@ -24,6 +24,7 @@ Disk scans have safeguards for very deep trees, source counts above 80,000, tota
 | Subject | Sample and outcome |
 | --- | --- |
 | Java 8–25 | Compared release-specific Java APIs, JVM descriptors, inferred types, overloads, definition locations and diagnostics against `javac`. A JDK 25 sweep with `--release` matched 21,341 bindings and 587 negative programs. Separate version-specific JDK runs exercised each release. |
+| JPMS and Java 25 | Tested module imports, type lookup, completion and navigation in three source modules and against modular JARs. Checked six unsaved changes to readability and exports, plus restoration. A compact program ran before and after import cleanup and five renames. Custom module layers, patched modules and split packages remain outside this check. |
 | Java archives | Competing versions, multi-release manifests, generic members and nested constructors checked against compiler output. |
 | Dependency navigation | Headless Neovim opened Java, Scala and Kotlin declarations on the first `gd`, including an unmanaged Spark 4.2.1 distribution. Source bytes were checked against classifiers on cold and offline runs. Unavailable sources opened read-only Java outlines. |
 | Kotlin/JVM | 2.0.21, 2.1.21, 2.2.21, 2.3.21 and 2.4.0. Separate language settings 2.2, 2.3 and 2.4 with compiler 2.4.0. Source and binary call fixtures matched 2,970 bindings and 730 diagnostic cases. |

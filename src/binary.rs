@@ -171,7 +171,7 @@ pub struct Libraries {
     pub release: u8,
     pub jdk: u8,
     pub home: Option<PathBuf>,
-    pub compiler: Mutex<std::sync::Weak<ristretto_compiler::ClassPathIndex>>,
+    pub compiler: [Mutex<std::sync::Weak<ristretto_compiler::ClassPathIndex>>; 2],
 }
 impl Default for Libraries {
     fn default() -> Self {
@@ -192,7 +192,7 @@ impl Default for Libraries {
             release: 0,
             jdk: 0,
             home: None,
-            compiler: Mutex::default(),
+            compiler: Default::default(),
         }
     }
 }
@@ -465,6 +465,12 @@ impl Libraries {
     }
     pub fn modules(&self) -> impl Iterator<Item = &Module> {
         self.archives.iter().flat_map(|a| a.modules())
+    }
+    pub fn module_archive(&self, module: &Module) -> Option<&Path> {
+        self.archives
+            .iter()
+            .find(|a| a.modules().iter().any(|m| std::ptr::eq(m, module)))
+            .map(|a| a.path.as_path())
     }
     pub fn module(&self, name: &str) -> Option<&Module> {
         let archive = self.find(name)?.0;

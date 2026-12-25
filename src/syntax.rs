@@ -251,6 +251,12 @@ pub struct Import {
     pub span: Range<usize>,
 }
 
+impl Import {
+    pub fn module(&self) -> Option<&str> {
+        self.path.strip_prefix("module ")
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub enum Body {
     Ascribed(Range<usize>, String),
@@ -389,7 +395,23 @@ impl File {
         }
         file
     }
+    pub fn compact(&self) -> bool {
+        self.text.lang == Lang::Java
+            && self
+                .classes
+                .first()
+                .is_some_and(|c| c.flags.contains(Flags::FACADE))
+    }
+    pub fn module_imports(&self) -> impl Iterator<Item = &str> {
+        self.compact()
+            .then_some("java.base")
+            .into_iter()
+            .chain(self.imports.iter().filter_map(Import::module))
+    }
     pub fn import_name<'a>(&'a self, imp: &'a Import) -> &'a str {
+        if imp.module().is_some() {
+            return "*";
+        }
         imp.alias
             .map_or_else(|| simple(&imp.path), |i| self.text.name(i))
     }

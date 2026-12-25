@@ -1170,18 +1170,26 @@ impl File {
             {
                 ty = lit.into()
             }
-            if n.kind() != "extension_definition"
-                && matches!(
-                    parent.kind(),
-                    "field_declaration"
-                        | "constant_declaration"
-                        | "class_body"
-                        | "template_body"
-                        | "source_file"
-                        | "compilation_unit"
-                        | "enum_class_body"
-                        | "with_template_body"
-                )
+            let top_field = parent.kind() == "local_variable_declaration"
+                && ancestors
+                    .iter()
+                    .rev()
+                    .nth(1)
+                    .is_some_and(|p| p.kind() == "program")
+                && self.compact();
+            if top_field
+                || n.kind() != "extension_definition"
+                    && matches!(
+                        parent.kind(),
+                        "field_declaration"
+                            | "constant_declaration"
+                            | "class_body"
+                            | "template_body"
+                            | "source_file"
+                            | "compilation_unit"
+                            | "enum_class_body"
+                            | "with_template_body"
+                    )
             {
                 let span = self.declaration_span(decl);
                 let mut flags = self.flags(span.start..token) | Flags::FIELD;
@@ -1358,6 +1366,35 @@ impl File {
             .parent()
             .map_or(self.text.tokens.len(), |p| self.span(p).end);
         let t = &self.text;
+        // The Java grammar tokenizes JEP 511 as an ordinary import with
+        // a stray identifier. Only accept the complete dotted production.
+        let first = span.start + 2;
+        if t.lang == Lang::Java
+            && t.word(first - 1) == "module"
+            && span.end > first + 1
+            && t.word(span.end - 1) == ";"
+            && (span.end - first).is_multiple_of(2)
+            && (first..span.end - 1).all(|j| {
+                if (j - first).is_multiple_of(2) {
+                    id(t.word(j))
+                } else {
+                    t.word(j) == "."
+                }
+            })
+        {
+            let path: String = (first..span.end - 1).map(|i| t.word(i)).collect();
+            self.imports.push(Import {
+                path: format!("module {path}"),
+                scope_end,
+                alias: None,
+                static_: false,
+                span,
+            });
+            self.text
+                .errors
+                .retain(|(e, _)| e.start() < n.start_byte() || e.end() > n.end_byte());
+            return;
+        }
         let static_ = t.word(span.start + 1) == "static";
         let mut i = span.start + 1 + usize::from(static_);
         let mut path = String::new();
@@ -1673,6 +1710,25 @@ impl File {
         Some(())
     }
     pub(super) fn lower(&mut self, root: Node<'_>) {
+        // Declare the implicit class before any nested types, fields or
+        // methods. Instance members in compact files are not static.
+        if self.text.lang == Lang::Java
+            && child(root, "method_declaration").is_some()
+            && let Some(n) = root.named_children(&mut root.walk()).find(|n| {
+                !matches!(
+                    n.kind(),
+                    "line_comment" | "block_comment" | "import_declaration" | "package_declaration"
+                )
+            })
+            && let start = self.token(n)
+            && start < self.text.tokens.len()
+        {
+            self.member_owner(start, &mut Flags::empty());
+            let c = &mut self.classes[0];
+            c.flags = Flags::FACADE | Flags::FINAL;
+            c.span = start..self.text.tokens.len();
+            c.body = c.span.clone();
+        }
         let mut parents = vec![];
         let mut cursor = root.walk();
         loop {

@@ -131,6 +131,19 @@ pub fn lookup(
     member: Option<&Method>,
 ) -> Option<(Arc<File>, usize)> {
     let archive = archive(libs, owner)?;
+    let paths = attachments(libs, archive, libs.embedded_sources(owner))?;
+    paths.into_iter().find_map(|p| {
+        let file = document(libs, archive, owner, Some(&p))?;
+        let pkg = owner.rsplit_once('.').map_or("", |p| p.0);
+        if !file.pkg.is_empty() && file.pkg != pkg && !pkg.starts_with(&format!("{}.", file.pkg)) {
+            return None;
+        }
+        let i = token(&file, owner, member)?;
+        Some((file, i))
+    })
+}
+
+fn attachments(libs: &Libraries, archive: &Path, embedded: bool) -> Option<Vec<PathBuf>> {
     // Re-check explicit attachments after indexing. An editor or build can
     // replace a previously authorized file or parent with a symbolic link.
     let attachment = libs
@@ -144,7 +157,7 @@ pub fn lookup(
         if let Some(attachment) = attachment {
             paths.push(attachment.clone())
         }
-        if libs.embedded_sources(owner) {
+        if embedded {
             paths.push(archive.to_owned())
         }
         paths.extend(crate::import::download::local(libs, archive));
@@ -152,15 +165,79 @@ pub fn lookup(
     } else {
         vec![platform(archive, libs.release)?]
     };
-    paths.into_iter().find_map(|p| {
-        let file = document(libs, archive, owner, Some(&p))?;
-        let pkg = owner.rsplit_once('.').map_or("", |p| p.0);
-        if !file.pkg.is_empty() && file.pkg != pkg && !pkg.starts_with(&format!("{}.", file.pkg)) {
-            return None;
+    Some(paths)
+}
+
+pub fn descriptor(libs: &Libraries, module: &crate::modules::Module) -> Option<Arc<File>> {
+    let archive = libs.module_archive(module)?;
+    let name = "module-info.java";
+    let paths = attachments(libs, archive, true).unwrap_or_default();
+    for src in paths {
+        let path = if src.is_dir() {
+            let Ok(path) = src.join(name).canonicalize() else {
+                continue;
+            };
+            if !path.starts_with(&src) {
+                continue;
+            }
+            path
+        } else {
+            src
+        };
+        let load = || {
+            let key = cache::hash(("module", archive, cache::stamp(&path)?, &module.name));
+            if let Some(file) = FILES.lock().ok()?.get(&key).cloned() {
+                return Some(file);
+            }
+            let file = fs::File::open(&path).ok()?;
+            let (_, _, code) = if path.ends_with(name) {
+                read_source(file, Lang::Java, name)?
+            } else {
+                let mut zip = ZipArchive::new(std::io::BufReader::new(file)).ok()?;
+                let index = zip
+                    .index_for_name(&format!("{}/{name}", module.name))
+                    .or_else(|| zip.index_for_name(name))?;
+                read_source(zip.by_index(index).ok()?, Lang::Java, name)?
+            };
+            materialize(archive, key, Lang::Java, name, code)
+        };
+        if let Some(file) = load()
+            && crate::modules::Module::from_source(&file).is_some_and(|m| m.name == module.name)
+        {
+            return Some(file);
         }
-        let i = token(&file, owner, member)?;
-        Some((file, i))
-    })
+    }
+    if module.automatic {
+        return None;
+    }
+    let mut code = format!(
+        "// Module outline from bytecode. Only dependencies and exports are shown.\nmodule {} {{\n",
+        module.name
+    );
+    for (dep, transitive) in &module.requires {
+        let modifier = if *transitive { "transitive " } else { "" };
+        writeln!(code, "    requires {modifier}{dep};").ok()?;
+    }
+    for (pkg, targets) in &module.exports {
+        let to = if targets.is_empty() {
+            String::new()
+        } else {
+            format!(" to {}", targets.join(", "))
+        };
+        writeln!(code, "    exports {pkg}{to};").ok()?;
+    }
+    code.push_str("}\n");
+    let file = materialize(
+        archive,
+        cache::hash(("module", archive, &code)),
+        Lang::Java,
+        name,
+        code,
+    )?;
+    if archive.extension().is_some_and(|e| e == "jar") {
+        OUTLINES.lock().ok()?.put(file.uri.clone(), archive.into());
+    }
+    Some(file)
 }
 
 pub fn fallback(
@@ -226,6 +303,16 @@ fn document(
             outline(owner, &c),
         )
     };
+    materialize(archive, key, lang, &name, code)
+}
+
+fn materialize(
+    archive: &Path,
+    key: u64,
+    lang: Lang,
+    name: &str,
+    code: String,
+) -> Option<Arc<File>> {
     let dir = cache::subdir("sources-v1")?.join(format!("{:016x}", cache::hash((archive, &code))));
     fs::create_dir_all(&dir).ok()?;
     if dir.is_symlink() {

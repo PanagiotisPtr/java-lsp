@@ -114,7 +114,7 @@ impl View {
             {
                 json!({"insertText":name})
             } else {
-                f.type_item(name, Flags::PUBLIC)
+                f.type_item(w, name, Flags::PUBLIC)
             }
         };
         let ty = self

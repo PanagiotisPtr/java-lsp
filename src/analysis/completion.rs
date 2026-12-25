@@ -78,9 +78,9 @@ impl File {
             })
     }
 
-    fn completion_type(&self, at: usize, name: &str, flags: Flags) -> Value {
+    fn completion_type(&self, w: &World, at: usize, name: &str, flags: Flags) -> Value {
         let canonical = name.replace('$', ".");
-        let mut item = self.type_item(&canonical, flags);
+        let mut item = self.type_item(w, &canonical, flags);
         if self.text.lang == Lang::Java
             && let Some(local) = self.classes.iter().find(|c| c.name == name)
             && let Some(outer) = self.owner(local.span.start.saturating_sub(1))
@@ -96,7 +96,16 @@ impl File {
         item
     }
 
-    pub(super) fn imported_type(&self, name: &str) -> bool {
+    pub(super) fn imported_type(&self, w: &World, name: &str) -> bool {
+        if self.text.lang == Lang::Java && self.module_imports().next().is_some() {
+            let short = name.rsplit(['.', '$']).next().unwrap_or(name);
+            return w.class_name(self, short).is_some_and(|resolved| {
+                resolved == name || resolved.contains('$') && resolved.replace('$', ".") == name
+            });
+        }
+        self.in_scope(name)
+    }
+    fn in_scope(&self, name: &str) -> bool {
         let (pkg, _) = name.rsplit_once('.').unwrap_or(("", name));
         self.pkg == pkg
             || self.implicit_packages().contains(&pkg)
@@ -170,7 +179,7 @@ impl File {
         }
         at(start, format!("{import}{nl}{nl}"))
     }
-    pub(super) fn type_item(&self, name: &str, flags: Flags) -> Value {
+    pub(super) fn type_item(&self, w: &World, name: &str, flags: Flags) -> Value {
         let short = simple(name);
         let mut item = json!({"label":short,"kind":class_kind(flags),"detail":name});
         if let Some(alias) = self
@@ -189,7 +198,7 @@ impl File {
                 .any(|imp| self.import_name(imp) == short && imp.path != name)
         {
             item["insertText"] = json!(name);
-        } else if !self.imported_type(name)
+        } else if !self.imported_type(w, name)
             && let Some(edit) = self.import_edits(&[name])
         {
             item["additionalTextEdits"] = json!([edit]);
@@ -280,6 +289,7 @@ impl World {
     ) -> Vec<(&'a str, Flags, u8)> {
         let libs = self.libraries(f);
         let mut candidates = vec![];
+        let modules = self.imported_packages(f);
         let packages: HashSet<_> = f
             .imports
             .iter()
@@ -297,7 +307,10 @@ impl World {
                 return;
             };
             let pkg = name.rsplit_once('.').map_or("", |x| x.0);
-            let priority = if f.imported_type(name) {
+            let priority = if !name.contains('$')
+                && modules.as_ref().is_some_and(|m| m.contains_key(pkg))
+                || (modules.is_none() || !name.contains('$')) && f.in_scope(name)
+            {
                 0
             } else if prefix.is_empty() && !local {
                 return;
@@ -332,6 +345,7 @@ impl World {
                 .iter()
                 .copied()
                 .chain([f.pkg.as_str()])
+                .chain(modules.iter().flat_map(|m| m.keys().map(String::as_str)))
             {
                 let base = format!("{pkg}.");
                 for name in libs.in_package(&base) {
@@ -343,7 +357,7 @@ impl World {
                     for name in libs.in_package(&imp.path[..imp.path.len() - 1]) {
                         add(name, false)
                     }
-                } else if !imp.static_ {
+                } else if !imp.static_ && imp.module().is_none() {
                     add(&imp.path, false)
                 }
             }
@@ -418,6 +432,51 @@ impl World {
             }
         }
         rows
+    }
+
+    fn module_items(&self, f: &File, at: usize, prefix: &str, items: &mut Items) -> bool {
+        let t = &f.text;
+        if t.lang != Lang::Java || self.libraries(f).release < 9 {
+            return false;
+        }
+        let mut start = at;
+        while start >= 2 && t.word(start - 1) == "." && id(t.word(start - 2)) {
+            start -= 2
+        }
+        let import = start >= 2
+            && t.word(start - 2) == "import"
+            && t.word(start - 1) == "module"
+            && self.libraries(f).release >= 25;
+        if !import {
+            if !f.uri.ends_with("module-info.java") {
+                return false;
+            }
+            let mut k = start;
+            while k > 0 && matches!(t.word(k - 1), "static" | "transitive") {
+                k -= 1
+            }
+            if k == 0 || t.word(k - 1) != "requires" {
+                return false;
+            }
+        }
+        let base = (start..at).map(|i| t.word(i)).collect::<String>();
+        let current = self.module(&f.uri);
+        for m in self.available_modules(f) {
+            let Some(label) = m.name.strip_prefix(&base).filter(|s| s.starts_with(prefix)) else {
+                continue;
+            };
+            if import && !self.reads_module(f, m)
+                || !import && current.is_some_and(|c| c.name == m.name)
+            {
+                continue;
+            }
+            let rank = u8::from(!m.name.starts_with("java."));
+            items.push(
+                rank,
+                json!({"label":label,"detail":format!("module {}", m.name),"kind":9}),
+            );
+        }
+        true
     }
 
     fn package_items(&self, f: &File, path: &str, static_: bool, items: &mut Items) {
@@ -751,7 +810,9 @@ impl World {
         let call = next == "(";
         let mut snippets = self.snippets && !call;
         let mut ready = self.ready;
-        if let Some(path) = line
+        if self.module_items(f, at, prefix, &mut items) {
+            snippets = false;
+        } else if let Some(path) = line
             .strip_prefix("import")
             .filter(|s| s.starts_with(char::is_whitespace))
             .map(str::trim_start)
@@ -832,7 +893,7 @@ impl World {
                 self.constructors(f, at, prefix, !matches!(next, "<" | "("), &mut items);
             } else {
                 for (name, flags, rank) in self.matching_types(f, at, prefix, false, annotation) {
-                    items.push(rank + 4, f.completion_type(at, name, flags));
+                    items.push(rank + 4, f.completion_type(self, at, name, flags));
                 }
             }
         }

@@ -133,7 +133,7 @@ impl World {
                 } else if Some(name) == e.standard() {
                     1
                 } else {
-                    2 + u8::from(!empty) * 2 + u8::from(!f.imported_type(name))
+                    2 + u8::from(!empty) * 2 + u8::from(!f.imported_type(self, name))
                 };
                 key = (false, priority);
             }
@@ -224,7 +224,7 @@ impl World {
         insert: bool,
     ) -> Option<(Value, bool)> {
         let (generic, empty) = self.construction(f, at, name, flags)?;
-        let mut item = f.completion_type(at, name, flags);
+        let mut item = f.completion_type(self, at, name, flags);
         if self.snippets && insert {
             let class = item["insertText"]
                 .as_str()

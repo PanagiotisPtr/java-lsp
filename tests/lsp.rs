@@ -1137,6 +1137,11 @@ fn jdk_module_readability_live() {
             json!({"textDocument":{"uri":J},"className":"java.sql.Connection"}),
         );
         assert_eq!(info["dependencyModule"], "java.sql", "{info}");
+        assert!(
+            c.diag(J)
+                .iter()
+                .any(|d| d["severity"] == 1 && d["message"].as_str().unwrap().contains("java.sql"))
+        );
         let mut p = at(J, code, "Connection conn");
         assert!(
             c.call("textDocument/hover", p.clone()).is_null(),
@@ -1153,6 +1158,7 @@ fn jdk_module_readability_live() {
                 .unwrap()
                 .contains("java.sql.Connection")
         );
+        assert!(c.diag(J).iter().all(|d| d["severity"] != 1));
         c.change(module, 3, json!([{"text":"module demo { }"}]));
         p["position"] = pos(code, "Connection conn");
         assert!(c.call("textDocument/hover", p).is_null());

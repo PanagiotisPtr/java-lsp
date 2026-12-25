@@ -50,7 +50,7 @@ impl Repairs<'_> {
         let r = Resolver::new(w, f);
         let args = r.args(args);
         for owner in w.libraries(f).static_owners(field, name, search.cancel) {
-            let rank = if f.imported_type(owner) {
+            let rank = if f.imported_type(w, owner) {
                 1
             } else if owner.starts_with("java.") {
                 2

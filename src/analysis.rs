@@ -13,6 +13,7 @@ mod inspections;
 mod java;
 mod lookup;
 mod model;
+mod module_imports;
 mod projection;
 mod refactor;
 mod resolve;
@@ -158,6 +159,7 @@ impl World {
             }
         }
         if let Some(prefix) = file.uri.strip_suffix("module-info.java")
+            && !crate::sources::is_library(&file.uri)
             && let Some(module) = crate::modules::Module::from_source(&file)
         {
             self.modules.insert(prefix.into(), Arc::new(module));
@@ -319,13 +321,16 @@ impl World {
         if crate::sources::is_library(uri) {
             return false;
         }
-        if !crate::workspace::share_workspace(&self.folders, &from.uri, uri) {
-            return false;
-        }
         if let Some(module) = self.module(uri)
             && let Some(src) = self.files.get(uri)
             && !self.can_read(self.libraries(from), &from.uri, module, &src.pkg)
         {
+            return false;
+        }
+        self.in_classpath(from, uri)
+    }
+    fn in_classpath(&self, from: &File, uri: &str) -> bool {
+        if !crate::workspace::share_workspace(&self.folders, &from.uri, uri) {
             return false;
         }
         let (a, b) = (self.target(&from.uri), self.target(uri));
@@ -686,6 +691,12 @@ impl World {
         } else {
             return Ok(Value::Null);
         };
+        if doc.is_none()
+            && f.text.lang == Lang::Java
+            && let Some(answer) = search.module_query(f, i, method, p)?
+        {
+            return Ok(answer);
+        }
         let resolver = if linked.is_some() {
             Resolver::outline(self, f)
         } else {

@@ -8,6 +8,7 @@ type Names = BTreeSet<(bool, String)>;
 #[derive(Default)]
 struct Usage {
     explicit: Names,
+    modules: Names,
     implicit: BTreeSet<String>,
     watch: BTreeSet<String>,
     docs: Vec<(usize, Symbol)>,
@@ -82,6 +83,15 @@ impl Usage {
         if let Some(key) = candidate {
             self.watch.insert(word.to_owned());
             self.explicit.insert(key);
+        } else if !member
+            && let Some(packages) = r.w.imported_packages(f)
+            && let Some(export) = packages.get(parent)
+        {
+            self.watch.insert(word.to_owned());
+            if !f.compact() || export.via != "java.base" {
+                self.modules
+                    .insert((false, format!("module {}", export.via)));
+            }
         }
     }
 
@@ -157,7 +167,7 @@ impl Usage {
             let visible = |pkg: &str| pkg != except && w.contains(f, &qualified(pkg, short));
             visible(&f.pkg) || stars.iter().any(|(s, pkg)| !s && visible(pkg))
         };
-        let mut entries = Names::new();
+        let mut entries = self.modules.clone();
         for (s, name) in &self.explicit {
             let Some((from, short)) = name.rsplit_once('.') else {
                 continue;
@@ -184,6 +194,8 @@ impl Usage {
 fn order(static_: bool, name: &str) -> (u8, &str) {
     let section = if static_ {
         3
+    } else if name.starts_with("module ") {
+        4
     } else if name.starts_with("java.") {
         2
     } else if name.starts_with("javax.") {
@@ -228,10 +240,7 @@ impl File {
         let first = self.imports.first()?.span.start;
         let mut end = first;
         for imp in &self.imports {
-            if end < imp.span.start
-                || t.word(imp.span.start) != "import"
-                || t.word(imp.span.start + 1) == "module"
-            {
+            if end < imp.span.start || t.word(imp.span.start) != "import" {
                 return None;
             }
             end = imp.span.end;

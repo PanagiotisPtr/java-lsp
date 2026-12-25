@@ -305,7 +305,7 @@ impl World {
             let mut candidates = vec![];
             for (name, flags, _) in choices {
                 let name = name.replace('$', ".");
-                let item = f.type_item(&name, flags);
+                let item = f.type_item(self, &name, flags);
                 let Some(edit) = item.get("additionalTextEdits").and_then(|a| a.get(0)) else {
                     continue;
                 };
