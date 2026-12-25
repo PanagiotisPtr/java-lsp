@@ -1,5 +1,6 @@
 //! Local discovery is read-only. Never execute commands from workspace files here.
 mod eclipse;
+mod graph;
 mod idea;
 mod jdk;
 mod metadata;
@@ -10,6 +11,7 @@ use crate::{
     syntax::File,
     text::{Lang, Text},
 };
+pub(crate) use eclipse::Filters;
 pub use jdk::{VERSION_FILES, jdk_version, platform, release_hint, select_home, version};
 pub(crate) use jdk::{installations, jdk_metadata};
 pub use metadata::Access;
@@ -33,6 +35,7 @@ pub struct Project {
     bytes: u64,
     attached: BTreeSet<PathBuf>,
     catalogs: BTreeSet<PathBuf>,
+    eclipse: Vec<(String, PathBuf)>,
 }
 #[derive(Default)]
 pub struct LocalClasspath {
@@ -43,6 +46,7 @@ pub struct LocalClasspath {
     pub test_roots: Vec<PathBuf>,
     pub source_roots: Vec<PathBuf>,
     pub excluded: Vec<PathBuf>,
+    pub filters: Filters,
     pub watch: BTreeSet<PathBuf>,
     pub runtime: Option<u8>,
     pub preview: bool,
@@ -53,6 +57,7 @@ pub struct LocalClasspath {
 }
 
 pub struct Module {
+    pub kind: &'static str,
     pub project: PathBuf,
     pub name: String,
     pub main: Vec<String>,
@@ -92,6 +97,9 @@ impl Project {
                 return p;
             }
             p.scan(&real, root, 0, excluded, access);
+            if !p.eclipse.is_empty() {
+                eclipse::finish(&mut p, &real, root, access);
+            }
             // The build model is authoritative within a managed project.
             for path in p.builds.iter().filter_map(|p| p.parent()) {
                 p.classpaths
@@ -107,6 +115,7 @@ impl Project {
                         .is_none_or(|cp| {
                             (cp.source_roots.is_empty()
                                 || cp.source_roots.iter().any(|s| file.starts_with(s)))
+                                && cp.filters.matches(file)
                                 && !cp.excluded.iter().any(|s| file.starts_with(s))
                         })
                 });
@@ -136,7 +145,7 @@ impl Project {
         let mut p = Self::default();
         let dirs: std::collections::BTreeSet<_> = targets
             .iter()
-            .filter(|t| t.build.is_some())
+            .filter(|t| t.build().is_some())
             .flat_map(|t| t.set.roots.iter().chain(&t.set.generated))
             .filter(|p| {
                 p.is_dir()
@@ -194,23 +203,24 @@ impl Project {
             idea::load(self, root, dir, &paths, access);
         }
         let mut local = self.classpaths.remove(dir).unwrap_or_default();
-        if local.module.is_none() {
+        if local.module.is_none()
+            && paths.iter().any(|p| p.ends_with(".classpath"))
+            && paths.iter().any(|p| p.ends_with(".project"))
+            && let Some(name) = eclipse::describe(root, dir, &mut local, access)
+        {
+            self.attached.extend(local.excluded.iter().cloned());
+            if self.eclipse.len() < 1024 {
+                self.eclipse.push((name, dir.to_owned()));
+            } else {
+                self.incomplete = true;
+            }
+        } else if local.module.is_none() {
             eclipse::load(root, dir, &mut local, access);
             eclipse::load(root, &dir.join(".jdtls"), &mut local, access);
             vscode::load(root, dir, &mut local, access);
         }
         // Unpacked source attachments are dependencies, not editable project files.
-        if !local.sources.is_empty()
-            && let Ok(real) = dir.canonicalize()
-        {
-            self.attached.extend(
-                local
-                    .sources
-                    .values()
-                    .filter(|p| p.is_dir())
-                    .filter_map(|p| Some(dir.join(p.strip_prefix(&real).ok()?))),
-            );
-        }
+        self.attached.extend(local.attachments(dir));
         if local.declared
             || !local.test_roots.is_empty()
             || !local.source_roots.is_empty()
@@ -350,6 +360,20 @@ impl Project {
     }
 }
 impl LocalClasspath {
+    fn attachments(&self, dir: &Path) -> Vec<PathBuf> {
+        if self.sources.is_empty() {
+            return vec![];
+        }
+        let Ok(real) = dir.canonicalize() else {
+            return vec![];
+        };
+        self.sources
+            .values()
+            .filter(|p| p.is_dir() && *p != &real)
+            .filter_map(|p| Some(dir.join(p.strip_prefix(&real).ok()?)))
+            .collect()
+    }
+
     pub fn libraries_for(
         &self,
         extra: &[PathBuf],

@@ -65,7 +65,7 @@ impl World {
             archive.map(|p| {
                 if libs.home.as_ref().is_some_and(|home| p.starts_with(home)) {
                     "jdk"
-                } else if target.is_some_and(|t| t.build.is_some()) {
+                } else if target.is_some_and(|t| t.build().is_some()) {
                     "build"
                 } else if folder.is_none_or(|f| !f.root.classpath.is_empty()) {
                     "classpath"
@@ -79,7 +79,7 @@ impl World {
            "stale":folder.is_some_and(|s|s.stale(uri)),
            "localRoot":folder.map(|s|s.local_root(uri)),
            "unresolved":folder.map(|s|s.unresolved(uri)),
-           "target":target.map(|t|&t.set.id),"build":target.map(|t| t.build.map_or_else(||json!("IntelliJ"),|b|json!(b))),
+           "target":target.map(|t|&t.set.id),"build":target.map(|t| t.provider),
            "scope":target.map(|t|t.set.scope.as_str()).or_else(||folder?.local_scope(uri)),"release":libs.release, "preview": self.preview_enabled(uri),
            "jdk":libs.home,
            "buildRoot":target.map(|t|t.set.build_root.as_ref().unwrap_or(&t.root)),

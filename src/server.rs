@@ -289,6 +289,7 @@ impl Server<'_> {
     fn watch(&mut self) -> Result<()> {
         if self.dynamic {
             let watchers = json!([
+              {"globPattern":"**/.settings/org.eclipse.jdt.core.prefs"},
               {"globPattern":"**/.vscode/settings.json"},
               {"globPattern":"**/*.iml"},
               {"globPattern":"**/.idea/{modules,misc}.xml"},

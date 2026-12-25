@@ -28,7 +28,7 @@ impl Folder {
             if module.starts_with(&root.path) {
                 continue;
             }
-            let Some(kind) = t.build else {
+            let Some(kind) = t.build() else {
                 continue;
             };
             let build = t.set.build_root.as_ref().unwrap_or(module);

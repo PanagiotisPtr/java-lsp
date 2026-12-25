@@ -209,7 +209,7 @@ impl Folder {
                 |t| {
                     self.targets
                         .iter()
-                        .any(|other| other.root == t.root && other.incomplete)
+                        .any(|other| other.same_project(t) && other.incomplete)
                 },
             )
     }
@@ -218,7 +218,8 @@ impl Folder {
             .iter()
             .flat_map(|t| t.roots.iter().map(move |r| (r, t)))
             .filter(|(r, t)| {
-                uri.starts_with(r.as_str()) && (t.build.is_some() || self.local(uri).contains(uri))
+                uri.starts_with(r.as_str())
+                    && (t.build().is_some() || self.local(uri).contains(uri))
             })
             .max_by_key(|(r, _)| r.len())
             .map(|(_, t)| t)
@@ -382,7 +383,8 @@ pub fn share_workspace(folders: &[Folder], a: &str, b: &str) -> bool {
 }
 
 pub fn editor_file(path: &Path) -> bool {
-    path.ends_with(".vscode/settings.json")
+    path.ends_with(".settings/org.eclipse.jdt.core.prefs")
+        || path.ends_with(".vscode/settings.json")
         || path.extension().is_some_and(|e| e == "iml")
         || path.ends_with(".idea/modules.xml")
         || path.ends_with(".idea/misc.xml")

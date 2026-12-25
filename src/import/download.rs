@@ -32,7 +32,7 @@ pub fn fetch(target: Option<&Target>, archive: &Path) -> Result<()> {
     let Some(target) = target else {
         return central::fetch(archive);
     };
-    let Some(kind) = target.build else {
+    let Some(kind) = target.build() else {
         return central::fetch(archive);
     };
     if !target.set.classpath.iter().any(|p| p == archive) {

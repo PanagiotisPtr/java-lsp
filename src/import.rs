@@ -83,10 +83,29 @@ pub struct SourceSet {
 }
 pub type Model = Vec<SourceSet>;
 
+// Editor projects share analysis targets without a build command.
+#[derive(Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum Provider {
+    Build(Build),
+    Editor(&'static str),
+}
+
+impl Target {
+    pub fn same_project(&self, other: &Self) -> bool {
+        self.provider == other.provider && self.root == other.root
+    }
+    pub fn build(&self) -> Option<Build> {
+        match self.provider {
+            Provider::Build(kind) => Some(kind),
+            Provider::Editor(_) => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Target {
-    // Local editor modules share analysis targets without a build command.
-    pub build: Option<Build>,
+    pub provider: Provider,
     pub root: PathBuf,
     pub set: SourceSet,
     pub roots: Vec<String>,
@@ -240,7 +259,7 @@ fn targets(root: &Path, kind: Build, mut sets: Model, trusted: bool) -> Result<V
             })
             .collect();
         targets.push(Target {
-            build: Some(kind),
+            provider: Provider::Build(kind),
             root: root.into(),
             set,
             roots,

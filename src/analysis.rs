@@ -336,7 +336,7 @@ impl World {
         }
         let (a, b) = (self.target(&from.uri), self.target(uri));
         if let (Some(a), Some(b)) = (a, b) {
-            return a.root == b.root && (a.set.id == b.set.id || a.set.deps.contains(&b.set.id));
+            return a.same_project(b) && (a.set.id == b.set.id || a.set.deps.contains(&b.set.id));
         }
         if a.is_some() || b.is_some() {
             return false;

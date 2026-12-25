@@ -1,9 +1,13 @@
 //! IntelliJ directory projects are local metadata. Build-generated modules
 //! stay under the control of their Maven, Gradle or sbt importer.
-use super::{Access, LocalClasspath, Module, Project, binary_jar, entries, metadata};
+use super::{
+    Access, LocalClasspath, Project, binary_jar, entries,
+    graph::{self, Definition, Dependency, Entry, Library},
+    metadata,
+};
 use roxmltree::{Document, Node};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -14,32 +18,6 @@ struct Layout<'a> {
     real: &'a Path,
     access: Access<'a>,
 }
-#[derive(Default)]
-struct Library {
-    classes: Vec<PathBuf>,
-    sources: Vec<PathBuf>,
-    watch: BTreeSet<PathBuf>,
-    blocked: Vec<String>,
-    needs_trust: bool,
-}
-struct Definition {
-    main: bool,
-    tests: bool,
-    dir: PathBuf,
-    cp: LocalClasspath,
-    order: Vec<Entry>,
-}
-struct Entry {
-    tests: bool,
-    exported: bool,
-    value: Dependency,
-}
-enum Dependency {
-    Module(String),
-    Library(Arc<Library>),
-    Missing(String),
-}
-
 fn level(s: &str) -> Option<(u8, bool)> {
     let s = s.strip_prefix("JDK_")?;
     let release =
@@ -191,7 +169,10 @@ impl Layout<'_> {
                 continue;
             }
             let value = match e.attribute("type") {
-                Some("module") => Dependency::Module(e.attribute("module-name")?.to_owned()),
+                Some("module") => Dependency::Module {
+                    id: e.attribute("module-name")?.to_owned(),
+                    without_tests: false,
+                },
                 Some("module-library") => Dependency::Library(
                     self.library(&dir, e.children().find(|n| n.has_tag_name("library"))?),
                 ),
@@ -212,109 +193,8 @@ impl Layout<'_> {
                 value,
             });
         }
-        Some(Definition {
-            dir: owner?,
-            main: cp.source_roots.len() > cp.test_roots.len(),
-            tests: !cp.test_roots.is_empty(),
-            cp,
-            order,
-        })
+        Some(Definition::new(owner?, cp, order))
     }
-}
-
-impl Library {
-    fn add(&self, cp: &mut LocalClasspath, tests: bool) {
-        cp.needs_trust |= self.needs_trust;
-        cp.blocked
-            .extend(self.blocked.iter().map(|name| (tests, name.clone())));
-        cp.watch.extend(self.watch.iter().cloned());
-        for path in &self.classes {
-            if !cp.entries.contains(path) {
-                cp.entries.push(path.clone());
-                if tests {
-                    cp.test_entries.insert(path.clone());
-                }
-            } else if !tests {
-                cp.test_entries.remove(path);
-            }
-            let attachment = match self.sources.as_slice() {
-                [one] if self.classes.len() == 1 => Some(one),
-                [] => None,
-                many => path.file_stem().and_then(|s| s.to_str()).and_then(|stem| {
-                    let name = format!("{stem}-sources.jar");
-                    many.iter()
-                        .find(|p| p.file_name().is_some_and(|s| s == name.as_str()))
-                }),
-            };
-            if let Some(src) = attachment {
-                cp.sources
-                    .entry(path.clone())
-                    .or_insert_with(|| src.clone());
-            }
-        }
-    }
-}
-
-// Direct dependencies are visible to their declaring module. A consumer
-// follows only exported edges. A test edge restricts the entire subtree.
-fn link(cp: &mut LocalClasspath, base: &Path, name: &str, graph: &BTreeMap<String, Definition>) {
-    let mut m = Module {
-        project: base.to_owned(),
-        name: name.into(),
-        main: vec![],
-        tests: vec![],
-    };
-    if cp.source_roots.len() > cp.test_roots.len() {
-        m.tests.push(format!("{name}#main"));
-    }
-    let mut pending: Vec<_> = graph[name]
-        .order
-        .iter()
-        .rev()
-        .map(|e| (e, e.tests))
-        .collect();
-    let mut seen = BTreeSet::new();
-    while let Some((e, tests)) = pending.pop() {
-        if cp.entries.len() + cp.blocked.len() > 4096 || pending.len() > 32768 {
-            cp.blocked.push((false, "Module dependency limit".into()));
-            break;
-        }
-        match &e.value {
-            Dependency::Library(lib) if lib.classes.len() > 4096 => {
-                cp.blocked.push((tests, "Library size limit".into()))
-            }
-            Dependency::Library(lib) => lib.add(cp, tests),
-            Dependency::Missing(label) => cp.blocked.push((tests, label.clone())),
-            Dependency::Module(id) => {
-                if name == id || !seen.insert((id, tests)) {
-                    continue;
-                }
-                let Some(dep) = graph.get(id) else {
-                    cp.blocked.push((tests, id.clone()));
-                    continue;
-                };
-                if dep.main && !tests {
-                    m.main.push(format!("{id}#main"));
-                }
-                if !seen.contains(&(id, !tests)) {
-                    if dep.main {
-                        m.tests.push(format!("{id}#main"));
-                    }
-                    if dep.tests {
-                        m.tests.push(format!("{id}#test"));
-                    }
-                }
-                pending.extend(
-                    dep.order
-                        .iter()
-                        .rev()
-                        .filter(|n| n.exported)
-                        .map(|n| (n, tests || n.tests)),
-                );
-            }
-        }
-    }
-    cp.module = Some(m);
 }
 
 pub(super) fn load(
@@ -409,22 +289,7 @@ pub(super) fn load(
             project.incomplete |= graph.insert(name.to_owned(), module).is_some();
         }
     }
-    let ids: Vec<_> = graph.keys().cloned().collect();
-    for id in ids {
-        let def = graph.get_mut(&id).unwrap();
-        let mut cp = std::mem::take(&mut def.cp);
-        let dir = std::mem::take(&mut def.dir);
-        link(&mut cp, base, &id, &graph);
-        if project
-            .classpaths
-            .get(&dir)
-            .is_some_and(|p| p.module.is_some())
-        {
-            project.incomplete = true;
-        } else {
-            project.classpaths.insert(dir, cp);
-        }
-    }
+    graph::finish(project, base, "IntelliJ", graph);
 }
 
 #[test]

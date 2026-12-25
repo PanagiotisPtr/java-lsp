@@ -108,6 +108,33 @@ local function settings()
   print("VS Code Java source roots, release and unsaved dependency passed")
 end
 
+local function eclipse()
+  local checkout = root .. "/eclipse"
+  vim.fn.mkdir(checkout .. "/.metadata", "p")
+  for folder, name in pairs({ client = "Consumer", library = "SDK" }) do
+    local dir = checkout .. "/" .. folder
+    vim.fn.mkdir(dir, "p")
+    vim.fn.writefile({ "<projectDescription><name>" .. name .. "</name></projectDescription>" }, dir .. "/.project")
+    local edge = name == "Consumer" and '<classpathentry kind="src" path="/SDK"/>' or ""
+    vim.fn.writefile({ '<classpath><classpathentry kind="src" path="code"/>' .. edge .. '</classpath>' }, dir .. "/.classpath")
+  end
+  local buf = open("eclipse/client/code/C.java", "java", "class C { int n = new p.Api().count(); }")
+  local c = ready(buf)
+  assert(c.config.root_dir == checkout, c.config.root_dir)
+  local sdk = open("eclipse/library/code/p/Api.java", "java", "package p; public class Api { public int count(){return 1;} }")
+  assert(ready(sdk).id == c.id)
+  cursor(buf, "count")
+  local params = vim.lsp.util.make_position_params(0, "utf-16")
+  local model = query(c, "javaLsp/projectModel", params, buf)
+  assert(model.build == "Eclipse" and model.target == "Consumer#main" and model.dependencyTarget == "SDK#main", vim.inspect(model))
+  local loc = query(c, "textDocument/definition", params, buf)
+  assert(vim.uri_to_fname(loc.uri) == api.nvim_buf_get_name(sdk), vim.inspect(loc))
+  stop(c)
+  vim.fn.delete(checkout .. "/.metadata", "d")
+  assert(plugin.root(buf) == root)
+  print("Eclipse shared workspace and live cross-project definition passed")
+end
+
 local function trust()
   local wrapper = root .. "/build/gradlew"
   vim.fn.mkdir(root .. "/build", "p")
@@ -578,6 +605,7 @@ local function main()
   repair(c)
   stop(c)
   settings()
+  eclipse()
   trust()
   spark()
 end

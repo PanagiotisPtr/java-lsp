@@ -9,6 +9,7 @@ pub(super) struct Local {
     test_roots: Vec<String>,
     pub(super) roots: Vec<String>,
     excluded: Vec<String>,
+    filters: crate::project::Filters,
     pub(super) watch: Vec<PathBuf>,
     blocked: Vec<(bool, String)>,
 }
@@ -20,6 +21,7 @@ impl Local {
 
     pub(super) fn contains(&self, uri: &str) -> bool {
         (self.roots.is_empty() || self.roots.iter().any(|r| uri.starts_with(r)))
+            && self.filters.contains(uri)
             && !self.excluded.iter().any(|r| uri.starts_with(r))
     }
 
@@ -99,6 +101,7 @@ pub(super) fn index(
             test_roots: vec![],
             roots: uris(&local.source_roots),
             excluded: uris(&local.excluded),
+            filters: local.filters.clone(),
             watch: local.watch.iter().cloned().collect(),
             blocked: vec![],
         };
@@ -153,7 +156,7 @@ pub(super) fn index(
                     .collect::<Vec<_>>();
                 let incomplete = libraries.home.is_none() || !unresolved.is_empty();
                 targets.push(Target {
-                    build: None,
+                    provider: import::Provider::Editor(module.kind),
                     root: module.project.clone(),
                     roots: uris(&roots),
                     set: import::SourceSet {

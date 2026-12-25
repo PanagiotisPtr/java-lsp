@@ -14,20 +14,22 @@ end
 
 function M.root(buf)
   local file = api.nvim_buf_get_name(buf)
-  local project, source, settings, idea
+  local project, source, settings, idea, eclipse
   for dir in vim.fs.parents(file) do
     local function has(name) return vim.uv.fs_stat(dir .. "/" .. name) ~= nil end
     if has("settings.gradle") or has("settings.gradle.kts") or has("build.sbt") then return dir end
     if has("pom.xml") then project = dir end
-    if not project and (has("build.gradle") or has("build.gradle.kts") or has(".classpath")) then
-      project = dir
+    if not project and (has("build.gradle") or has("build.gradle.kts")) then project = dir end
+    if not project and not eclipse and has(".classpath") then
+      if has(".project") then eclipse = dir else project = dir end
     end
     if not idea and has(".idea/modules.xml") then idea = dir end
     if not settings and (has(".vscode/settings.json") or has(vim.fs.basename(dir) .. ".iml")) then settings = dir end
     if vim.fs.basename(dir) == "src" then source = vim.fs.dirname(dir) end
+    if eclipse and (has(".metadata") or has(".git")) then return project or idea or dir end
     if has(".git") then return project or idea or settings or dir end
   end
-  return project or idea or settings or source or vim.fs.dirname(file)
+  return project or idea or eclipse or settings or source or vim.fs.dirname(file)
 end
 
 local function client_for(buf)

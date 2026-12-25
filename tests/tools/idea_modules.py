@@ -11,12 +11,7 @@ from editor import EDITOR, run_ide
 from lsp import Buffers, Lsp, at
 
 
-def create(root):
-    # A jar per scope, built in one javac invocation.
-    jars = {"PublicLib": "jars/public.jar", "PrivateLib": "core/private.jar",
-            "ProvidedLib": "core/provided.jar", "RuntimeLib": "core/runtime.jar",
-            "TestLib": "core/test.jar", "ExtraLib": "addons/v2/extra.jar",
-            "AppTest": "app/tests.jar", "AppRuntime": "app/runtime.jar", "DeepLib": "base/deep.jar"}
+def libraries(root, jars):
     with tempfile.TemporaryDirectory() as work:
         sources = [write(Path(work) / f"{n}.java", f'package dep; public class {n} {{ '
                          f'public String label() {{return "{n}";}} }}') for n in jars]
@@ -31,6 +26,32 @@ def create(root):
                 with zipfile.ZipFile(jar.with_name("original.zip"), "w") as archive:
                     archive.writestr("dep/PublicLib.java", "// attached\n" + src.read_text())
 
+def probes(root, names, orders, jars, excluded, extra=()):
+    queries = []
+    types = ["dep." + n for n in jars] + ["graph.Excluded", *extra]
+    for module in names:
+        for folder, suffix in (("code", "Api"), ("checks", "Spec")):
+            name = module.capitalize() + suffix
+            types.append("graph." + name)
+            write(root / module / folder / f"graph/{name}.java",
+                  f"package graph; public class {name} {{ public int size() {{return 1;}} }}")
+            if module in orders:
+                queries.append(f"{module}/{folder}/probe/Use{name}.java")
+    write(root / excluded, "package graph; public class Excluded {}")
+    write(root / "module-checks.txt", "\n".join(queries))
+    for path in queries:
+        body = "".join(f"    {t} f{i};\n" for i, t in enumerate(types))
+        write(root / path, f"package probe;\nclass {Path(path).stem} {{\n{body}}}\n")
+    return queries, types
+
+
+def create(root):
+    # A jar per scope, built in one javac invocation.
+    jars = {"PublicLib": "jars/public.jar", "PrivateLib": "core/private.jar",
+            "ProvidedLib": "core/provided.jar", "RuntimeLib": "core/runtime.jar",
+            "TestLib": "core/test.jar", "ExtraLib": "addons/v2/extra.jar",
+            "AppTest": "app/tests.jar", "AppRuntime": "app/runtime.jar", "DeepLib": "base/deep.jar"}
+    libraries(root, jars)
     write(root / ".idea/libraries/sdk.xml", """<component name="libraryTable">
       <library name="Shared API">
         <CLASSES><root url="jar://$PROJECT_DIR$/jars/public.jar!/" /></CLASSES>
@@ -66,8 +87,6 @@ def create(root):
     }
     names = [*orders, "deep", "hidden", "optional", "testkit", "runtime", "provided", "dynamic", "api", "other"]
     nodes = []
-    queries = []
-    types = ["dep." + n for n in jars] + ["graph.Excluded"]
     for module in names:
         nodes.append(f'<module fileurl="file://$PROJECT_DIR$/{module}/{module}.iml" '
                      f'filepath="$PROJECT_DIR$/{module}/{module}.iml"/>')
@@ -82,20 +101,9 @@ def create(root):
             <orderEntry type="inheritedJdk"/><orderEntry type="sourceFolder" forTests="false"/>
             {orders.get(module, "")}
           </component></module>""")
-        for folder, suffix in (("code", "Api"), ("checks", "Spec")):
-            name = module.capitalize() + suffix
-            types.append("graph." + name)
-            write(root / module / folder / f"graph/{name}.java",
-                  f"package graph; public class {name} {{ public int size() {{return 1;}} }}")
-            if module in orders:
-                queries.append(f"{module}/{folder}/probe/Use{name}.java")
     write(root / ".idea/modules.xml", '<project version="4"><component name="ProjectModuleManager"><modules>'
           + "".join(nodes) + "</modules></component></project>")
-    write(root / "app/code/ignored/Excluded.java", "package graph; public class Excluded {}")
-    write(root / "module-checks.txt", "\n".join(queries))
-    for path in queries:
-        body = "".join(f"    {t} f{i};\n" for i, t in enumerate(types))
-        write(root / path, f"package probe;\nclass {Path(path).stem} {{\n{body}}}\n")
+    probes(root, names, orders, jars, "app/code/ignored/Excluded.java")
 
 
 def compile_live(root, docs):
@@ -121,19 +129,7 @@ def compile_live(root, docs):
         sp.run(["java", "-cp", classpath, "Run"], check=True)
 
 
-def live(client, root, run):
-    api = root / "core/code/graph/CoreApi.java"
-    app = root / "app/code/Main.java"
-    check = root / "app/checks/Check.java"
-    code = "class Main { int n = new graph.CoreApi().measure(); String s = new dep.PublicLib().label(); }"
-    cases = {api: api.read_text().replace("size", "measure"), app: code, check: code.replace("Main", "Check")}
-    cases[root / "app/code/KotlinClient.kt"] = "fun read(c: graph.CoreApi) = c.measure()"
-    cases[root / "app/checks/ScalaClient.scala"] = "object ScalaClient { def read(c: graph.CoreApi) = c.measure() }"
-    docs = Buffers(client, {p.as_uri(): s for p, s in cases.items()})
-    for path in cases:
-        assert not [d for d in client.diagnostics(path.as_uri()) if d["severity"] == 1]
-    docs.refactor("textDocument/rename", api.as_uri(), "measure", newName="units")
-    assert all(docs.docs[p.as_uri()] == s.replace("measure", "units") for p, s in cases.items())
+def update(client, root, app):
     module = root / "core/core.iml"
     initial = module.read_text()
     # Export an additional dependency from the module. No source file has been saved.
@@ -151,6 +147,22 @@ def live(client, root, run):
     assert not model(client, root / "other/code/graph/OtherApi.java")["incomplete"]
     descriptor.write_text(library)
     wait_for(client, lambda: model(client, app, "dep.PublicLib")["origin"] == "unmanaged")
+
+
+def live(client, root, run, refresh=update):
+    api = root / "core/code/graph/CoreApi.java"
+    app = root / "app/code/Main.java"
+    check = root / "app/checks/Check.java"
+    code = "class Main { int n = new graph.CoreApi().measure(); String s = new dep.PublicLib().label(); }"
+    cases = {api: api.read_text().replace("size", "measure"), app: code, check: code.replace("Main", "Check")}
+    cases[root / "app/code/KotlinClient.kt"] = "fun read(c: graph.CoreApi) = c.measure()"
+    cases[root / "app/checks/ScalaClient.scala"] = "object ScalaClient { def read(c: graph.CoreApi) = c.measure() }"
+    docs = Buffers(client, {p.as_uri(): s for p, s in cases.items()})
+    for path in cases:
+        assert not [d for d in client.diagnostics(path.as_uri()) if d["severity"] == 1]
+    docs.refactor("textDocument/rename", api.as_uri(), "measure", newName="units")
+    assert all(docs.docs[p.as_uri()] == s.replace("measure", "units") for p, s in cases.items())
+    refresh(client, root, app)
     for path in cases.keys() - {api}:
         where = at(path.as_uri(), docs.docs[path.as_uri()], "units")
         loc = client.call("textDocument/definition", where)
@@ -160,7 +172,31 @@ def live(client, root, run):
         compile_live(root, cases)
         compile_live(root, {path: docs.docs[path.as_uri()] for path in cases})
         print("Java, Kotlin and Scala compiled and ran before and after the cross-module rename")
-    print("Cross-module rename, export changes, missing library recovery and live overlays passed")
+    print("Cross-module rename, export changes, missing dependency recovery and live overlays passed")
+
+
+def resolutions(client, root, build, rows):
+    errors = []
+    for row in rows:
+        path, name, result = row.split("\t")
+        doc = root / path
+        code = doc.read_text()
+        status = model(client, doc, name)
+        assert status["build"] == build and not status["incomplete"], status
+        assert status["release"] == (11 if path.startswith("core/") else 21)
+        assert status["scope"] == ("test" if "/checks/" in path else "main")
+        pos = at(doc.as_uri(), code, code.index(name) + name.rindex(".") + 1)
+        loc = client.call("textDocument/definition", pos)
+        if (result != "-") != bool(status["origin"]) or bool(loc) != (result != "-"):
+            errors.append((path, name, result, status["origin"], loc))
+        elif status["source"]:
+            assert loc == status["source"], (loc, status)
+        elif loc:
+            dest = Path(unquote(urlparse(loc["uri"]).path))
+            assert dest.name == name.split(".")[-1] + ".java" and not dest.stat().st_mode & 0o222
+            assert ("// attached" in dest.read_text()) == (name == "dep.PublicLib")
+    assert not errors, (len(errors), errors[:12])
+    print(f"Matched {len(rows)} {build} module resolutions and definitions")
 
 
 def verify(root, cache, run):
@@ -169,28 +205,7 @@ def verify(root, cache, run):
     options = {"trusted": False, "offline": True}
     with Lsp(root=root, cache=cache, options=options, caps=caps) as client:
         client.ready()
-        errors = []
-        rows = (EDITOR / "modules.tsv").read_text().splitlines()
-        for row in rows:
-            path, name, result = row.split("\t")
-            doc = root / path
-            code = doc.read_text()
-            status = model(client, doc, name)
-            assert status["build"] == "IntelliJ" and not status["incomplete"], status
-            assert status["release"] == (11 if path.startswith("core/") else 21)
-            assert status["scope"] == ("test" if "/checks/" in path else "main")
-            pos = at(doc.as_uri(), code, code.index(name) + name.index(".") + 1)
-            loc = client.call("textDocument/definition", pos)
-            if (result != "-") != bool(status["origin"]) or bool(loc) != (result != "-"):
-                errors.append((path, name, result, status["origin"], loc))
-            elif status["source"]:
-                assert loc == status["source"], (loc, status)
-            elif loc:
-                dest = Path(unquote(urlparse(loc["uri"]).path))
-                assert dest.name == name.split(".")[-1] + ".java" and not dest.stat().st_mode & 0o222
-                assert ("// attached" in dest.read_text()) == (name == "dep.PublicLib")
-        assert not errors, (len(errors), errors[:12])
-        print(f"Matched {len(rows)} IntelliJ module resolutions and definitions")
+        resolutions(client, root, "IntelliJ", (EDITOR / "modules.tsv").read_text().splitlines())
         live(client, root, run)
 
 

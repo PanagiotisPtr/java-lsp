@@ -1,0 +1,14 @@
+app/code/probe/UseAppApi.java	PublicLib DeepLib AppApi CoreApi BaseApi DeepApi
+app/checks/probe/UseAppSpec.java	PublicLib TestLib DeepLib AppTest AppApi AppSpec CoreApi CoreSpec BaseApi BaseSpec DeepApi DeepSpec OptionalApi OptionalSpec TestkitApi TestkitSpec
+core/code/probe/UseCoreApi.java	PublicLib PrivateLib DeepLib CoreApi BaseApi DeepApi HiddenApi
+core/checks/probe/UseCoreSpec.java	PublicLib PrivateLib TestLib DeepLib CoreApi CoreSpec BaseApi BaseSpec DeepApi DeepSpec HiddenApi HiddenSpec TestkitApi TestkitSpec
+base/code/probe/UseBaseApi.java	DeepLib BaseApi DeepApi
+base/checks/probe/UseBaseSpec.java	DeepLib BaseApi BaseSpec DeepApi DeepSpec
+limited/code/probe/UseLimitedApi.java	PublicLib DeepLib CoreApi BaseApi LimitedApi DeepApi
+limited/checks/probe/UseLimitedSpec.java	PublicLib DeepLib CoreApi BaseApi LimitedApi LimitedSpec DeepApi
+consumer/code/probe/UseConsumerApi.java	PublicLib DeepLib CoreApi BaseApi LimitedApi ConsumerApi DeepApi
+consumer/checks/probe/UseConsumerSpec.java	PublicLib DeepLib CoreApi BaseApi LimitedApi LimitedSpec ConsumerApi ConsumerSpec DeepApi
+tests/code/probe/UseTestsApi.java	TestsApi
+tests/checks/probe/UseTestsSpec.java	PublicLib DeepLib CoreApi BaseApi TestsApi TestsSpec DeepApi
+diamond/code/probe/UseDiamondApi.java	PublicLib DeepLib CoreApi BaseApi LimitedApi DiamondApi DeepApi
+diamond/checks/probe/UseDiamondSpec.java	PublicLib DeepLib CoreApi BaseApi BaseSpec LimitedApi LimitedSpec DiamondApi DiamondSpec DeepApi DeepSpec

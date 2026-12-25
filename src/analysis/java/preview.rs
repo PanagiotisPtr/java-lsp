@@ -6,7 +6,7 @@ use crate::binary::{BinaryClass, descriptor};
 impl World {
     pub(in crate::analysis) fn preview_enabled(&self, uri: &str) -> bool {
         self.target(uri).map_or(self.preview, |t| {
-            t.set.preview || t.build.is_none() && self.preview
+            t.set.preview || t.build().is_none() && self.preview
         })
     }
 }
