@@ -60,7 +60,7 @@ For an installed executable on `PATH`, point the runtime path at the extracted `
 | Project | Automatic import |
 | --- | --- |
 | Gradle, Groovy or Kotlin DSL | Exports source sets, compiler settings, toolchains and ordered classpaths. Links outputs from included builds to live source sets on clean checkouts, including test fixtures. |
-| Maven | Reads the effective project model and dependency trees. Resolves external JARs and connects reactor modules through source dependencies. When Maven identifies missing artifacts, the server retries just the affected classpaths with those entries omitted. |
+| Maven | Reads the effective model and dependency trees. Selects [JDK toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains.html) separately for main and test code. Resolves external JARs and connects reactor modules through source dependencies. When Maven identifies missing artifacts, the server retries just the affected classpaths with those entries omitted. |
 | sbt | Queries build targets, Java compiler options and classpaths over BSP using an existing descriptor or `sbt -bsp`. Falls back to exported compile and test classpaths. |
 
 For [IntelliJ projects](https://www.jetbrains.com/help/idea/creating-and-managing-modules.html) without a build, the server reads `.idea/modules.xml`, `.iml` files and project libraries. It keeps main and test code separate and follows exported module dependencies. An IDE installation is optional.

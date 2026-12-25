@@ -13,6 +13,17 @@ impl Folder {
         let mut dirs = BTreeSet::new();
         let mut blocked = BTreeSet::new();
         for t in &self.targets {
+            // Track exact custom settings names even if the client only
+            // watches source files. Monitor the parent to see atomic saves.
+            if root.trust == Some(true) {
+                for file in &t.set.config_files {
+                    if let Some(dir) = file.parent().filter(|p| p.parent().is_some() && p.is_dir())
+                    {
+                        self.watches.entry(dir.to_owned()).or_insert(Watch::Build);
+                        self.watches.entry(file.clone()).or_insert(Watch::Input);
+                    }
+                }
+            }
             let module = &t.set.dir;
             if module.starts_with(&root.path) {
                 continue;

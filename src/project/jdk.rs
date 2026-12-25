@@ -15,11 +15,19 @@ pub fn version(value: &str) -> Option<u8> {
         .ok()?;
     (6..=35).contains(&v).then_some(v)
 }
+pub(crate) fn jdk_metadata(home: &Path) -> Option<String> {
+    let file = home.join("release");
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > 256 * 1024 {
+        return None;
+    }
+    fs::read_to_string(file).ok()
+}
 pub fn jdk_version(home: &Path) -> Option<u8> {
     if home.join("jre/lib/rt.jar").is_file() {
         return Some(8);
     }
-    let metadata = fs::read_to_string(home.join("release")).ok()?;
+    let metadata = jdk_metadata(home)?;
     metadata
         .lines()
         .find_map(|s| version(s.strip_prefix("JAVA_VERSION=")?))
@@ -129,6 +137,24 @@ pub fn select_home(target: Option<u8>) -> Option<PathBuf> {
             fallback.get_or_insert(home);
         }
     }
+    let others = installations(target);
+    let installed = others
+        .into_iter()
+        .filter(|h| valid(h))
+        .filter_map(|h| Some((jdk_version(&h)?, h)));
+    let mut newest = None;
+    for (release, home) in installed {
+        if Some(release) == target {
+            return Some(home);
+        }
+        if Some(release) > target && newest.as_ref().is_none_or(|(v, _)| release > *v) {
+            newest = Some((release, home));
+        }
+    }
+    fallback.or_else(|| newest.map(|(_, h)| h))
+}
+
+pub(crate) fn installations(target: Option<u8>) -> Vec<PathBuf> {
     let mut others = vec![];
     if let Some(path) = env::var_os("PATH") {
         for dir in env::split_paths(&path).filter(|dir| dir.is_absolute()) {
@@ -142,12 +168,16 @@ pub fn select_home(target: Option<u8>) -> Option<PathBuf> {
     let mut dirs = vec![
         PathBuf::from("/Library/Java/JavaVirtualMachines"),
         PathBuf::from("/usr/lib/jvm"),
+        PathBuf::from("/usr/jdk"),
+        PathBuf::from("/usr/java"),
         PathBuf::from("/usr/local/lib/jvm"),
         PathBuf::from("/opt/java"),
     ];
     let user = env::var_os("HOME").map(PathBuf::from);
     if let Some(home) = &user {
         dirs.push(home.join("Library/Java/JavaVirtualMachines"));
+        dirs.push(home.join(".jdks"));
+        dirs.push(home.join(".m2/jdks"));
     }
     for (variable, default, path) in [
         ("SDKMAN_DIR", ".sdkman", "candidates/java"),
@@ -181,20 +211,7 @@ pub fn select_home(target: Option<u8>) -> Option<PathBuf> {
     for dir in dirs {
         others.extend(entries(&dir).into_iter().map(bundle));
     }
-    let installed = others
-        .into_iter()
-        .filter(|h| valid(h))
-        .filter_map(|h| Some((jdk_version(&h)?, h)));
-    let mut newest = None;
-    for (release, home) in installed {
-        if Some(release) == target {
-            return Some(home);
-        }
-        if Some(release) > target && newest.as_ref().is_none_or(|(v, _)| release > *v) {
-            newest = Some((release, home));
-        }
-    }
-    fallback.or_else(|| newest.map(|(_, h)| h))
+    others
 }
 
 pub fn platform(home: &Path, release: u8) -> Vec<PathBuf> {

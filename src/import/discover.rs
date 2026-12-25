@@ -14,6 +14,7 @@ pub fn input(path: &Path) -> bool {
             name,
             "pom.xml"
                 | "settings.xml"
+                | "toolchains.xml"
                 | "gradlew"
                 | "mvnw"
                 | "maven.config"
@@ -143,7 +144,13 @@ impl Plan {
                 &["gradle.properties", "init.gradle", "init.gradle.kts"],
             ),
             Build::Maven => (
-                &["MAVEN_HOME", "MAVEN_OPTS", "MAVEN_ARGS"],
+                &[
+                    "MAVEN_HOME",
+                    "MAVEN_OPTS",
+                    "MAVEN_ARGS",
+                    "JAVA_TOOL_OPTIONS",
+                    "JDK_JAVA_OPTIONS",
+                ],
                 &["settings.xml", "toolchains.xml"],
             ),
             Build::Sbt => (
@@ -164,6 +171,19 @@ impl Plan {
                     &cache::stamp(&home.join(name))
                         .unwrap_or_default()
                         .to_le_bytes(),
+                );
+            }
+        }
+        for set in model.into_iter().flatten() {
+            for path in &set.config_files {
+                hash.update(path.as_os_str().as_encoded_bytes());
+                hash.update(&cache::stamp(path).unwrap_or_default().to_le_bytes());
+            }
+            for key in &set.config_env {
+                hash.update(key.as_bytes());
+                hash.update(
+                    blake3::hash(std::env::var_os(key).unwrap_or_default().as_encoded_bytes())
+                        .as_bytes(),
                 );
             }
         }
@@ -241,7 +261,7 @@ impl Plan {
     fn location(&self) -> Option<(PathBuf, u64)> {
         let key = cache::hash((&self.root, self.kind));
         Some((
-            cache::subdir("models-v6")?.join(format!("{key:016x}.idx")),
+            cache::subdir("models-v7")?.join(format!("{key:016x}.idx")),
             key,
         ))
     }

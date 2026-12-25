@@ -11,6 +11,7 @@ use crate::{
     text::{Lang, Text},
 };
 pub use jdk::{VERSION_FILES, jdk_version, platform, release_hint, select_home, version};
+pub(crate) use jdk::{installations, jdk_metadata};
 pub use metadata::Access;
 use rayon::prelude::*;
 use std::{

@@ -113,6 +113,7 @@ impl Root {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Watch {
+    Input,
     Build,
     Sources,
     Classes,

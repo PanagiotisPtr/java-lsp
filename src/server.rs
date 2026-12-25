@@ -294,7 +294,7 @@ impl Server<'_> {
               {"globPattern":"**/.idea/{modules,misc}.xml"},
               {"globPattern":"**/.idea/libraries/*.xml"},
               {"globPattern":"**/*.{java,kt,scala,jar,sbt,groovy,gradle,gradle.kts,lockfile,toml}"},
-              {"globPattern":"**/{pom.xml,settings.xml,gradle.properties,gradle-wrapper.properties,maven-wrapper.properties,build.properties,maven.config,jvm.config,extensions.xml,gradlew,mvnw,verification-metadata.xml,.classpath,.project,.java-version,.sdkmanrc,.tool-versions,sbt.json}"}
+              {"globPattern":"**/{pom.xml,settings.xml,toolchains.xml,gradle.properties,gradle-wrapper.properties,maven-wrapper.properties,build.properties,maven.config,jvm.config,extensions.xml,gradlew,mvnw,verification-metadata.xml,.classpath,.project,.java-version,.sdkmanrc,.tool-versions,sbt.json}"}
             ]);
             self.send(Request::new("java-lsp/register".to_owned().into(),"client/registerCapability".into(),
                 json!({"registrations":[{"id":"java-lsp/watch","method":"workspace/didChangeWatchedFiles","registerOptions":{"watchers":watchers}}]})))?;
@@ -337,6 +337,7 @@ impl Server<'_> {
                     && !e.kind.is_access()
                     && e.paths.iter().any(|p| {
                         workspace::watch(p)
+                            || tracked.get(p) == Some(&Watch::Input)
                             || tracked.get(p) == Some(&Watch::Classes) && e.kind.is_remove()
                             || p.parent().is_some_and(|d| tracked.contains_key(d))
                                 && p.is_dir()
@@ -356,6 +357,9 @@ impl Server<'_> {
             return;
         };
         paths.retain(|p, kind| {
+            if *kind == Watch::Input {
+                return true;
+            }
             let mode = if *kind != Watch::Build {
                 RecursiveMode::Recursive
             } else {

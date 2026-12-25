@@ -39,6 +39,8 @@ python3 tests/tools/discovery.py
 python3 tests/tools/idea_modules.py --run
 python3 tests/tools/maven_builds.py
 python3 tests/tools/maven_builds.py --offline
+python3 tests/tools/maven_toolchains.py
+python3 tests/tools/maven_toolchains.py --offline
 python3 tests/tools/managed_sources.py
 python3 tests/tools/sbt_builds.py
 python3 tests/tools/sbt_builds.py --offline
@@ -56,6 +58,8 @@ python3 tests/tools/navigation.py
 `discovery.py` checks three sibling projects with same-named Java classes, different local JAR APIs and separate version pins. The VS Code Java fixture changes settings and external libraries in place, checks glob ordering and exclusions, opens an unsaved source root and resolves a custom source archive. It verifies build and explicit classpath precedence, output filtering, trust revocation and symlink protection. The headless Neovim workflow opens a checkout with spaces, brackets and Unicode in its name. An Eclipse workspace checks a custom test source directory before it exists on disk, a missing test library and a local source attachment. A second project covers a Maven classpath variable, a linked directory, an absolute JAR, changes of trust, replacement of an external JAR, fresh source positions and an attempted symlink escape. A compiled directory case checks an explicit classpath, an Eclipse attachment, Gradle import, nested classes, generic signatures and removal and recreation during a clean build. The script also uses the installed Gradle offline. It imports a clean three-build composite with separate releases, test fixtures and a custom source root. It tests navigation and a live producer edit, restarts from cache, breaks the included build and then recovers with a changed Java release. A sibling checkout tests trust on cached imports, source navigation, build and source edits outside the workspace, a source directory created after import and dependency removal. A separate case checks production diagnostics and test navigation when test artifacts are missing, automatic recovery using a local Maven repository and isolation from a broken nested build.
 
 To repeat the completion stress test on another project, set `SPARK_PROJECT` to the absolute path of an unmanaged workspace with Spark SQL dependencies in `lib` or `.classpath`. Otherwise it uses the pinned Spark 4 classpath. Neovim runs without a user configuration. Its test includes Spark when those dependencies are present.
+
+For `maven_toolchains.py`, set `JDK11`, `JDK17` and `JDK25` to those JDK homes and run Maven with `JAVA_HOME` on JDK 21. Run the online test first to cache the plugins. The eight projects compare the model with Maven’s compiler logs, generated class versions and two expected failures. They cover user and global toolchains, per-execution overrides, runtime and installed JDK selection, a Java 11 API diagnostic in an unsaved file, atomic replacement of an external configuration file, trust and cache invalidation.
 
 `maven_builds.py` compares a clean quiet reactor with real Maven compilation. It checks a profile switch, custom and extra source roots, independent test releases, a runtime JAR and a dependency on a sibling’s test JAR. It uses an isolated Maven repository under `target/matrix/repo` and checks recovery after a missing test dependency appears. Run it online once to populate the plugin cache before the offline pass.
 

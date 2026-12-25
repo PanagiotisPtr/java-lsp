@@ -76,6 +76,10 @@ pub struct SourceSet {
     pub kotlin_module: Option<String>,
     pub kotlin_flags: Vec<String>,
     pub preview: bool,
+    // Settings chosen by the launcher (possibly outside the checkout).
+    // Only paths and names are persistent, never settings or values.
+    pub config_files: Vec<PathBuf>,
+    pub config_env: Vec<String>,
 }
 pub type Model = Vec<SourceSet>;
 
@@ -164,7 +168,15 @@ fn targets(root: &Path, kind: Build, mut sets: Model, trusted: bool) -> Result<V
         let home = set
             .jdk
             .take()
-            .filter(|h| project::jdk_version(h).is_some_and(|v| set.release.is_none_or(|r| v >= r)))
+            .filter(|h| {
+                let usable =
+                    project::jdk_version(h).is_some_and(|v| set.release.is_none_or(|r| v >= r));
+                if !usable {
+                    set.unresolved
+                        .push("Configured JDK cannot provide the requested Java release".into());
+                }
+                usable
+            })
             .or_else(|| {
                 homes
                     .entry(set.release)

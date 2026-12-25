@@ -1,9 +1,11 @@
 //! Collect the effective reactor and its mediated dependency trees. Resolving
 //! an ordinary sibling with build-classpath before packaging it fails, so use
 //! workspace edges for reactor artifacts and isolated POMs for external JARs.
+mod toolchains;
 use super::*;
 use roxmltree::{Document, Node};
 use std::fmt::Write;
+use toolchains::Toolchains;
 
 const HELP: &str = "org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom";
 const TREE: &str = "org.apache.maven.plugins:maven-dependency-plugin:3.7.0:tree";
@@ -46,8 +48,7 @@ fn coord(v: &Value) -> String {
     )
 }
 
-fn trees(log: &Path) -> Result<HashMap<String, Value>> {
-    let lines = fs::read_to_string(log)?;
+fn trees(lines: &str) -> HashMap<String, Value> {
     let mut tree = String::new();
     let mut results = HashMap::new();
     for line in lines.lines() {
@@ -67,7 +68,7 @@ fn trees(log: &Path) -> Result<HashMap<String, Value>> {
             tree.clear()
         }
     }
-    Ok(results)
+    results
 }
 
 fn module_dir(p: Node<'_, '_>, root: &Path) -> Option<PathBuf> {
@@ -93,7 +94,14 @@ fn module_dir(p: Node<'_, '_>, root: &Path) -> Option<PathBuf> {
 
 // Effective POM executions already include inherited plugin configuration.
 // Test compilation may override main language flags inside default-testCompile.
-fn compiler(p: Node<'_, '_>, plugin: Option<Node<'_, '_>>, set: &mut SourceSet, test: bool) {
+fn compiler(
+    p: Node<'_, '_>,
+    build: Node<'_, '_>,
+    plugin: Option<Node<'_, '_>>,
+    set: &mut SourceSet,
+    test: bool,
+    tools: &Toolchains,
+) {
     let conf = plugin.and_then(|m| child(m, "configuration"));
     let goal = if test { "testCompile" } else { "compile" };
     let execution = plugin
@@ -152,9 +160,13 @@ fn compiler(p: Node<'_, '_>, plugin: Option<Node<'_, '_>>, set: &mut SourceSet, 
     {
         set.jdk = Some(path.into());
     }
+    let selector = execution
+        .and_then(|c| child(c, "jdkToolchain"))
+        .or_else(|| conf.and_then(|c| child(c, "jdkToolchain")));
+    tools.select(build, selector, set);
 }
 
-fn source_set(p: Node<'_, '_>, dir: &Path, test: bool) -> Option<SourceSet> {
+fn source_set(p: Node<'_, '_>, dir: &Path, test: bool, tools: &Toolchains) -> Option<SourceSet> {
     let scope = if test { "test" } else { "main" };
     let build = child(p, "build")?;
     let key = |normal, tests| if test { tests } else { normal };
@@ -191,7 +203,7 @@ fn source_set(p: Node<'_, '_>, dir: &Path, test: bool) -> Option<SourceSet> {
     let javac = plugins
         .clone()
         .find(|&n| text(n, "artifactId") == Some("maven-compiler-plugin"));
-    compiler(p, javac, &mut set, test);
+    compiler(p, build, javac, &mut set, test, tools);
     for plugin in plugins {
         let id = text(plugin, "artifactId")?;
         if id == "kotlin-maven-plugin" {
@@ -488,6 +500,10 @@ pub(super) fn maven(root: &Path, tmp: &Path, offline: bool) -> Result<Model> {
     let effective = tmp.join("effective.xml");
     let log = tmp.join("reactor.log");
     run(command(root, offline)
+        // The launcher has already resolved wrapper flags, -t, -gt and
+        // alternative settings. Request their paths, not a settings dump.
+        .args(["-V", "-Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.MavenCli=debug",
+            "-Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.configuration.SettingsXmlConfigurationProcessor=debug"])
         .arg(HELP)
         .arg(format!("-Doutput={}", effective.display()))
         // A project may set -q in .mvn/maven.config. Keep the structured
@@ -498,8 +514,10 @@ pub(super) fn maven(root: &Path, tmp: &Path, offline: bool) -> Result<Model> {
             "-Dorg.slf4j.simpleLogger.log.org.apache.maven.plugins.dependency=info",
         ])
         .stdout(fs::File::create(&log)?))?;
-    let trees = trees(&log)?;
+    let output = fs::read_to_string(log)?;
+    let trees = trees(&output);
     let text_xml = fs::read_to_string(&effective)?;
+    let tools = Toolchains::read(root, &output, &text_xml);
     let doc = Document::parse(&text_xml)?;
     let projects: Vec<_> = doc
         .root_element()
@@ -521,7 +539,7 @@ pub(super) fn maven(root: &Path, tmp: &Path, offline: bool) -> Result<Model> {
         let tree = trees.get(&id).ok_or("Missing module dependency tree")?;
         let repositories = child(p, "repositories").map_or("", |n| &text_xml[n.range()]);
         for test in [false, true] {
-            let mut set = source_set(p, dir, test).ok_or("Missing Maven source roots")?;
+            let mut set = source_set(p, dir, test, &tools).ok_or("Missing Maven source roots")?;
             let deps = dependencies(tree, &reactor, &mut set);
             for d in child(p, "dependencies")
                 .into_iter()
@@ -541,6 +559,7 @@ pub(super) fn maven(root: &Path, tmp: &Path, offline: bool) -> Result<Model> {
             sets.push(set);
         }
     }
+    tools.record(&mut sets);
     classpaths(root, tmp, offline, &mut sets, fetch)?;
     Ok(sets)
 }
