@@ -105,6 +105,14 @@ impl World {
         if let Some(packages) = self.with_names(f, |n| n.packages.clone()).flatten() {
             return Some(packages);
         }
+        let packages = Arc::new(self.module_packages(f, true));
+        self.with_names(f, |n| n.packages = Some(packages.clone()));
+        Some(packages)
+    }
+
+    // Only the missing-requires fix can consider imports that are not
+    // currently readable. It still checks exports and the transitive graph.
+    pub(super) fn module_packages(&self, f: &File, readable: bool) -> Packages {
         let modules: BTreeMap<_, _> = self
             .available_modules(f)
             .map(|m| (m.name.as_str(), m))
@@ -114,7 +122,10 @@ impl World {
         let mut seen = BTreeSet::new();
         // Claim shared packages for the implicit java.base import first.
         for via in f.module_imports() {
-            let Some(root) = modules.get(via).filter(|m| self.reads_module(f, m)) else {
+            let Some(root) = modules
+                .get(via)
+                .filter(|m| self.reads_module(f, m) == readable)
+            else {
                 continue;
             };
             let mut queue = vec![*root];
@@ -146,9 +157,7 @@ impl World {
                 }
             }
         }
-        let packages = Arc::new(packages);
-        self.with_names(f, |n| n.packages = Some(packages.clone()));
-        Some(packages)
+        packages
     }
 
     pub(super) fn module_class(&self, f: &File, short: &str) -> Option<String> {

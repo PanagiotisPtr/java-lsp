@@ -1544,3 +1544,53 @@ class Demo {
         c.shutdown();
     }
 }
+
+#[test]
+#[ignore = "uses the installed JDK platform modules"]
+fn requires_fix_preserves_qualified_exports_and_refuses_cycles() {
+    let mut c = Client::init(json!({"initializationOptions":{"release":17}}));
+    c.ready();
+    let module = "file:///example/module-info.java";
+    let library = "file:///lib/module-info.java";
+    let app = "module demo { }";
+    let src = "package demo; class App { Account value; }";
+    c.open(module, app);
+    c.open(library, "module accounting { exports api to demo; }");
+    c.open(
+        "file:///lib/api/Account.java",
+        "package api; public class Account {}",
+    );
+    c.open(J, src);
+    let suggestions = |c: &mut Client| {
+        actions(c, J, src, "Account", "quickfix")
+            .into_iter()
+            .filter(|a| a["title"].as_str().unwrap().starts_with("Add 'requires"))
+            .collect::<Vec<_>>()
+    };
+    let fixes = suggestions(&mut c);
+    assert_eq!(fixes.len(), 1, "{fixes:?}");
+    let edits = &fixes[0]["edit"]["changes"];
+    assert_eq!(
+        apply(app, &edits[module]),
+        "module demo { requires accounting; }"
+    );
+    assert!(apply(src, &edits[J]).contains("import api.Account;"));
+    for (n, decl) in [
+        "module accounting { exports api to other; }",
+        "module accounting { requires demo; exports api; }",
+        "module accounting { opens api to demo; }",
+    ]
+    .iter()
+    .enumerate()
+    {
+        c.change(library, n as i32 + 2, json!([{"text":decl}]));
+        assert!(suggestions(&mut c).is_empty(), "{decl}");
+    }
+    c.change(
+        library,
+        5,
+        json!([{"text":"module accounting { exports api; }"}]),
+    );
+    assert_eq!(suggestions(&mut c).len(), 1);
+    c.shutdown()
+}

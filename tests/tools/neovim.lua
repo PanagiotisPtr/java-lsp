@@ -259,6 +259,30 @@ class Casts {
   vim.cmd("JavaLspUndo")
   assert(content(cast) == casts)
   print("Pattern variable preview, cancellation, navigation and undo passed")
+
+  local declaration = "module jdbc.client {\n    // keep this comment\n}"
+  local usage = "package jdbc;\nclass Pool { Connection connection; }"
+  local descriptor = open("jdbc/module-info.java", "java", declaration)
+  local pool = open("jdbc/jdbc/Pool.java", "java", usage)
+  assert(ready(descriptor).id == c.id and ready(pool).id == c.id)
+  local function propose_module()
+    choose(pool, "Connection", "Add 'requires java.sql' to module 'jdbc.client' and import java.sql.Connection")
+    includes(0,"requires java.sql;")
+    includes(0,"import java.sql.Connection;")
+  end
+  propose_module()
+  press("q")
+  assert(content(pool) == usage and content(descriptor) == declaration)
+  propose_module()
+  press("a")
+  includes(descriptor,"// keep this comment\n    requires java.sql;")
+  includes(pool,"import java.sql.Connection;")
+  cursor(pool, "Connection connection")
+  local connection = query(c, "textDocument/definition", vim.lsp.util.make_position_params(0, "utf-16"), pool)
+  assert(vim.uri_to_fname(connection.uri):match("/Connection.java$"), vim.inspect(connection))
+  vim.cmd("JavaLspUndo")
+  assert(content(pool) == usage and content(descriptor) == declaration)
+  print("Java module and import preview, cancellation, navigation and undo passed")
   local rewrites = [[package demo;
 import java.util.function.Function;
 class Pipeline {

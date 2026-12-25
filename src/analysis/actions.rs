@@ -191,6 +191,7 @@ impl World {
             return Ok(self.action_list(f, actions));
         }
         let mut words = BTreeMap::new();
+        let mut import_at_cursor = single;
         if single {
             for finding in self.inspect(f) {
                 if let Some(r) = t.bytes(&finding.note["range"])
@@ -217,8 +218,16 @@ impl World {
                 // A whole-document request must not run a compiler pass
                 // for every diagnostic. Always handle a focused request.
                 // Type creation is a fallback after checking legal imports.
-                if fixes < 12 && !(d["code"] == "J0100" && missing_kind(d) == Some("class")) {
-                    fixes += search.compiler_fixes(f, d, &diagnostics, &mut actions)?;
+                let missing = d["code"] == "J0100" && missing_kind(d) == Some("class");
+                if fixes < 12 && (!missing || self.module(&f.uri).is_some()) {
+                    // A blocked import is stronger evidence than an unrelated
+                    // accessible class of the same name.
+                    let before = actions.len();
+                    fixes += search.compiler_fixes(f, d, &diagnostics, &mut actions, missing)?;
+                    if missing && actions.len() != before {
+                        import_at_cursor &= region.start < r.start || region.start > r.end;
+                        continue;
+                    }
                 }
                 let action = match d["code"].as_str() {
                     Some("J0202") if message.contains("does not override abstract method") => {
@@ -275,7 +284,7 @@ impl World {
                 actions.push(json!({"title":"Insert missing semicolon","kind":"quickfix","diagnostics":[d],"isPreferred":true,"edit":self.edit_for(f,vec![t.edit(r,";")])}))
             }
         }
-        if single && let Some(i) = t.at(region.start) {
+        if import_at_cursor && let Some(i) = t.at(region.start) {
             words.entry(i).or_insert(None);
         }
         let mut seen = HashSet::new();
@@ -336,7 +345,7 @@ impl World {
                     && fixes < 12
                     && let Some(d) = java_type
                 {
-                    fixes += search.compiler_fixes(f, d, &diagnostics, &mut actions)?;
+                    fixes += search.compiler_fixes(f, d, &diagnostics, &mut actions, false)?;
                 }
                 let preferred = candidates.len() == 1;
                 for (name, edit) in candidates {

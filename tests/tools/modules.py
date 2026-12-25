@@ -140,15 +140,32 @@ def modular(tmp, jars):
         for n, (path, pattern) in enumerate(cases):
             new = files[path].replace(pattern, "")
             # Compile the negative on disk separately. The live server sees only unsaved changes.
-            shadow = tmp / "negative"
+            shadow = tmp / f"negative-{folder.name}-{n}"
             save(shadow, {**files, path: new})
-            run("javac", "-proc:none", "-d", tmp / f"bad{n}", "--module-path", libs,
+            run("javac", "-proc:none", "-d", tmp / f"bad-{folder.name}-{n}", "--module-path", libs,
                 "--module-source-path", ".", *files, cwd=shadow, fails=True)
             desc = (folder / path).as_uri()
             client.change(desc, new, n * 2 + 2)
             assert errors(client, uri), (path, new)
             blocked = "User" if path != APP else "Logger" if "java.sql" in pattern else "Group"
             assert not client.call("textDocument/definition", at(uri, code, blocked)), (new, blocked)
+            affected = [d for d in client.diagnostics(uri) if d["range"]["start"] == position(code, code.index(blocked))]
+            if path == MODEL:
+                assert affected
+                assert not any(a["title"].startswith("Add 'requires") for a in fixes(client, uri, affected[0]))
+            if path == APP:
+                missing = pattern.removeprefix("requires ").removesuffix(";")
+                for name in (("Group", "User") if blocked == "Group" else ("Logger",)):
+                    issue = next(d for d in client.diagnostics(uri) if d["range"]["start"] == position(code, code.index(name)))
+                    candidates = [a for a in fixes(client, uri, issue) if a["title"].startswith("Add 'requires")]
+                    assert len(candidates) == 1 and missing in candidates[0]["title"], (path, name, candidates)
+                    changes = candidates[0]["edit"]["changes"]
+                    assert list(changes) == [desc], changes
+                    fixed = apply_edits(new, changes[desc])
+                    assert fixed.count(pattern) == 1, fixed
+                save(shadow, {path: fixed})
+                run("javac", "-proc:none", "-d", tmp / f"fixed-{folder.name}-{n}", "--module-path", libs,
+                    "--module-source-path", ".", *files, cwd=shadow)
             client.change(desc, files[path], n * 2 + 3)
             assert not errors(client, uri), (path, errors(client, uri))
             assert target(client, uri, code, blocked)[0].name == blocked + ".java"
@@ -275,9 +292,82 @@ def programs(tmp):
     print(len(cases), "module import programs, two pre-25 release guards")
 
 
+def fixes(client, uri, line):
+    params = {"textDocument": {"uri": uri}, "range": line["range"],
+              "context": {"diagnostics": [line], "only": ["quickfix"]}}
+    return client.call("textDocument/codeAction", params)
+
+
+def repair(tmp):
+    cases = [
+        (9, "import java.sql.Connection;", "Connection.class", "interface java.sql.Connection"),
+        (11, "import java.sql.*;", "Driver.class", "interface java.sql.Driver"),
+        (17, "import static java.sql.Types.VARCHAR;", "VARCHAR", "12"),
+        (21, "", "java.sql.Connection.class", "interface java.sql.Connection"),
+        (21, "", "Connection.class", "interface java.sql.Connection"),
+        (25, "import module java.sql;", "Connection.class", "interface java.sql.Connection"),
+        (25, "import module java.sql;", "Logger.class", "class java.util.logging.Logger"),
+        (25, "", "DriverManager.class", "class java.sql.DriverManager"),
+    ]
+    total = 0
+    for i, (release, imports, expr, output) in enumerate(cases):
+        folder = tmp / f"repair{i}"
+        desc = ("module jdbc.client { }" if i % 2 else
+                "module jdbc.client {\r\n    // application\r\n    requires java.xml;\r\n}")
+        source = f"""package jdbc;
+{imports}
+public class Main {{
+    public static void main(String[] args) {{ System.out.print({expr}); }}
+}}
+"""
+        save(folder, {"module-info.java": desc, "jdbc/Main.java": source})
+        uri, module = (folder / "jdbc/Main.java").as_uri(), (folder / "module-info.java").as_uri()
+        run("javac", "-proc:none", "--release", str(release), "-d", "before",
+            "module-info.java", "jdbc/Main.java", cwd=folder, fails=True)
+        caps = {"workspace": {"workspaceEdit": {"documentChanges": True}}}
+        with Lsp(folder, {**OPTIONS, "release": release}, caps, tmp / "cache") as client:
+            client.ready()
+            client.open(uri, source)
+            if i % 2:
+                client.open(module, desc)
+            issues = [d for d in client.diagnostics(uri) if d["severity"] == 1]
+            assert issues, (i, source)
+            proposals = [fixes(client, uri, issue) for issue in issues]
+            for actions in proposals:
+                matches = [a for a in actions if a["title"].startswith("Add 'requires java.sql'")]
+                assert len(matches) == 1, (i, actions)
+                if imports:
+                    assert not any(a["title"].startswith(("Import ", "Add 'requires jdk.")) for a in actions), actions
+            action = next(a for a in proposals[0] if a["title"].startswith("Add 'requires java.sql'"))
+            docs = {uri: source, module: desc}
+            for change in action["edit"]["documentChanges"]:
+                path = change["textDocument"]["uri"]
+                assert change["textDocument"]["version"] == (None if path == module and i % 2 == 0 else 1)
+                docs[path] = apply_edits(docs[path], change["edits"])
+                if path == module and i % 2 == 0:
+                    client.open(path, docs[path])
+                else:
+                    client.change(path, docs[path], 2)
+            assert not errors(client, uri) and not errors(client, module), (i, docs, errors(client, uri))
+            assert "requires java.sql;" in docs[module] and docs[module].count("requires java.sql;") == 1
+            if i % 2 == 0:
+                assert "\r\n    // application\r\n    requires java.sql;\r\n    requires java.xml;" in docs[module]
+            if imports or expr.startswith("java."):
+                assert docs[uri] == source, docs[uri]
+            else:
+                assert "import java.sql." in docs[uri]
+            total += len(proposals)
+        save(folder, {"module-info.java": docs[module], "jdbc/Main.java": docs[uri]})
+        run("javac", "-proc:none", "--release", str(release), "-d", "after",
+            "module-info.java", "jdbc/Main.java", cwd=folder)
+        assert run("java", "-p", "after", "-m", "jdbc.client/jdbc.Main", cwd=folder) == output
+    print(len(cases), "module repairs compiled and executed from", total, "diagnostic sites")
+
+
 def main():
     with tempfile.TemporaryDirectory() as work:
         tmp = Path(work).resolve()
+        repair(tmp)
         compact(tmp)
         programs(tmp)
         modular(tmp, False)

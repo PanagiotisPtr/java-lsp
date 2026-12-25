@@ -6,6 +6,7 @@ mod declarations;
 pub(in crate::analysis) use declarations::default_value;
 mod invocation;
 mod modifiers;
+mod modules;
 mod new_type;
 mod statics;
 use super::{extract::node, *};
@@ -41,6 +42,7 @@ impl Search<'_> {
         diagnostic: &Value,
         diagnostics: &[Value],
         actions: &mut Vec<Value>,
+        existing_import: bool,
     ) -> Result<usize, &'static str> {
         let t = &f.text;
         if f.ver.is_none()
@@ -62,7 +64,11 @@ impl Search<'_> {
             fixes: vec![],
             diagnostics,
         };
+        if matches!(diagnostic["code"].as_str(), Some("J0100" | "J0102")) {
+            r.requires(&range, diagnostic, existing_import);
+        }
         match diagnostic["code"].as_str() {
+            _ if existing_import => (),
             Some("J0300")
                 if diagnostic["message"]
                     .as_str()
@@ -115,7 +121,9 @@ impl Search<'_> {
                 } else {
                     match actions::missing_kind(diagnostic) {
                         Some("class") => {
-                            r.new_type(at);
+                            if r.fixes.is_empty() {
+                                r.new_type(at);
+                            }
                         }
                         Some(kind) => {
                             r.missing_access(at);
