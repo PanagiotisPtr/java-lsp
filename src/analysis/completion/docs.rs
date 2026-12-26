@@ -27,11 +27,18 @@ impl World {
             return None;
         }
         let offset = usize::try_from(data[2].as_u64()?).ok()?;
-        Some((f, offset))
+        f.text
+            .source
+            .is_char_boundary(offset)
+            .then_some((f, offset))
     }
 
     fn completion_doc(&self, item: &Value) -> Option<String> {
         let (f, offset) = self.completion_source(item)?;
+        self.with_completion_view(f, offset, |w, f| w.item_doc(item, f, offset))?
+    }
+
+    fn item_doc(&self, item: &Value, f: &File, offset: usize) -> Option<String> {
         let t = &f.text;
         let before = t.source.get(..offset)?.trim_end_matches(ident);
         let at = t.index(before.len());

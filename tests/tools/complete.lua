@@ -22,6 +22,18 @@ end
 
 local cases = {
   -- Initial expression, menu label, expected result, optional keystrokes, import
+  { "case TUE|", "TUESDAY", "case TUESDAY", nil, nil, nil,
+    "class Demo { void f(java.time.DayOfWeek d){ switch(d) {", unfinished = true },
+  { "case TH|ING", "THURSDAY", "case THURSDAY", nil, nil, nil,
+    "class Demo { void f(java.time.DayOfWeek d){ switch(d) {", unfinished = true },
+  { "@Deprecated(fo|", "forRemoval = true", "@Deprecated(forRemoval = true", nil, nil, nil,
+    "class Demo {", unfinished = true },
+  { "@Deprecated(fo|", "forRemoval = true", "@Deprecated(fo", "<C-e>", nil, nil,
+    "class Demo {", unfinished = true },
+  { "return WE|", "WEDNESDAY", "return DayOfWeek.WEDNESDAY", nil, "java.time.DayOfWeek", nil,
+    "class Demo { java.time.DayOfWeek f(){", unfinished = true },
+  { "String local = te|", "text", "String local = text", nil, nil, nil,
+    "class Demo { void f(String text){", unfinished = true },
   { "s.sub|marine(1)", "substring", "s.substring(1)" },
   { "s.sub|marine /* keep */ (1)", "substring", "s.substring /* keep */ (1)" },
   { "s.str|anger", "strip", "s.strip()" },
@@ -87,6 +99,7 @@ local function test(i)
   local start = initial:find("|", 1, true) - 1
   if cases[i][7] then left, right = cases[i][7] .. "\n    ", "\n}" end
   if cases[i][8] then right = "\n} }" end
+  if cases[i].unfinished then right = "" end
   local code = left .. initial:gsub("|", "") .. right
   api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(code, "\n", { plain = true }))
   api.nvim_win_set_cursor(0, { cases[i][7] and 2 or 1, #left:match("[^\n]*$") + start })

@@ -43,6 +43,64 @@ pub(super) fn quality(label: &str, prefix: &str) -> Option<u8> {
 }
 
 impl File {
+    // Broken Java strings, text blocks and comments can turn into a
+    // sequence of identifiers in a recovered syntax tree. Check the prefix
+    // with the compiler lexer, including Java's Unicode escape translation.
+    fn unfinished_literal(&self, offset: usize) -> bool {
+        use ristretto_compiler::{DiagnosticBag, FileId, SourceVersion, lexer};
+        let prefix = &self.text.source[..offset];
+        if !prefix.contains(['"', '\'', '/', '\\']) {
+            return false;
+        }
+        let mut errors = DiagnosticBag::new();
+        let lexed = lexer::lex(FileId(0), prefix, SourceVersion::Java25, &mut errors);
+        lexed.trivia.last().is_some_and(|c| {
+            c.kind == lexer::TriviaKind::LineComment && c.range.end as usize == offset
+        }) || errors
+            .into_vec()
+            .iter()
+            .any(|d| d.span.range.end as usize == offset && d.message.starts_with("unclosed "))
+    }
+
+    // At EOF a missing brace can turn a whole class into an error node.
+    // Reconstruct only a trailing sequence of missing delimiters, keeping
+    // the cursor, the identifier being replaced and every declaration fixed.
+    fn completion_overlay(&self, offset: usize) -> Option<File> {
+        let t = &self.text;
+        let end = t.source.len() - t.source[offset..].trim_start_matches(ident).len();
+        let mut i = t.index(end);
+        let mut existing = String::new();
+        for j in i..t.tokens.len() {
+            match t.word(j) {
+                word @ (")" | "}" | "]") if existing.len() < 32 => existing.push_str(word),
+                ";" => (),
+                _ => return None,
+            }
+        }
+        let mut tail = String::new();
+        while i > 0 {
+            i -= 1;
+            match t.word(i) {
+                ")" | "]" | "}" => i = self.pair(i)?,
+                "(" => tail.push(')'),
+                "[" => tail.push(']'),
+                "{" => tail.push('}'),
+                _ => continue,
+            }
+            if tail.len() > 32 {
+                return None;
+            }
+        }
+        if tail.is_empty() || tail == existing {
+            return None;
+        }
+        if tail.starts_with('}') && t.source[end..].starts_with(';') {
+            tail.insert(0, ';');
+        }
+        let next = t.changes(&[json!({"range":t.span(end..t.source.len()),"text":tail})])?;
+        Some(File::parse(&self.uri, next, self.ver))
+    }
+
     fn enclosing_sites(&self, at: usize) -> impl Iterator<Item = (&str, bool)> {
         let t = &self.text;
         let initializer = || {
@@ -813,6 +871,34 @@ impl World {
     }
 
     pub(super) fn completion(&self, f: &File, offset: usize) -> Value {
+        self.with_completion_view(f, offset, |w, f| w.suggest(f, offset))
+            .unwrap_or_else(|| Items::default().finish(true, false))
+    }
+
+    fn with_completion_view<T>(
+        &self,
+        f: &File,
+        offset: usize,
+        query: impl FnOnce(&Self, &File) -> T,
+    ) -> Option<T> {
+        let t = &f.text;
+        if t.lang == Lang::Java && t.source.len() <= 192 * 1024 && !t.errors.is_empty() {
+            if f.unfinished_literal(offset) {
+                return None;
+            }
+            if let Some(closed) = f.completion_overlay(offset) {
+                // Temporary symbols must not displace live compiler views.
+                let mut overlay = self.clone();
+                overlay.java_cache = Arc::default();
+                let closed = Arc::new(closed);
+                overlay.insert(closed.clone());
+                return Some(query(&overlay, &closed));
+            }
+        }
+        Some(query(self, f))
+    }
+
+    fn suggest(&self, f: &File, offset: usize) -> Value {
         let t = &f.text;
         let head = &t.source[..offset];
         let before = head.trim_end_matches(ident);

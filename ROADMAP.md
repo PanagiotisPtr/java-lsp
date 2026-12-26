@@ -1,6 +1,6 @@
 # Implementation milestones
 
-The goal is fast, reliable Java code intelligence in a single native Rust process, with live Kotlin/JVM and Scala interoperability. IntelliJ IDEA is the comparison point for Java editing. The [compatibility report](docs/COMPATIBILITY.md) records the current scope of verification. The server is experimental. Passing individual workflows does not establish parity across an IDE.
+The goal is fast, reliable Java code intelligence in a single native Rust process, with live Kotlin/JVM and Scala interoperability. IntelliJ IDEA is the comparison point for everyday Java editing. The [compatibility report](docs/COMPATIBILITY.md) records the current scope of verification. The server is experimental. Passing individual workflows does not establish parity across an IDE.
 
 ## Architecture
 
@@ -26,8 +26,21 @@ Evidence refers to the source files and commands in the [test guide](tests/READM
 | M8 · Workspace edits | Rename, move and change signature across Java, Kotlin and Scala. Checks include overloaded and synthetic members, aliases, named arguments, overrides, conflicts, versions and file operation support. Recompile and run changed programs. | More control-flow, hierarchy and side-effect cases. Retain conservative refusals. |
 | M9 · Packaging | Local archives, checksums, installation, upgrade and rollback. Multi-root and offline tests. Both ARM64 environments pass the [performance checks](docs/BENCHMARKS.md). | Native Intel Mac validation, independent native Intel Linux verification and remaining compatibility findings before public distribution. |
 | M10 · Neovim | Shared root attachment, trust, progress, read-only dependency sources, refactoring previews, stale-edit checks and undo. Headless editor tests include the three-language rename and Spark navigation. | Broader editor configurations and filesystem behavior. |
-| M11 · Java intelligence | Versioned IDE comparisons, flow and resource checks, quick fixes, extraction, inlining, code generation, Lombok and Spring injection navigation. Compiled and executed transformation cases. | Extend the [workflow comparison](docs/COMPATIBILITY.md) for untested inspections and refactorings. |
+| M11 · Java intelligence | Versioned IDE comparisons, flow and resource checks, quick fixes, extraction, inlining, code generation, Lombok and Spring injection navigation. Compiled and executed transformation cases. | Recheck the [daily workflows](#daily-driver-acceptance) and document differences for the pinned IDE profile. |
 | M12 · Scala 3 | Version-specific syntax and resolution, metadata, givens, extensions, enums, opaque aliases, live and binary clients and cross-language renames. Scala 2 Spark checks retained. | Broader TASTy reconstruction, contextual resolution and advanced Scala 3 types. |
+
+## Daily-driver acceptance
+
+The release target is a developer using one server throughout a normal project session. Verify these workflows on a release build.
+
+- Open a clean checkout, grant or decline trust, reload with changed dependencies and restart offline. Check module, scope, version and classpath order in both production and tests. A failed import must preserve useful local editing.
+- Type incomplete Java, accept or cancel a completion, resolve an import, inspect a signature and navigate from a caller through multiple library declarations. Use the same classpath for each jump. Check the original source or a readable fallback.
+- Edit Java, Kotlin and Scala without saving. Check navigation, completion, diagnostics and references in both directions. Recheck the Spark workloads with Scala 2.12 and 2.13. Exercise the separate Scala 3 mode.
+- Rename, move, change a signature, extract, inline and generate code. Check overloads, inheritance, method references and conflicting edits. Verify version checks, preview, cancellation and undo. Recompile accepted changes and run behavior checks.
+- Verify representative inspections, data flow, quick fixes, Lombok members and Spring injection against the [versioned comparison](docs/COMPATIBILITY.md#intellij-idea-comparison). Keep the recorded differences visible. New inspection families, additional frameworks and exact menu ordering are follow-up work unless a required workflow fails.
+- Run the [performance checks](docs/BENCHMARKS.md), Neovim sessions and standalone installation, upgrade and rollback tests on the supported platform matrix. Report native and emulated runs separately.
+
+Treat incorrect bindings, unsafe edits, silent stale results, trust violations and regressions in these workflows as release blockers. Track optional coverage improvements separately.
 
 ## Release decisions
 

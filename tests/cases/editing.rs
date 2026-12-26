@@ -1828,3 +1828,132 @@ class Demo {
     );
     c.shutdown()
 }
+
+#[test]
+fn unfinished_java_completion_keeps_live_text_positions_and_docs() {
+    let mut c = Client::start(Value::Null, json!({"release":21,"trusted":false}));
+    c.open(J, "");
+    c.ready();
+    let mut version = 1;
+    let doc = json!({"textDocument":{"uri":J}});
+    for (sample, label) in [
+        (
+            "enum Mode { READ, WRITE } class Demo { void f(Mode m) { switch(m) { case R|",
+            "READ",
+        ),
+        (
+            "class Demo { void f(java.time.DayOfWeek d){ switch(d){ case |",
+            "TUESDAY",
+        ),
+        (
+            "class Demo { java.time.DayOfWeek f(){return T| // work in progress",
+            "TUESDAY",
+        ),
+        ("@Deprecated(fo|", "forRemoval = true"),
+        ("class Demo { @Deprecated(fo|\r\n}", "forRemoval = true"),
+        ("class Demo { @Deprecated(forRemoval = t|", "true"),
+        ("@java.lang.annotation.Retention(RU|", "RUNTIME"),
+        (
+            "class Demo { void f(String text){ String local = te|",
+            "text",
+        ),
+        (
+            "class Demo { void f(){ java.util.stream.Stream.of(\"\").map(s -> s.tr|;\n}}",
+            "trim",
+        ),
+        (
+            "class Demo { /* 😀 */ static class Inner {/** Label. */ String label;} void f(Inner r){r.la|xyz",
+            "label",
+        ),
+    ] {
+        let (head, rest) = sample.split_once('|').unwrap();
+        let code = format!("{head}{rest}");
+        version += 1;
+        c.change(J, version, json!([{"text":code}]));
+        let diagnostics = c.call("textDocument/diagnostic", doc.clone());
+        let symbols = c.call("textDocument/documentSymbol", doc.clone());
+        let list = c.call(
+            "textDocument/completion",
+            json!({"textDocument":{"uri":J},"position":position(head)}),
+        );
+        let item = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["label"] == label)
+            .unwrap_or_else(|| panic!("{sample} missing {label}"));
+        let selected = c.call("completionItem/resolve", item.clone());
+        if label == "label" {
+            assert_eq!(selected["documentation"]["value"], "Label.");
+            assert_eq!(selected["textEdit"]["range"]["end"], position(&code));
+            let changed = apply(&code, &json!([selected["textEdit"]]));
+            assert!(changed.ends_with("r.label"), "{changed}");
+        }
+        assert_eq!(c.call("textDocument/diagnostic", doc.clone()), diagnostics);
+        assert_eq!(c.call("textDocument/documentSymbol", doc.clone()), symbols);
+    }
+    let code = "class Demo { void f(String text){ String local = te";
+    version += 1;
+    c.change(J, version, json!([{"text":code}]));
+    let params = json!({"textDocument":{"uri":J},"position":position(code)});
+    let rows = c.call("textDocument/completion", params);
+    assert!(
+        rows["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["label"] == "text")
+    );
+    let end = position(code);
+    c.change(
+        J,
+        version + 1,
+        json!([{"range":{"start":end,"end":end},"text":"xt; } }"}]),
+    );
+    assert_eq!(c.call("textDocument/diagnostic", doc)["items"], json!([]));
+}
+
+#[test]
+fn unfinished_literals_and_comments_suppress_code_completion() {
+    let mut c = Client::start(Value::Null, json!({"trusted":false}));
+    c.open(J, "");
+    c.ready();
+    for (i, suffix) in [
+        "// Arr",
+        "/* Arr",
+        "/**\n * Arr",
+        "\"Arr",
+        "\"a\\\"Arr",
+        "'a",
+        "\"\"\"\nArr",
+        r"\u0022Arr",
+        r"\u002f\u002a Arr",
+        r"\u002f\u002f Arr",
+        "/* comment */ s.tr",
+        "\"Arr\".tr",
+        "\"\"\"\nABC\n\"\"\".tr",
+        "s./* comment */tr",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let head = format!("class Demo {{ void f(String s) {{ {suffix}");
+        c.change(J, i as i32 + 2, json!([{"text":format!("{head}\r\n")}]));
+        let list = c.call(
+            "textDocument/completion",
+            json!({"textDocument":{"uri":J},"position":position(&head)}),
+        );
+        if head.ends_with("tr") {
+            assert!(
+                list["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["label"] == "trim"),
+                "{suffix}"
+            );
+        } else {
+            assert_eq!(list["items"], json!([]), "{suffix}");
+        }
+    }
+}
