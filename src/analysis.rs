@@ -60,6 +60,8 @@ pub struct World {
     pub(crate) package_defaults: imbl::OrdMap<String, (String, Flags)>,
     pub modules: imbl::OrdMap<String, Arc<crate::modules::Module>>,
     pub folders: Arc<Vec<crate::workspace::Folder>>,
+    // Open library buffers borrow their exact classpath from the original jump.
+    pub(crate) dependencies: imbl::OrdMap<String, Dependency>,
     pub classes: Declarations,
     pub ready: bool,
     pub(crate) spring: imbl::OrdMap<String, Arc<spring::Info>>,
@@ -76,6 +78,12 @@ pub struct World {
     pub disabled_inspections: Arc<BTreeSet<String>>,
     pub ignored_size_types: Arc<BTreeSet<String>>,
     pub show_document: bool,
+}
+#[derive(Clone)]
+pub(crate) struct Dependency {
+    pub origin: String,
+    pub scope: u64,
+    pub libs: Arc<Libraries>,
 }
 struct Sources<'a> {
     primary: &'a File,
@@ -249,11 +257,31 @@ impl World {
             }
         }
     }
+    pub(crate) fn origin<'a>(&'a self, uri: &'a str) -> &'a str {
+        self.dependencies.get(uri).map_or(uri, |d| &d.origin)
+    }
+    pub(crate) fn stale_source(&self, uri: &str) -> bool {
+        crate::sources::is_library(uri)
+            && self
+                .dependencies
+                .get(uri)
+                .is_none_or(|dep| dep.scope != self.source_scope(&dep.origin))
+    }
+    pub(crate) fn source_scope(&self, uri: &str) -> u64 {
+        if let Some(dep) = self.dependencies.get(uri) {
+            return dep.scope;
+        }
+        let root = self
+            .folder(uri)
+            .map(|w| (&w.root.physical, w.local_root(uri), w.local_scope(uri)));
+        let target = self.target(uri).map(|t| (&t.root, &t.set.id));
+        crate::cache::hash((root, target, self.libs_at(uri).source_key()))
+    }
     pub fn folder(&self, uri: &str) -> Option<&crate::workspace::Folder> {
-        crate::workspace::folder(&self.folders, uri)
+        crate::workspace::folder(&self.folders, self.origin(uri))
     }
     pub fn target(&self, uri: &str) -> Option<&crate::import::Target> {
-        self.folder(uri)?.target(uri)
+        self.folder(uri)?.target(self.origin(uri))
     }
     pub(crate) fn libs_at(&self, uri: &str) -> &Libraries {
         self.library_arc(uri)
@@ -277,8 +305,9 @@ impl World {
         owner: &str,
         m: Option<&Method>,
     ) -> Option<(Arc<File>, usize)> {
-        self.dependency_original(f, owner, m)
-            .or_else(|| crate::sources::fallback(self.libraries(f), owner, m))
+        self.dependency_original(f, owner, m).or_else(|| {
+            crate::sources::fallback(self.source_scope(&f.uri), self.libraries(f), owner, m)
+        })
     }
     fn dependency_original(
         &self,
@@ -287,7 +316,7 @@ impl World {
         m: Option<&Method>,
     ) -> Option<(Arc<File>, usize)> {
         let libs = self.libraries(f);
-        if let Some(location) = crate::sources::lookup(libs, owner, m) {
+        if let Some(location) = crate::sources::lookup(self.source_scope(&f.uri), libs, owner, m) {
             return Some(location);
         }
         // Some Scala methods only forward to a declaration in a trait. Look
@@ -308,7 +337,7 @@ impl World {
                     .members
                     .iter()
                     .find(|p| !p.static_() && !p.field() && p.name == m.name && p.args == m.args)?;
-                crate::sources::lookup(libs, path, Some(method))
+                crate::sources::lookup(self.source_scope(&f.uri), libs, path, Some(method))
             })
         {
             return Some(location);
@@ -319,7 +348,9 @@ impl World {
         if from.uri == uri {
             return true;
         }
-        if crate::sources::is_library(uri) {
+        // A source archive should resolve against the published API, even
+        // if an application file happens to shadow a dependency declaration.
+        if crate::sources::is_library(uri) || crate::sources::is_library(&from.uri) {
             return false;
         }
         if let Some(module) = self.module(uri)
@@ -424,6 +455,9 @@ impl World {
         Some(sources)
     }
     pub fn diagnostics(&self, f: &File) -> Vec<Value> {
+        if crate::sources::is_library(&f.uri) {
+            return vec![];
+        }
         let mut out = self.basic_diagnostics(f);
         if out.len() < 100 {
             out.extend(

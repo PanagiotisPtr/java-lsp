@@ -52,6 +52,7 @@ python3 tests/tools/kotlin_builds.py --offline
 nvim --headless -i NONE -u NONE -l tests/tools/neovim.lua
 nvim --headless -i NONE -u NONE -c 'luafile tests/tools/complete.lua'
 python3 tests/tools/navigation.py
+python3 tests/tools/dependency_paths.py
 ```
 
 `archives.py` checks the winning archive against `javac`, verifies competing binaries in classpath order and adds and removes two live declarations of the same Java class. It compiles constructor suggestions from a separate package with both cold and cached class headers, including generic bounds and an indirect implementation. The headless Neovim suite checks `:JavaLspExplain` against a Spark method, a platform type and a missing class.
@@ -74,7 +75,9 @@ For `maven_toolchains.py`, set `JDK11`, `JDK17` and `JDK25` to those JDK homes a
 
 The wrapper cache regression uses directory names from Gradle 9.7.1 and both Maven Wrapper 3.3.4 layouts for Maven 3.9.9. To exercise a real offline installation, populate the distribution and plugin caches online first, then restart a trusted workspace offline with a fresh server cache and no build tools on `PATH`. Check `javaLsp/projectModel` for resolved targets.
 
-The opt-in navigation test requires a JDK 17 or newer, Gradle and Maven Central. It uses a clean Neovim session and temporary project and cache directories. Each case presses `gd` once and verifies the visited filename, language, cursor, permissions and client count. It covers an offline Gradle dependency through the first trust decision, unmanaged Spark 4.2.1, Commons Lang 3.17.0, a renamed Kotlin 2.4.0 JAR, overloads, offline restarts, disabled downloads, cache corruption, linked and embedded sources, and readable fallbacks. Set `NVIM_BIN` to select Neovim and `JAVA_LSP` to select the server.
+The opt-in navigation test requires a JDK 17 or newer, Gradle and Maven Central. It uses a clean Neovim session and temporary project and cache directories. Each case presses `gd` once and verifies the visited filename, language, cursor, permissions and client count. It covers an offline Gradle dependency through the first trust decision, unmanaged Spark 4.2.1, Commons Lang 3.17.0, a renamed Kotlin 2.4.0 JAR, overloads, offline restarts, disabled downloads, cache corruption, linked and embedded sources, and readable fallbacks. The Spark chain goes from `JavaPairRDD.partitionBy` through `Partitioner`, `RDD`, `SparkContext`, `SparkConf` and `Logging` to SLF4J’s `Logger` and `Marker`. Use `--proof /path/to/Proof.java` to also check an existing Spark 4.2.1 project with the matching `FailureTests.java`. Set `NVIM_BIN` to select Neovim and `JAVA_LSP` to select the server.
+
+`dependency_paths.py` uses the prepared Kotlin 2.4.0 and Scala 2.13.18 compiler fixtures. It compiles and executes both overloads across four library JARs, checks the exact source line and token at each jump in Neovim, and repeats offline. Two modules share the same entry points but use incompatible leaf libraries. The stdio test closes the original callers, changes the module classpath, checks both versions and replaces a binary in place to test stale source rejection.
 
 ## Java compiler and IDE comparisons
 

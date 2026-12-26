@@ -161,6 +161,7 @@ pub struct Libraries {
     pub versions: crate::languages::Versions,
     archives: Vec<Arc<Archive>>,
     headers_warm: std::sync::Once,
+    source_key: std::sync::OnceLock<u64>,
     builtins: std::sync::OnceLock<HashMap<String, Arc<BinaryClass>>>,
     packages: BTreeMap<String, Vec<usize>>,
     classes: Mutex<LruCache<String, Arc<BinaryClass>>>,
@@ -182,6 +183,7 @@ impl Default for Libraries {
             versions: Default::default(),
             archives: vec![],
             headers_warm: std::sync::Once::new(),
+            source_key: Default::default(),
             builtins: Default::default(),
             packages: BTreeMap::new(),
             classes: Mutex::new(lru(768)),
@@ -236,6 +238,20 @@ impl Libraries {
             release,
             ..Self::default()
         }
+    }
+    // Two targets may share the same source JAR but resolve names in it
+    // against different (or differently ordered) transitive dependencies.
+    pub fn source_key(&self) -> u64 {
+        *self.source_key.get_or_init(|| {
+            let paths: Vec<_> = self.archives.iter().map(|a| (&a.path, a.stamp)).collect();
+            crate::cache::hash((
+                self.release,
+                &self.home,
+                paths,
+                &self.sources,
+                &self.artifacts,
+            ))
+        })
     }
     pub fn missing_names(&self) -> impl Iterator<Item = &str> {
         self.unavailable
@@ -367,6 +383,9 @@ impl Libraries {
         self.find(name)
             .is_some_and(|(archive, _)| archive.embedded_sources())
     }
+    pub fn source_archive(&self, name: &str) -> Option<&Path> {
+        self.find(name)?.0.source_path()
+    }
     pub fn archive(&self, name: &str) -> Option<&Path> {
         Some(&self.find(name)?.0.path)
     }
@@ -470,7 +489,7 @@ impl Libraries {
         self.archives
             .iter()
             .find(|a| a.modules().iter().any(|m| std::ptr::eq(m, module)))
-            .map(|a| a.path.as_path())
+            .and_then(|a| a.source_path())
     }
     pub fn module(&self, name: &str) -> Option<&Module> {
         let archive = self.find(name)?.0;

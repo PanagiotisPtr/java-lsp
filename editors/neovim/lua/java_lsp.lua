@@ -260,6 +260,9 @@ local function attach(c, buf)
   end, "*")
 end
 
+-- The server announces the exact file before returning its Location.
+-- A cache path alone cannot tell us which client owns the classpath.
+local owners = {}
 local function dependency(buf, before)
   local name = api.nvim_buf_get_name(buf)
   local ext = name:match("/java%-lsp/sources%-v%d+/%x+/[^/]+%.(%w+)$")
@@ -271,6 +274,10 @@ local function dependency(buf, before)
   if not before then
     bo.readonly, bo.modifiable = true, false
     if bo.filetype ~= ft then bo.filetype = ft end
+    local owner = owners[vim.uv.fs_realpath(name) or name]
+    if owner and not vim.lsp.buf_is_attached(buf, owner) and vim.lsp.get_client_by_id(owner) then
+      vim.lsp.buf_attach_client(buf, owner)
+    end
   end
   return true
 end
@@ -286,6 +293,7 @@ function M.start(buf, opts)
   caps.workspace.workspaceEdit = { documentChanges = true, resourceOperations = { "rename", "create" }, failureHandling = "undo" }
   caps.experimental = { javaLsp = {
     previewWorkspaceEdits = true, completionEdits = true, legacySnippets = vim.lsp.completion == nil,
+    dependencyBuffers = true,
   } }
   return vim.lsp.start({
     name = "java-lsp",
@@ -305,8 +313,17 @@ function M.start(buf, opts)
     on_exit = function(_, _, id)
       state[id], active[id] = nil, nil
       edits.clear(id)
+      for path, client in pairs(owners) do
+        if client == id then owners[path] = nil end
+      end
     end,
     handlers = {
+      ["javaLsp/dependency"] = function(_, p, ctx)
+        local path = vim.uri_to_fname(p.uri)
+        owners[vim.uv.fs_realpath(path) or path] = ctx.client_id
+        local buf = vim.fn.bufnr(path)
+        if buf > 0 and api.nvim_buf_is_loaded(buf) then dependency(buf) end
+      end,
       ["window/showMessageRequest"] = function(_, p)
         local choice = vim.fn.confirm(p.message, "&Local analysis only\n&Trust and import", 1)
         return p.actions[choice] or vim.NIL
@@ -341,11 +358,12 @@ function M.setup(opts)
     pattern = { "java", "kotlin", "scala" },
     callback = function(event) M.start(event.buf, opts) end,
   })
-  api.nvim_create_autocmd({ "BufReadPre", "BufReadPost" }, {
-    group = group,
-    pattern = { "*.java", "*.kt", "*.scala" },
-    callback = function(event) dependency(event.buf, event.event == "BufReadPre") end,
-  })
 end
+
+api.nvim_create_autocmd({ "BufReadPre", "BufReadPost" }, {
+  group = api.nvim_create_augroup("JavaLspSources", { clear = true }),
+  pattern = { "*.java", "*.kt", "*.scala" },
+  callback = function(event) dependency(event.buf, event.event == "BufReadPre") end,
+})
 
 return M

@@ -107,6 +107,14 @@ impl Central {
             })
             .ok_or_else(|| "No matching Maven artifact".into())
     }
+    fn verified(&self, dir: &Path, url: &str, expected: &str) -> Result<tempfile::NamedTempFile> {
+        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+        temp.write_all(&self.get(url, MAX_SOURCE)?)?;
+        if fingerprint(temp.path()).as_deref() != Some(expected) {
+            return Err("Archive mismatch".into());
+        }
+        Ok(temp)
+    }
     fn checksum(&self, url: &str) -> Result<String> {
         let data = self.get(&format!("{url}.sha1"), 512)?;
         let hash = std::str::from_utf8(&data)?
@@ -118,6 +126,58 @@ impl Central {
         }
         Ok(hash.to_ascii_lowercase())
     }
+}
+
+// Distributions sometimes rebuild the same release with a different
+// timestamp, compression or resource set. Require identical JVM classes
+// and language metadata, including multi-release entries. Never execute
+// either binary or install the comparison copy in the project.
+fn same_classes(local: &Path, published: &Path) -> Result<bool> {
+    type Jar = ZipArchive<std::io::BufReader<fs::File>>;
+    fn entries(jar: &Jar) -> Result<Vec<String>> {
+        let mut names = vec![];
+        for name in jar.file_names() {
+            let name = name?;
+            if name.ends_with(".class")
+                || name.ends_with(".tasty")
+                || name.ends_with(".kotlin_module")
+            {
+                names.push(name.into());
+            }
+        }
+        names.sort_unstable();
+        Ok(names)
+    }
+    fn read(jar: &mut Jar, name: &str, remaining: &mut u64) -> Result<Vec<u8>> {
+        let part = jar.by_name(name)?;
+        let size = part.size();
+        if size > 16 * 1024 * 1024 || size > *remaining {
+            return Err("Archive verification limit exceeded".into());
+        }
+        let mut bytes = Vec::new();
+        if part.take(size + 1).read_to_end(&mut bytes)? as u64 != size {
+            return Err("Invalid entry size".into());
+        }
+        *remaining -= size;
+        Ok(bytes)
+    }
+    let open = |p: &Path| -> Result<Jar> {
+        Ok(ZipArchive::new(std::io::BufReader::new(fs::File::open(
+            p,
+        )?))?)
+    };
+    let (mut a, mut b) = (open(local)?, open(published)?);
+    let names = entries(&a)?;
+    if !names.iter().any(|s| s.ends_with(".class")) || names != entries(&b)? {
+        return Ok(false);
+    }
+    let mut remaining = 512 * 1024 * 1024;
+    for name in names {
+        if read(&mut a, &name, &mut remaining)? != read(&mut b, &name, &mut remaining)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 pub(super) fn fetch(archive: &Path) -> Result<()> {
@@ -133,16 +193,18 @@ pub(super) fn fetch(archive: &Path) -> Result<()> {
         id.relative().display(),
         id.stem()
     );
-    if client.checksum(&format!("{base}.jar"))? != hash {
+    let binary = format!("{base}.jar");
+    let published = client.checksum(&binary)?;
+    if published != hash
+        && (fs::metadata(archive)?.len() > MAX_SOURCE
+            || !same_classes(archive, client.verified(&dir, &binary, &published)?.path())?)
+    {
         return Err("Different binary".into());
     }
     let url = format!("{base}-sources.jar");
     let expected = client.checksum(&url)?;
-    let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
-    temp.write_all(&client.get(&url, MAX_SOURCE)?)?;
-    if fingerprint(temp.path()).as_ref() != Some(&expected)
-        || fingerprint(archive).as_ref() != Some(&hash)
-    {
+    let temp = client.verified(&dir, &url, &expected)?;
+    if fingerprint(archive).as_ref() != Some(&hash) {
         return Err("Archive mismatch".into());
     }
     ZipArchive::new(std::io::BufReader::new(temp.reopen()?))?;
@@ -151,4 +213,45 @@ pub(super) fn fetch(archive: &Path) -> Result<()> {
     cache::write(&path.with_extension("idx"), cache::hash(&hash), &expected)
         .ok_or("Cache write failed")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    #[test]
+    fn repackaged_jar_requires_all_classes_and_metadata() -> Result<()> {
+        fn jar(files: &[(&str, &str)]) -> Result<tempfile::NamedTempFile> {
+            let mut out = ZipWriter::new(tempfile::NamedTempFile::new()?);
+            for (name, value) in files {
+                out.start_file(*name, SimpleFileOptions::default())?;
+                out.write_all(value.as_bytes())?;
+            }
+            Ok(out.finish()?)
+        }
+        let mut files = [
+            ("p/Tool.class", "api"),
+            ("p/Other.class", "impl"),
+            ("META-INF/versions/11/p/Tool.class", "newer"),
+            ("p/Tool.tasty", "scala"),
+            ("META-INF/main.kotlin_module", "kotlin"),
+            ("build.properties", "timestamp"),
+        ];
+        let original = jar(&files)?;
+        files.last_mut().unwrap().1 = "another timestamp";
+        files.reverse();
+        assert!(same_classes(original.path(), jar(&files)?.path())?);
+        for i in 1..files.len() {
+            let mut changed = files;
+            changed[i].1 = "different";
+            assert!(!same_classes(original.path(), jar(&changed)?.path())?);
+        }
+        let shorter = jar(&files[..files.len() - 1])?;
+        assert!(!same_classes(original.path(), shorter.path())?);
+        assert!(!same_classes(shorter.path(), original.path())?);
+        let empty = jar(&files[..1])?;
+        assert!(!same_classes(empty.path(), empty.path())?);
+        Ok(())
+    }
 }

@@ -15,16 +15,29 @@ vim.cmd("edit " .. vim.fn.fnameescape(config.doc))
 local buf = api.nvim_get_current_buf()
 assert(vim.wait(10000, function() return vim.fn.maparg("gd", "n") ~= "" end, 10), "No gd mapping")
 local client = assert(vim.lsp.get_clients({bufnr = buf, name = "java-lsp"})[1])
-local opened = {}
+local opened, navigating = {}, false
 api.nvim_create_autocmd("BufEnter", { callback = function(e)
-  if e.buf ~= buf then table.insert(opened, api.nvim_buf_get_name(e.buf)) end
+  if navigating then table.insert(opened, api.nvim_buf_get_name(e.buf)) end
 end })
 for i, case in ipairs(config.cases) do
-  local from, filename, ft, target, token = unpack(case)
-  api.nvim_set_current_buf(buf)
-  api.nvim_win_set_cursor(0, {1, 0})
-  assert(vim.fn.search([[\V]] .. from, "Wc") ~= 0, from)
+  local from, filename, ft, target, token, context, number = unpack(case)
+  if type(context) == "table" then
+    vim.cmd("edit " .. vim.fn.fnameescape(client.config.root_dir .. "/" .. context.doc))
+    assert(vim.lsp.buf_is_attached(api.nvim_get_current_buf(), client.id))
+    context = nil
+  elseif not context then
+    api.nvim_set_current_buf(buf)
+  end
+  if context ~= "" then
+    api.nvim_win_set_cursor(0, {1, 0})
+    assert(vim.fn.search([[\V]] .. (context or from), "Wc") ~= 0, context or from)
+  end
+  local source = api.nvim_get_current_buf()
+  local pos = api.nvim_win_get_cursor(0)
+  local col = assert(api.nvim_get_current_line():find(from, pos[2] + 1, true), from)
+  api.nvim_win_set_cursor(0, {pos[1], col - 1})
   local time = vim.uv.hrtime()
+  navigating = true
   api.nvim_feedkeys("gd", "x", false)
   local other
   if i == 1 then
@@ -41,7 +54,8 @@ for i, case in ipairs(config.cases) do
       other = nil
     end)
   end
-  assert(vim.wait(20000, function() return not other and api.nvim_get_current_buf() ~= buf end, 10), "No definition for " .. from)
+  assert(vim.wait(20000, function() return not other and api.nvim_get_current_buf() ~= source end, 10), "No definition for " .. from)
+  navigating = false
   local path = api.nvim_buf_get_name(0)
   local cursor = api.nvim_win_get_cursor(0)
   local line = api.nvim_get_current_line()
@@ -50,7 +64,9 @@ for i, case in ipairs(config.cases) do
   assert(line:find(target, 1, true), from .. " landed on " .. line)
   if token then assert(line:sub(cursor[2] + 1):sub(1, #token) == token, from .. " " .. vim.inspect(cursor) .. line) end
   assert(vim.bo.readonly and not vim.bo.modifiable and not vim.bo.swapfile and not vim.bo.modeline)
-  assert(#vim.lsp.get_clients({bufnr = 0}) == 0)
+  if number then assert(cursor[1] == number, vim.inspect(cursor)) end
+  local clients = vim.lsp.get_clients({bufnr = 0})
+  assert(#clients == 1 and clients[1].id == client.id and vim.fn.maparg("gd", "n") ~= "", path)
   assert(#vim.lsp.get_clients({name = "java-lsp"}) == 1)
   assert(vim.fn.getfperm(path) == "r--------", path)
   io.stdout:write(string.format("  %s -> %s:%d (%d ms)\n", from, filename, cursor[1], (vim.uv.hrtime() - time) / 1e6))

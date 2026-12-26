@@ -49,7 +49,9 @@ impl World {
         let target = self.target(uri);
         let libs = self.libs_at(uri);
         let (scala, kotlin) = self.languages(uri);
-        let source = name.and_then(|n| self.source(self.files.get(uri)?, n));
+        let source = name
+            .and_then(|n| self.source(self.files.get(uri)?, n))
+            .filter(|(path, _, _)| !crate::sources::is_library(path));
         let dependency = source.and_then(|(uri, _, _)| self.target(uri));
         let candidates = name.and_then(|n| self.duplicates(self.files.get(uri)?, n));
         let mut archives = name.into_iter().flat_map(|n| libs.archives(n));
@@ -61,6 +63,7 @@ impl World {
         let mut seen: BTreeSet<_> = archive.into_iter().collect();
         let shadowed: Vec<_> = archives.filter(|p| seen.insert(*p)).collect();
         let folder = self.folder(uri);
+        let caller = self.origin(uri);
         let origin = source.map(|_| "source").or_else(|| {
             archive.map(|p| {
                 if libs.home.as_ref().is_some_and(|home| p.starts_with(home)) {
@@ -76,14 +79,14 @@ impl World {
         });
         json!({
            "scalaVersion":scala, "kotlinVersion":kotlin,"kotlinModule":self.kotlin_module(uri),
-           "stale":folder.is_some_and(|s|s.stale(uri)),
-           "localRoot":folder.map(|s|s.local_root(uri)),
-           "unresolved":folder.map(|s|s.unresolved(uri)),
+           "stale":self.stale_source(uri) || folder.is_some_and(|s|s.stale(caller)),
+           "localRoot":folder.map(|s|s.local_root(caller)),
+           "unresolved":folder.map(|s|s.unresolved(caller)),
            "target":target.map(|t|&t.set.id),"build":target.map(|t| t.provider),
-           "scope":target.map(|t|t.set.scope.as_str()).or_else(||folder?.local_scope(uri)),"release":libs.release, "preview": self.preview_enabled(uri),
+           "scope":target.map(|t|t.set.scope.as_str()).or_else(||folder?.local_scope(caller)),"release":libs.release, "preview": self.preview_enabled(uri),
            "jdk":libs.home,
            "buildRoot":target.map(|t|t.set.build_root.as_ref().unwrap_or(&t.root)),
-           "sourceRoots":target.map(|t|&t.roots).or_else(|| folder?.local_roots(uri)),
+           "sourceRoots":target.map(|t|&t.roots).or_else(|| folder?.local_roots(caller)),
            "sourceDependencies":target.map(|t|&t.set.deps),
            "module":self.module(uri).map(|m|&m.name),
            "className":name, "ambiguous":candidates.is_some(), "sourceCandidates":candidates.unwrap_or_default(), "shadowed":shadowed,
@@ -92,7 +95,7 @@ impl World {
            "dependencyModule":source.and_then(|(uri,_,_)|self.module(uri))
                .or_else(||name.filter(|_|archive.is_some()).and_then(|s|libs.module(s))).map(|m|&m.name),
            "archive":archive, "coordinates":archive.and_then(|p|libs.artifacts.get(p).cloned().or_else(||crate::import::download::coordinates(p))),
-           "incomplete":folder.is_some_and(|s|s.incomplete(uri)) || libs.home.is_none() || !libs.unavailable.is_empty(),
+           "incomplete":folder.is_some_and(|s|s.incomplete(caller)) || libs.home.is_none() || !libs.unavailable.is_empty(),
         })
     }
 }

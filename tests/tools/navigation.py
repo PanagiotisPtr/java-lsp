@@ -1,4 +1,4 @@
-"""Opt-in first-gd tests against Maven Central, isolated from editor and user caches."""
+"""Opt-in first and recursive gd tests against Maven Central, isolated from editor and user caches."""
 from pathlib import Path
 import argparse
 import hashlib
@@ -31,7 +31,12 @@ class KotlinJob {
 }
 """
 SCALA = """import org.apache.spark.SparkConf;
+import org.apache.spark.HashPartitioner;
+import org.apache.spark.api.java.JavaPairRDD;
 class Job {
+    JavaPairRDD<String,String> partition(JavaPairRDD<String,String> pairs) {
+        return pairs.partitionBy(new HashPartitioner(2));
+    }
     SparkConf conf = new SparkConf(false);
     SparkConf run() {
         return conf.setAppName("smoke").setMaster("local")
@@ -59,12 +64,21 @@ DOC_CASES = [
 ]
 JAVA_CASES = [
     ["StringUtils utils", "StringUtils.java", "java", "public class StringUtils", "StringUtils"],
+    ["indexOf(seq, searchSeq, 0)", "CharSequenceUtils.java", "java",
+     "int indexOf(final CharSequence cs, final CharSequence searchChar,", "indexOf",
+     "return CharSequenceUtils.indexOf(seq, searchSeq, 0)", 49],
+    ["EMPTY_CHAR_ARRAY", "ArrayUtils.java", "java", "char[] EMPTY_CHAR_ARRAY", "EMPTY_CHAR_ARRAY",
+     "return ArrayUtils.EMPTY_CHAR_ARRAY", 83],
     ["EMPTY;", "StringUtils.java", "java", "String EMPTY =", "EMPTY"],
     ['indexOf("hello", "el")', "StringUtils.java", "java", "indexOf(final CharSequence seq, final CharSequence searchSeq)", "indexOf"],
     ['indexOf("hello", \'l\')', "StringUtils.java", "java", "indexOf(final CharSequence seq, final int searchChar)", "indexOf"],
 ]
 KOTLIN_CASES = [
     ["Regex pattern", "Regex.kt", "kotlin", "class Regex", "Regex"],
+    ["MatchResult?", "MatchResult.kt", "kotlin", "interface MatchResult", "MatchResult",
+     "fun find(input: CharSequence,", 48],
+    ["IntRange", "PrimitiveRanges.kt", "kotlin", "class IntRange(", "IntRange", "val range: IntRange", 54],
+    ["IntProgression(", "Progressions.kt", "kotlin", "class IntProgression", "IntProgression", "", 79],
     ["Pair<String", "Tuples.kt", "kotlin", "class Pair", "Pair"],
     ["getFirst()", "Tuples.kt", "kotlin", "val first: A", "first"],
     ["replace(", "Regex.kt", "kotlin", "fun replace(input: CharSequence, replacement: String)", "replace"],
@@ -117,6 +131,20 @@ def session(root, doc, cases, label, prompts=0, allow=True, **options):
     sp.run([os.environ.get("NVIM_BIN", "nvim"), "--headless", "-i", "NONE", "-u", "NONE",
             "-l", "tests/tools/navigation.lua", str(config)], check=True, env=env, timeout=55)
     return [Path(p) for p in report.read_text().splitlines()]
+
+
+PARTITION = [
+    ["partitionBy(", "JavaPairRDD.scala", "scala",
+     "def partitionBy(partitioner: Partitioner): JavaPairRDD[K, V]", "partitionBy", False, 482],
+    ["Partitioner", "Partitioner.scala", "scala", "abstract class Partitioner extends", "Partitioner", "", 41],
+    ["RDD[_]", "RDD.scala", "scala", "abstract class RDD[T: ClassTag]", "RDD", "def defaultPartitioner(", 84],
+    ["SparkContext", "SparkContext.scala", "scala", "class SparkContext(config: SparkConf)", "SparkContext",
+     "private var _sc: SparkContext", 86],
+    ["SparkConf", "SparkConf.scala", "scala", "class SparkConf(loadDefaults: Boolean)", "SparkConf", "", 287],
+    ["Logging", "Logging.scala", "scala", "trait Logging", "Logging", "with Logging", 120],
+    ["Logger", "Logger.java", "java", "interface Logger", "Logger", "private var log_ : Logger", 84],
+    ["Marker", "Marker.java", "java", "interface Marker", "Marker", "isTraceEnabled(Marker", 44],
+]
 
 
 def archives(root):
@@ -329,10 +357,14 @@ def main():
             ("org.jetbrains.kotlin", "kotlin-stdlib", "2.4.0"),
             ("org.apache.spark", "spark-core_2.13", "4.2.1"),
             ("org.apache.spark", "spark-common-utils_2.13", "4.2.1"),
+            ("org.slf4j", "slf4j-api", "2.0.17"),
             ("org.scala-lang", "scala-library", "2.13.18"),
         ]:
             path = materialize(group, name, version)
             shutil.copyfile(path, lib / ("renamed.jar" if name == "kotlin-stdlib" else path.name))
+        # Spark's distribution can differ from Central in release metadata.
+        with zipfile.ZipFile(lib / "spark-common-utils_2.13-4.2.1.jar", "a") as jar:
+            jar.comment = b"distribution build"
         doc = project / "Job.java"
         imports = []
         classes = []
@@ -340,7 +372,7 @@ def main():
             (imports if line.startswith("import ") else classes).append(line)
         doc.write_text("\n".join(imports + classes) + "\n" + DOCS)
         restricted(root, doc)
-        replay(root, doc, DOC_CASES + JAVA_CASES + KOTLIN_CASES + spark_cases(True))
+        replay(root, doc, DOC_CASES + JAVA_CASES + KOTLIN_CASES + spark_cases(True) + PARTITION)
         recover(root, doc, lib)
         module_navigation(root, doc, lib)
     with tempfile.TemporaryDirectory() as tmp:
@@ -352,6 +384,10 @@ def main():
     if args.proof:
         with tempfile.TemporaryDirectory() as tmp:
             replay(Path(tmp).resolve(), args.proof.resolve(), spark_cases(False))
+        failure = args.proof.resolve().with_name("FailureTests.java")
+        if failure.exists():
+            with tempfile.TemporaryDirectory() as tmp:
+                replay(Path(tmp).resolve(), failure, PARTITION)
 
 
 if __name__ == "__main__":

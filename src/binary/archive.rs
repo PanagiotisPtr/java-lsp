@@ -127,7 +127,7 @@ struct Directory {
 
 pub(super) struct Archive {
     pub path: PathBuf,
-    stamp: Option<u64>,
+    pub(super) stamp: Option<u64>,
     version: u8,
     headers: std::sync::OnceLock<Vec<(u32, u32)>>,
     dir: Directory,
@@ -504,6 +504,12 @@ impl Archive {
         let file = Arc::new(File::open(&self.path).ok()?);
         OPEN.lock().ok()?.put(stamp, file.clone());
         Some(file)
+    }
+    // A previous classpath snapshot may still hold an open descriptor
+    // after a build has replaced the file (and its sources) in place.
+    pub fn source_path(&self) -> Option<&Path> {
+        (self.is_dir() || crate::cache::stamp(&self.path) == self.stamp)
+            .then_some(self.path.as_path())
     }
     pub fn is_dir(&self) -> bool {
         self.stamp.is_none()

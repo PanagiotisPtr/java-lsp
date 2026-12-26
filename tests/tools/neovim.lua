@@ -243,7 +243,12 @@ local function spark()
   assert(vim.lsp.util.show_document(loc, "utf-16", { focus = true }))
   assert(api.nvim_get_current_line():match("def appName"), api.nvim_get_current_line())
   assert(vim.bo.readonly and not vim.bo.modifiable and not vim.bo.swapfile)
-  assert(#vim.lsp.get_clients({bufnr = 0}) == 0)
+  local library = api.nvim_get_current_buf()
+  assert(vim.lsp.buf_is_attached(library, c.id))
+  local model = query(c, "javaLsp/projectModel", {
+    textDocument = { uri = vim.uri_from_bufnr(library) }, className = "org.apache.spark.sql.SparkSession",
+  }, library)
+  assert(model.archive:find("spark-sql-api_2.13-4.0.0.jar", 1, true), vim.inspect(model))
   assert(#vim.lsp.get_clients({name = "java-lsp"}) == 1)
   stop(c)
   print("Spark 4 completion and navigation to a read-only Scala source passed")

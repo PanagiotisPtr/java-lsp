@@ -1,5 +1,5 @@
 //! Materialize one dependency source on demand, with an outline fallback.
-//! A read-only URI is keyed by the archive and verified contents.
+//! Read-only URIs distinguish the originating classpath, archive and verified contents.
 use crate::{
     binary::{BinaryClass, Libraries},
     cache,
@@ -126,6 +126,7 @@ mod outline;
 use outline::outline;
 
 pub fn lookup(
+    scope: u64,
     libs: &Libraries,
     owner: &str,
     member: Option<&Method>,
@@ -133,7 +134,7 @@ pub fn lookup(
     let archive = archive(libs, owner)?;
     let paths = attachments(libs, archive, libs.embedded_sources(owner))?;
     paths.into_iter().find_map(|p| {
-        let file = document(libs, archive, owner, Some(&p))?;
+        let file = document(scope, libs, archive, owner, Some(&p))?;
         let pkg = owner.rsplit_once('.').map_or("", |p| p.0);
         if !file.pkg.is_empty() && file.pkg != pkg && !pkg.starts_with(&format!("{}.", file.pkg)) {
             return None;
@@ -168,7 +169,11 @@ fn attachments(libs: &Libraries, archive: &Path, embedded: bool) -> Option<Vec<P
     Some(paths)
 }
 
-pub fn descriptor(libs: &Libraries, module: &crate::modules::Module) -> Option<Arc<File>> {
+pub fn descriptor(
+    scope: u64,
+    libs: &Libraries,
+    module: &crate::modules::Module,
+) -> Option<Arc<File>> {
     let archive = libs.module_archive(module)?;
     let name = "module-info.java";
     let paths = attachments(libs, archive, true).unwrap_or_default();
@@ -185,7 +190,7 @@ pub fn descriptor(libs: &Libraries, module: &crate::modules::Module) -> Option<A
             src
         };
         let load = || {
-            let key = cache::hash(("module", archive, cache::stamp(&path)?, &module.name));
+            let key = cache::hash(("module", scope, archive, cache::stamp(&path)?, &module.name));
             if let Some(file) = FILES.lock().ok()?.get(&key).cloned() {
                 return Some(file);
             }
@@ -199,7 +204,7 @@ pub fn descriptor(libs: &Libraries, module: &crate::modules::Module) -> Option<A
                     .or_else(|| zip.index_for_name(name))?;
                 read_source(zip.by_index(index).ok()?, Lang::Java, name)?
             };
-            materialize(archive, key, Lang::Java, name, code)
+            materialize(scope, archive, key, Lang::Java, name, code)
         };
         if let Some(file) = load()
             && crate::modules::Module::from_source(&file).is_some_and(|m| m.name == module.name)
@@ -228,8 +233,9 @@ pub fn descriptor(libs: &Libraries, module: &crate::modules::Module) -> Option<A
     }
     code.push_str("}\n");
     let file = materialize(
+        scope,
         archive,
-        cache::hash(("module", archive, &code)),
+        cache::hash(("module", scope, archive, &code)),
         Lang::Java,
         name,
         code,
@@ -241,12 +247,13 @@ pub fn descriptor(libs: &Libraries, module: &crate::modules::Module) -> Option<A
 }
 
 pub fn fallback(
+    scope: u64,
     libs: &Libraries,
     owner: &str,
     member: Option<&Method>,
 ) -> Option<(Arc<File>, usize)> {
     let archive = archive(libs, owner)?;
-    let file = document(libs, archive, owner, None)?;
+    let file = document(scope, libs, archive, owner, None)?;
     let i = token(&file, owner, member).or_else(|| token(&file, owner, None))?;
     if archive.extension().is_some_and(|ext| ext == "jar") && !archive.is_dir() {
         OUTLINES.lock().ok()?.put(file.uri.clone(), archive.into());
@@ -255,9 +262,9 @@ pub fn fallback(
 }
 
 fn archive<'a>(libs: &'a Libraries, owner: &str) -> Option<&'a Path> {
-    libs.archive(owner).or_else(|| {
+    libs.source_archive(owner).or_else(|| {
         libs.intrinsic(owner)?;
-        libs.archive(if owner.starts_with("scala.") {
+        libs.source_archive(if owner.starts_with("scala.") {
             "scala.Option"
         } else {
             "kotlin.Unit"
@@ -266,6 +273,7 @@ fn archive<'a>(libs: &'a Libraries, owner: &str) -> Option<&'a Path> {
 }
 
 fn document(
+    scope: u64,
     libs: &Libraries,
     archive: &Path,
     owner: &str,
@@ -285,6 +293,7 @@ fn document(
         src
     };
     let key = cache::hash((
+        scope,
         cache::stamp(archive)
             .or_else(|| cache::stamp(&archive.join(owner.replace('.', "/") + ".class")))?,
         src.map(cache::stamp),
@@ -303,17 +312,19 @@ fn document(
             outline(owner, &c),
         )
     };
-    materialize(archive, key, lang, &name, code)
+    materialize(scope, archive, key, lang, &name, code)
 }
 
 fn materialize(
+    scope: u64,
     archive: &Path,
     key: u64,
     lang: Lang,
     name: &str,
     code: String,
 ) -> Option<Arc<File>> {
-    let dir = cache::subdir("sources-v1")?.join(format!("{:016x}", cache::hash((archive, &code))));
+    let dir =
+        cache::subdir("sources-v1")?.join(format!("{:016x}", cache::hash((scope, archive, &code))));
     fs::create_dir_all(&dir).ok()?;
     if dir.is_symlink() {
         return None;

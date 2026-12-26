@@ -239,7 +239,14 @@ impl Search<'_> {
                     .find(|(_, m)| std::ptr::eq(*m, module))
                     .and_then(|(src, _)| location(src))
                     .or_else(|| {
-                        location(crate::sources::descriptor(self.w.libraries(f), module)?.as_ref())
+                        location(
+                            crate::sources::descriptor(
+                                self.w.source_scope(&f.uri),
+                                self.w.libraries(f),
+                                module,
+                            )?
+                            .as_ref(),
+                        )
                     })
                     .unwrap_or_default()
             }

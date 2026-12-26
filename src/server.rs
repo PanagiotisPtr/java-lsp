@@ -107,6 +107,11 @@ fn worker(events: Sender<Event>, capacity: usize) -> Sender<Work> {
     tx
 }
 
+struct SourceOrigin {
+    uri: String,
+    scope: u64,
+    libs: std::sync::Weak<crate::binary::Libraries>,
+}
 struct Server<'c> {
     conn: &'c Connection,
     world: Arc<World>,
@@ -116,6 +121,8 @@ struct Server<'c> {
     versions: HashMap<String, i32>,
     invalid: HashSet<String>,
     documents: crate::uri::Documents,
+    source_origins: lru::LruCache<String, SourceOrigin>,
+    source_buffers: bool,
     rev: u64,
     pending: HashMap<RequestId, (Request, Flag)>,
     check: Flag,
@@ -242,6 +249,8 @@ pub fn serve(conn: &Connection) -> Result<()> {
         versions: HashMap::new(),
         invalid: HashSet::new(),
         documents: Default::default(),
+        source_origins: lru::LruCache::new(512.try_into().unwrap()),
+        source_buffers: caps["experimental"]["javaLsp"]["dependencyBuffers"] == true,
         rev: 0,
         pending: HashMap::new(),
         check: Flag::default(),
@@ -748,6 +757,7 @@ impl Server<'_> {
             self.versions.remove(uri);
             self.invalid.remove(uri);
             let world = Arc::make_mut(&mut self.world);
+            world.dependencies.remove(uri);
             if let Some(disk) = self.disk.get_mut(uri)
                 && let Some(path) = file_path(uri)
                 && let Some(lang) = Lang::from_uri(uri)
@@ -791,6 +801,22 @@ impl Server<'_> {
                 let Some(source) = doc["text"].as_str() else {
                     return Ok(());
                 };
+                if let Some(origin) = self.source_origins.get(uri) {
+                    let libs = origin.libs.upgrade().or_else(|| {
+                        (self.world.source_scope(&origin.uri) == origin.scope)
+                            .then(|| self.world.library_arc(&origin.uri).clone())
+                    });
+                    if let Some(libs) = libs {
+                        let dep = crate::analysis::Dependency {
+                            origin: origin.uri.clone(),
+                            scope: origin.scope,
+                            libs,
+                        };
+                        Arc::make_mut(&mut self.world)
+                            .dependencies
+                            .insert(uri.to_owned(), dep);
+                    }
+                }
                 // Large generated libraries can be opened from their indexed
                 // outline. Prepare the incremental parser on a worker while
                 // the editor is already free to navigate and query it.
@@ -960,7 +986,13 @@ impl Server<'_> {
         }
         let result = r.result.as_ref()?;
         let missing = crate::sources::missing(result);
-        let uri = request.params["textDocument"]["uri"].as_str()?;
+        let source = request.params["textDocument"]["uri"].as_str()?;
+        // Keep old buffers on their original versions. Never run a resolver
+        // or transfer trust through a superseded project or target.
+        if self.world.stale_source(source) {
+            return None;
+        }
+        let uri = self.world.origin(source);
         // A fresh build has no dependency classpath until trust is decided.
         // Keep unresolved navigation cancellable, even offline. Local hits
         // such as a definition in the open buffer can return immediately.
@@ -1044,6 +1076,44 @@ impl Server<'_> {
         }
         Ok(())
     }
+    fn bind_sources(&mut self, request: &Request, response: &Response) -> Result<()> {
+        let Some(result) = &response.result else {
+            return Ok(());
+        };
+        let Some(from) = request.params["textDocument"]["uri"]
+            .as_str()
+            .or_else(|| request.params["item"]["data"]["context"].as_str())
+        else {
+            return Ok(());
+        };
+        if crate::sources::is_library(from) && !self.world.dependencies.contains_key(from) {
+            return Ok(());
+        }
+        let locations = result
+            .as_array()
+            .map_or_else(|| std::slice::from_ref(result), Vec::as_slice);
+        for loc in locations {
+            let Some(uri) = loc
+                .get("uri")
+                .and_then(Value::as_str)
+                .filter(|s| crate::sources::is_library(s))
+            else {
+                continue;
+            };
+            self.source_origins.put(
+                uri.into(),
+                SourceOrigin {
+                    uri: self.world.origin(from).into(),
+                    scope: self.world.source_scope(from),
+                    libs: Arc::downgrade(self.world.library_arc(from)),
+                },
+            );
+            if self.source_buffers {
+                self.notify("javaLsp/dependency", json!({"uri":uri}))?;
+            }
+        }
+        Ok(())
+    }
     fn event(&mut self, event: Event) -> Result<()> {
         match event {
             Event::Local(id, view, busy) if id == self.scan_id => self.install(view, None, busy)?,
@@ -1077,7 +1147,11 @@ impl Server<'_> {
                 if self.wait_for_navigation(&response).is_some() {
                     return Ok(());
                 }
-                self.pending.remove(&response.id);
+                if let Some((request, _)) = self.pending.remove(&response.id)
+                    && (navigation(&request.method) || request.method.contains("Hierarchy"))
+                {
+                    self.bind_sources(&request, &response)?;
+                }
                 self.send(response)?
             }
             Event::Diagnostics(rev, notes) if self.rev == rev => {

@@ -486,7 +486,9 @@ impl World {
         (inputs, partial)
     }
     pub(crate) fn library_arc(&self, uri: &str) -> &Arc<Libraries> {
-        if let Some(folder) = self.folder(uri) {
+        if let Some(dep) = self.dependencies.get(uri) {
+            &dep.libs
+        } else if let Some(folder) = self.folder(uri) {
             folder.libraries(uri)
         } else {
             &self.libs
