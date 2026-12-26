@@ -100,7 +100,8 @@ def replay(home, root, release, cp, oracle, options):
                 mismatch = []
                 if arguments != "-":
                     params += 1
-                    actual = "|".join(data.get("arguments", []))
+                    supplied = data.get("arguments")
+                    actual = "|".join(supplied) if supplied is not None else "<missing>"
                     if normalized(arguments) != normalized(actual):
                         mismatch.append(("parameters", [owner, member, descriptor, arguments], [actual]))
                 if target != "-":

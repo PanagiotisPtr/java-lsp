@@ -10,10 +10,14 @@ Startup is measured in seconds from spawning the server, including initializatio
 
 | Machine | First cold completion | Full cold index, including Gradle | After build model | Warm index | First warm definition |
 | --- | --- | --- | --- | --- | --- |
-| macOS | 0.005 | 3.059 | 0.142 | 0.125 | 0.161 |
-| Linux | 0.003 | 4.124 | 0.282 | 0.165 | 0.235 |
+| macOS | 0.024 | 4.489 | 0.360 | 0.147 | 0.186 |
+| Linux | 0.007 | 11.070 | 0.319 | 0.224 | 0.300 |
 
-The macOS row is a repeat with a fresh project and empty server cache. The first launch of a newly built executable took 0.445 s to return its first completion and 3.555 s to install the full cold index. The goals are under 30 seconds from the build model and under one second for the warm definition.
+Cold launches use a fresh server cache with dependencies on disk. A separate Linux run under concurrent compilation load took 19.224 seconds including Gradle and 1.049 seconds after the build model arrived. Its warm definition took 0.387 seconds. The goals are under 30 seconds from the build model and under one second for the warm definition.
+
+### Linux x86_64 under emulation
+
+A separate run used the x86_64 server through QEMU user emulation in the same ARM64 guest. Gradle and the test client ran on ARM64. All 9,000 measured requests returned the expected results across the cold and warm runs. The first warm definition took 1.977 seconds, above the one-second target. The worst p95 times across both runs were 5.444 ms for completion, 2.827 ms for definition, 2.742 ms for hover and 16.975 ms for diagnostics. These measurements include translation overhead. Native x86_64 performance remains unverified.
 
 ## Request latency
 
@@ -21,35 +25,35 @@ Times are milliseconds over framed stdio. Each launch replays 1,000 edits, switc
 
 | Machine | Cache | Operation | Correct | Median | p95 | p99 | p95 goal |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| macOS | cold | completion | 1000 | 0.051 | 0.057 | 0.063 | 50 |
-| macOS | cold | Completion during indexing | 1000 | 0.090 | 0.167 | 0.336 | 100 |
-| macOS | cold | definition | 1000 | 0.038 | 0.045 | 0.048 | 30 |
-| macOS | cold | hover | 1000 | 0.040 | 0.047 | 0.050 | 30 |
-| macOS | cold | diagnostic | 1000 | 0.222 | 0.251 | 0.326 | 250 |
-| macOS | warm | completion | 1000 | 0.052 | 0.058 | 0.066 | 50 |
-| macOS | warm | definition | 1000 | 0.039 | 0.046 | 0.051 | 30 |
-| macOS | warm | hover | 1000 | 0.040 | 0.047 | 0.051 | 30 |
-| macOS | warm | diagnostic | 1000 | 0.223 | 0.251 | 0.325 | 250 |
-| Linux | cold | completion | 1000 | 0.111 | 0.129 | 0.145 | 50 |
-| Linux | cold | Completion during indexing | 1000 | 0.150 | 0.590 | 0.834 | 100 |
-| Linux | cold | definition | 1000 | 0.101 | 0.124 | 0.135 | 30 |
-| Linux | cold | hover | 1000 | 0.099 | 0.125 | 0.138 | 30 |
-| Linux | cold | diagnostic | 1000 | 0.397 | 0.479 | 0.582 | 250 |
-| Linux | warm | completion | 1000 | 0.111 | 0.130 | 0.137 | 50 |
-| Linux | warm | definition | 1000 | 0.101 | 0.123 | 0.133 | 30 |
-| Linux | warm | hover | 1000 | 0.101 | 0.124 | 0.133 | 30 |
-| Linux | warm | diagnostic | 1000 | 0.391 | 0.444 | 0.483 | 250 |
+| macOS | cold | completion | 1000 | 0.110 | 0.346 | 0.748 | 50 |
+| macOS | cold | Completion during indexing | 1000 | 0.171 | 0.424 | 1.668 | 100 |
+| macOS | cold | definition | 1000 | 0.038 | 0.155 | 0.596 | 30 |
+| macOS | cold | hover | 1000 | 0.039 | 0.131 | 0.399 | 30 |
+| macOS | cold | diagnostic | 1000 | 0.250 | 0.939 | 1.596 | 250 |
+| macOS | warm | completion | 1000 | 0.111 | 0.127 | 0.175 | 50 |
+| macOS | warm | definition | 1000 | 0.042 | 0.051 | 0.081 | 30 |
+| macOS | warm | hover | 1000 | 0.043 | 0.053 | 0.081 | 30 |
+| macOS | warm | diagnostic | 1000 | 0.245 | 0.324 | 0.512 | 250 |
+| Linux | cold | completion | 1000 | 0.362 | 0.837 | 1.285 | 50 |
+| Linux | cold | Completion during indexing | 1000 | 0.706 | 1.640 | 3.210 | 100 |
+| Linux | cold | definition | 1000 | 0.195 | 0.474 | 0.731 | 30 |
+| Linux | cold | hover | 1000 | 0.177 | 0.422 | 0.719 | 30 |
+| Linux | cold | diagnostic | 1000 | 0.918 | 2.116 | 3.548 | 250 |
+| Linux | warm | completion | 1000 | 0.303 | 0.664 | 0.844 | 50 |
+| Linux | warm | definition | 1000 | 0.151 | 0.368 | 0.536 | 30 |
+| Linux | warm | hover | 1000 | 0.145 | 0.353 | 0.531 | 30 |
+| Linux | warm | diagnostic | 1000 | 0.685 | 1.584 | 1.932 | 250 |
 
 These operations target a small call site. To exercise heavier lookups, a separate macOS replay edits Java prefixes for ten receiver expressions, including Spark functions, datasets, generic bounds and streams. Each repeated request uses the preceding edit unchanged.
 
 | Spark / Scala | Mode | Correct | Median | p95 | p99 |
 | --- | --- | --- | --- | --- | --- |
-| 3.5.6 / 2.12 | edits | 1000 | 0.246 | 0.563 | 0.604 |
-| 3.5.6 / 2.12 | repeated | 1000 | 0.035 | 0.057 | 0.063 |
-| 3.5.6 / 2.13 | edits | 1000 | 0.260 | 0.611 | 0.739 |
-| 3.5.6 / 2.13 | repeated | 1000 | 0.035 | 0.061 | 0.097 |
-| 4.0.0 / 2.13 | edits | 1000 | 0.254 | 0.601 | 0.717 |
-| 4.0.0 / 2.13 | repeated | 1000 | 0.035 | 0.060 | 0.084 |
+| 3.5.6 / 2.12 | edits | 1000 | 0.259 | 0.592 | 0.643 |
+| 3.5.6 / 2.12 | repeated | 1000 | 0.041 | 0.072 | 0.080 |
+| 3.5.6 / 2.13 | edits | 1000 | 0.261 | 0.591 | 0.654 |
+| 3.5.6 / 2.13 | repeated | 1000 | 0.042 | 0.072 | 0.082 |
+| 4.0.0 / 2.13 | edits | 1000 | 0.279 | 0.644 | 0.759 |
+| 4.0.0 / 2.13 | repeated | 1000 | 0.046 | 0.078 | 0.104 |
 
 ## Memory
 
@@ -57,10 +61,10 @@ All figures are MiB. Steady RSS is measured after editing and before reloads. Se
 
 | Machine | Cache | Steady | RSS after each of five reloads | Server peak | Build peak | Combined peak | Disk |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| macOS | cold | 162.8 | 205.2, 206.6, 206.8, 207.0, 207.0 | 207.2 | 594.0 | 675.0 | 19.7 |
-| macOS | warm | 142.1 | 186.0, 186.3, 186.3, 186.3, 186.5 | 186.5 | 0.0 | 186.5 | 19.7 |
-| Linux | cold | 157.4 | 157.9, 157.8, 157.8, 157.9, 157.9 | 197.4 | 561.0 | 634.7 | 19.3 |
-| Linux | warm | 138.3 | 139.0, 139.0, 139.1, 139.1, 139.0 | 178.3 | 0.0 | 178.3 | 19.3 |
+| macOS | cold | 181.1 | 231.4, 236.5, 236.7, 236.9, 237.0 | 237.1 | 536.6 | 627.5 | 21.6 |
+| macOS | warm | 152.1 | 199.4, 201.2, 201.2, 201.4, 201.4 | 201.6 | 0.0 | 201.6 | 21.6 |
+| Linux | cold | 170.5 | 169.7, 169.9, 170.1, 170.1, 170.1 | 212.4 | 562.6 | 642.1 | 21.2 |
+| Linux | warm | 149.0 | 149.0, 149.0, 149.1, 149.1, 149.2 | 192.0 | 0.0 | 192.0 | 21.2 |
 
 ## Reproduction
 
